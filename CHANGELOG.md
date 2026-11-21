@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Added
 - WebGPUPathTracer: `DirectionalLight.radius`, the angular radius of the light's disk in radians, for soft shadows.
 - WebGPUPathTracer: "maxDiffuseBounces", "maxGlossyBounces" and "maxTransmissiveBounces", limiting each kind of bounce within "maxBounces", as in Cycles.
+- WebGPUPathTracer: Adaptive sampling as in Cycles, with "adaptiveThreshold" and "adaptiveMinSamples". A pixel stops sampling once its noise and its neighbors' is under the threshold.
 
 ### Changed
 - WebGPUPathTracer: Requires three.js r188. Frame times are measured with three's GPUTimer, so the renderer no longer needs `trackTimestamp`.

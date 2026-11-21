@@ -9,7 +9,7 @@ import {
 } from '../../nodes/random.wgsl.js';
 import { rayDataStruct, traceQueuedRayStruct, rayQueueStruct, pixelQueueStruct, NO_PIXEL } from './structs.js';
 import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sampleFogDistanceFn } from '../../nodes/medium.wgsl.js';
-import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
+import { SAMPLE_ACTIVE_FLAG, SAMPLE_CONVERGED_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
 import { ifFeature } from '../../nodes/features.js';
 
@@ -199,7 +199,8 @@ export class CameraRayKernel extends ComputeKernel {
 				${ params.rayDataStorage }[ index ] = record;
 
 				// write the active params & dispatched flag
-				textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ${ SAMPLE_ACTIVE_FLAG }u | ${ SAMPLE_DISPATCHED_FLAG }u | samples ) );
+				let convergedFlag = textureLoad( ${ params.sampleCountTarget }, indexUV ).r & ${ SAMPLE_CONVERGED_FLAG }u;
+				textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ${ SAMPLE_ACTIVE_FLAG }u | ${ SAMPLE_DISPATCHED_FLAG }u | convergedFlag | samples ) );
 
 			}
 		`;
