@@ -478,8 +478,11 @@ export const getSurfaceRecordFunc = ( {
 		// TODO: build three.js' "setupDiffuseColor" in the graphs once they can discard, so its color cascade applies
 		${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`${ evaluateMaterialGraph }( hit, vertexData, view, &surf );` }
 
+		// alpha tested surfaces below the cutoff are passed, like in "getHitOpacity"
 		surf.color *= tint.rgb;
-		surf.opacity = select( 1.0, surf.opacity * tint.a, material.transparent != 0 );
+		let opacity = surf.opacity * tint.a;
+		let alphaTested = opacity < material.alphaTest || opacity <= 0.0;
+		surf.opacity = select( select( 1.0, opacity, material.transparent != 0 ), 0.0, alphaTested );
 		surf.matte = material.matte != 0;
 
 		let minRoughness = max( MIN_ROUGHNESS, blurRoughness );
