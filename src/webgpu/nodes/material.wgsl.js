@@ -454,14 +454,6 @@ export const getSurfaceRecordFunc = ( {
 		surf.opacity = albedo.a;
 		surf.roughness = roughness;
 
-		// node material graphs replace the surface values
-		// TODO: build three.js' "setupDiffuseColor" in the graphs once they can discard, so its color cascade applies
-		${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`${ evaluateMaterialGraph }( hit, vertexData, view, &surf );` }
-
-		surf.color *= tint.rgb;
-		surf.opacity = select( 1.0, surf.opacity * tint.a, material.transparent != 0 );
-		surf.matte = material.matte != 0;
-
 		surf.ior = material.ior;
 		surf.transmission = transmission;
 		surf.thinWall = material.thinWall == 1;
@@ -469,6 +461,7 @@ export const getSurfaceRecordFunc = ( {
 
 		surf.clearcoatNormal = clearcoatNormal;
 		surf.clearcoat = clearcoat;
+		surf.clearcoatRoughness = clearcoatRoughness;
 
 		surf.iridescence = iridescence;
 		surf.iridescenceIor = material.iridescenceIor;
@@ -479,23 +472,32 @@ export const getSurfaceRecordFunc = ( {
 
 		surf.sheen = material.sheen;
 		surf.sheenColor = sheenColor;
+		surf.sheenRoughness = sheenRoughness;
+
+		// node material graphs replace the surface values
+		// TODO: build three.js' "setupDiffuseColor" in the graphs once they can discard, so its color cascade applies
+		${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`${ evaluateMaterialGraph }( hit, vertexData, view, &surf );` }
+
+		surf.color *= tint.rgb;
+		surf.opacity = select( 1.0, surf.opacity * tint.a, material.transparent != 0 );
+		surf.matte = material.matte != 0;
 
 		let minRoughness = max( MIN_ROUGHNESS, blurRoughness );
 		surf.roughness = clamp( surf.roughness, minRoughness, 1.0 );
-		surf.clearcoatRoughness = clamp( clearcoatRoughness, minRoughness, 1.0 );
-		surf.sheenRoughness = clamp( sheenRoughness, minRoughness, 1.0 );
+		surf.clearcoatRoughness = clamp( surf.clearcoatRoughness, minRoughness, 1.0 );
+		surf.sheenRoughness = clamp( surf.sheenRoughness, minRoughness, 1.0 );
 		surf.anisotropy = anisotropyStrength;
 
 		// frontFace is used to determine transmissive properties and PDF. If no transmission is used
 		// then we can just always assume this is a front face.
-		surf.frontFace = side == 1.0 || transmission == 0.0;
-		if ( material.thinWall == 1 || surf.frontFace ) {
+		surf.frontFace = side == 1.0 || surf.transmission == 0.0;
+		if ( surf.thinWall || surf.frontFace ) {
 
-			surf.eta = 1.0 / material.ior;
+			surf.eta = 1.0 / surf.ior;
 
 		} else {
 
-			surf.eta = material.ior;
+			surf.eta = surf.ior;
 
 		}
 		surf.f0 = ${ iorToF0Func }( surf.eta );

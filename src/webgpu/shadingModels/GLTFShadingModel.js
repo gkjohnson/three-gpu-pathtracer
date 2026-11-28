@@ -61,6 +61,18 @@ export class GLTFShadingModel extends ShadingModel {
 			{ property: 'roughnessNode', field: 'roughness', type: 'float' },
 			{ property: 'metalnessNode', field: 'metalness', type: 'float' },
 			{ property: 'emissiveNode', field: 'emission', type: 'vec3' },
+			{ property: 'diffuseRoughnessNode', field: 'diffuseRoughness', type: 'float' },
+			{ property: 'clearcoatNode', field: 'clearcoat', type: 'float' },
+			{ property: 'clearcoatRoughnessNode', field: 'clearcoatRoughness', type: 'float' },
+			{ property: 'sheenRoughnessNode', field: 'sheenRoughness', type: 'float' },
+			{ property: 'transmissionNode', field: 'transmission', type: 'float' },
+			{ property: 'iorNode', field: 'ior', type: 'float' },
+			{ property: 'dispersionNode', field: 'dispersion', type: 'float' },
+			{ property: 'iridescenceNode', field: 'iridescence', type: 'float' },
+			{ property: 'iridescenceIORNode', field: 'iridescenceIor', type: 'float' },
+			{ property: 'iridescenceThicknessNode', field: 'iridescenceThickness', type: 'float' },
+			{ property: 'specularColorNode', field: 'specularColor', type: 'vec3' },
+			{ property: 'specularIntensityNode', field: 'specularIntensity', type: 'float' },
 		];
 
 	}
@@ -719,7 +731,8 @@ export class GLTFShadingModel extends ShadingModel {
 
 		}
 
-		if ( this.getField( material, 'clearcoat', 0.0 ) > 0.0 ) {
+		const hasClearcoatGraph = Boolean( this.materialGraphs && material.clearcoatNode );
+		if ( this.getField( material, 'clearcoat', 0.0 ) > 0.0 || hasClearcoatGraph ) {
 
 			features.setUsed( 'CLEARCOAT' );
 
