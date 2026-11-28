@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Node, PerspectiveCamera, WGSLNodeBuilder } from 'three/webgpu';
+import { BufferAttribute, BufferGeometry, Node, PerspectiveCamera, VaryingNode, WGSLNodeBuilder } from 'three/webgpu';
 import {
 	overrideNodes, expression, convert, mat3, vec3, vec4, frontFacing, positionViewDirection, normalFlat,
 	modelWorldMatrix, modelWorldMatrixInverse, modelNormalMatrix, modelPosition, modelScale, modelDirection, modelViewPosition,
@@ -8,6 +8,30 @@ import {
 import { wgslTagFn, wgslTagCode, contextProxy, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
 import { hitRecordStruct } from '../nodes/structs.wgsl.js';
+
+// TODO: remove once three.js evaluates varyings in compute itself (three.js #35735). Three's "VaryingNode.setup", also
+// evaluating varyings directly in the compute stage, which has no vertex stage
+VaryingNode.prototype.setup = function ( builder ) {
+
+	// the context can evaluate varyings directly in the fragment stage, e.g. if the surface is reconstructed per fragment.
+	// indices and attributes create their own varyings in the fragment stage, so their varyings are kept unless the
+	// context provides the attribute
+
+	if ( ( builder.context.inlineVaryings === true && builder.shaderStage === 'fragment' ) || builder.shaderStage === 'compute' ) {
+
+		let node = this.node;
+
+		while ( node.isSubBuildNode === true ) node = node.node;
+
+		if ( node.isIndexNode !== true && ( node.isAttributeNode !== true || node.getContextAttribute( builder ) ) ) return this.node;
+
+	}
+
+	this.setupVarying( builder );
+
+	builder.flowNodeFromShaderStage( 'vertex', this.node );
+
+};
 
 const attributesStruct = /* @__PURE__ */ contextProxy( 'bvhData.structs.attributes' );
 const objectsStorage = /* @__PURE__ */ contextProxy( 'bvhData.storage.objects' );
@@ -184,8 +208,7 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 
 		} );
 
-		// built as a fragment shader so "inlineVaryings" applies
-		this.setShaderStage( 'fragment' );
+		this.setShaderStage( 'compute' );
 
 	}
 
@@ -207,25 +230,6 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 
 		const { kernelBuilder } = this;
 		return kernelBuilder.getStructTypeFromNode( node, membersLayout, name, kernelBuilder.shaderStage );
-
-	}
-
-	// compute has no derivatives, so sample textures as compute does
-	generateTexture( texture, textureProperty, uvSnippet, depthSnippet, offsetSnippet ) {
-
-		return super.generateTexture( texture, textureProperty, uvSnippet, depthSnippet, offsetSnippet, 'compute' );
-
-	}
-
-	generateTextureBias( texture, textureProperty, uvSnippet, biasSnippet, depthSnippet, offsetSnippet ) {
-
-		return super.generateTextureBias( texture, textureProperty, uvSnippet, biasSnippet, depthSnippet, offsetSnippet, 'compute' );
-
-	}
-
-	generateTextureCompare( texture, textureProperty, uvSnippet, compareSnippet, depthSnippet, offsetSnippet ) {
-
-		return super.generateTextureCompare( texture, textureProperty, uvSnippet, compareSnippet, depthSnippet, offsetSnippet, 'compute' );
 
 	}
 
@@ -278,7 +282,6 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 			getAttribute: name => attributes[ name ] ?? null,
 			setupNormal: () => expression( 'graphNormal', 'vec3' ).transformDirection( viewMatrix ),
 			setupPositionView: () => material.setupPositionView( this ),
-			inlineVaryings: true,
 		};
 
 		const value = overrideNodes( overrides, convert( node, type ) );
