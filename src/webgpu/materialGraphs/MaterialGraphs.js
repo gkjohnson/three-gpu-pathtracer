@@ -9,8 +9,7 @@ export class MaterialGraphs {
 
 	constructor() {
 
-		// each material with graphs, its outputs: the surface record "field", its "type" and the graph "node", and the
-		// texture nodes the graphs sample
+		// each material with graphs and its outputs: the surface record "field", its "type" and the graph "node"
 		this.graphs = [];
 		this.graphIndices = new Map();
 
@@ -50,9 +49,8 @@ export class MaterialGraphs {
 			// TODO: share graphs that build to the same WGSL. Matching nodes isn't enough since graphs can read the material
 			if ( materialOutputs.length > 0 ) {
 
-				const textures = getTextureNodes( materialOutputs.map( ( { node } ) => node ) );
 				this.graphIndices.set( material, graphs.length );
-				graphs.push( { material, outputs: materialOutputs, textures } );
+				graphs.push( { material, outputs: materialOutputs } );
 
 			}
 
@@ -60,7 +58,7 @@ export class MaterialGraphs {
 
 		const changed = this.evaluateFn === null || ! areGraphsEqual( graphs, this.graphs );
 		this.graphs = graphs;
-		this.textures = graphs.flatMap( graph => graph.textures.map( node => node.value ) );
+		this.textures = getTextureNodes( graphs.flatMap( graph => graph.outputs.map( output => output.node ) ) ).map( node => node.value );
 		if ( changed ) {
 
 			this.evaluateFn = getEvaluateMaterialGraphFn( graphs );
@@ -85,7 +83,7 @@ export class MaterialGraphs {
 
 }
 
-// whether the graphs have the same materials, each with the same nodes for the same fields, sampling the same textures
+// whether the graphs have the same materials, each with the same nodes for the same fields
 function areGraphsEqual( graphsA, graphsB ) {
 
 	if ( graphsA.length !== graphsB.length ) {
@@ -109,25 +107,6 @@ function areGraphsEqual( graphsA, graphsB ) {
 			const outputA = graphA.outputs[ j ];
 			const outputB = graphB.outputs[ j ];
 			if ( outputA.node !== outputB.node || outputA.field !== outputB.field || outputA.type !== outputB.type ) {
-
-				return false;
-
-			}
-
-		}
-
-		// the textures' atlas descriptors are built into the kernels
-		if ( graphA.textures.length !== graphB.textures.length ) {
-
-			return false;
-
-		}
-
-		for ( let j = 0; j < graphA.textures.length; j ++ ) {
-
-			const textureA = graphA.textures[ j ];
-			const textureB = graphB.textures[ j ];
-			if ( textureA !== textureB || textureA.value !== textureB.value ) {
 
 				return false;
 

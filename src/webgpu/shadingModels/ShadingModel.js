@@ -82,6 +82,9 @@ export class ShadingModel {
 		this.texturesMap = new Map();
 		this.materialGraphs = null;
 
+		// the atlas descriptors of the material graphs' textures, which are built into the kernels
+		this.materialGraphDescriptors = '';
+
 		// the graph outputs the surface record supports, e.g. { property: 'colorNode', field: 'color', type: 'vec3' }
 		this.materialGraphOutputs = [];
 
@@ -508,7 +511,12 @@ export class ShadingModel {
 		if ( materialGraphs ) {
 
 			graphsChanged = materialGraphs.update( materials, this.materialGraphOutputs );
+
+			// a changed descriptor, like a new wrap mode, needs a rebuild too
 			materialGraphs.textures.forEach( texture => this.addTexture( texture ) );
+			const descriptors = materialGraphs.textures.map( texture => this.getAtlasDescriptor( texture ) ).join();
+			graphsChanged = graphsChanged || descriptors !== this.materialGraphDescriptors;
+			this.materialGraphDescriptors = descriptors;
 
 		}
 
