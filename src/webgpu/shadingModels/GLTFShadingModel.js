@@ -64,6 +64,7 @@ export class GLTFShadingModel extends ShadingModel {
 			{ property: 'diffuseRoughnessNode', field: 'diffuseRoughness', type: 'float' },
 			{ property: 'clearcoatNode', field: 'clearcoat', type: 'float' },
 			{ property: 'clearcoatRoughnessNode', field: 'clearcoatRoughness', type: 'float' },
+			{ property: 'sheenNode', field: 'sheenColor', type: 'vec3' },
 			{ property: 'sheenRoughnessNode', field: 'sheenRoughness', type: 'float' },
 			{ property: 'transmissionNode', field: 'transmission', type: 'float' },
 			{ property: 'iorNode', field: 'ior', type: 'float' },
@@ -958,7 +959,9 @@ export class GLTFShadingModel extends ShadingModel {
 			}
 
 			intArray[ index ++ ] = Number( this.getField( m, 'matte', false ) ); // matte
-			floatArray[ index ++ ] = this.getField( m, 'sheen', 0.0 );
+			// a sheen graph is three.js' sheen times sheen color, so it's written to "sheenColor" with full sheen
+			const hasSheenGraph = Boolean( this.materialGraphs && m.sheenNode );
+			floatArray[ index ++ ] = hasSheenGraph ? 1.0 : this.getField( m, 'sheen', 0.0 );
 			index ++; // vec3 alignment requirements
 
 			// sheenColor - offset 56
