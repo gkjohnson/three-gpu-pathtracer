@@ -1,59 +1,37 @@
-/** @import { Camera, Material, Texture } from 'three/webgpu' */
-import { StorageBufferAttribute } from 'three/webgpu';
-import { storage } from 'three/tsl';
-import {
-	GRAPH_OUTPUTS, createCameraUniforms, getApplyMaterialGraphFn, getRunMaterialGraphFn, updateCameraUniforms,
-} from './materialGraph.wgsl.js';
+/** @import { Material, Texture } from 'three/webgpu' */
+import { getEvaluateMaterialGraphFn } from './materialGraph.wgsl.js';
 
 /**
- * The TSL graphs of node materials, built into the kernels by three.js. Assigned to a shading model with
- * `setMaterialGraphs`, whose surface record calls the WGSL function from `getApplyFn` to replace the surface inputs a
- * material has graphs for in `GRAPH_OUTPUTS`.
+ * Builds node materials' TSL graphs into the surface record. Set with `ShadingModel.setMaterialGraphs`.
  */
 export class MaterialGraphs {
 
 	constructor() {
 
+		// each material with graphs, its outputs: the surface record "field", its "type" and the graph "node", and the
+		// atlas descriptor of each texture node the graphs sample
 		this.graphs = [];
-		this.sampleTexel = null;
-		this.cameraUniforms = createCameraUniforms();
+		this.graphIndices = new Map();
 
-		// the graph index of each material by its index in the shading model, or -1 without graphs. At least two long
-		// so TSL doesn't make it a scalar
-		this.graphIndices = storage( new StorageBufferAttribute( new Int32Array( 2 ).fill( - 1 ), 1 ), 'int' )
-			.toReadOnly()
-			.setName( 'materialGraphIndices' );
-		this.applyFn = this.getApplyMaterialGraphFn();
+		// fn evaluateMaterialGraph( hit, vertexData, view, surf: ptr<function, SurfaceRecord> )
+		this.evaluateFn = null;
 
 	}
 
 	/**
-	 * Sets the camera the graphs read, like three.js' "cameraPosition". Changing it doesn't need a rebuild.
-	 *
-	 * @param {Camera} camera
-	 */
-	updateCamera( camera ) {
-
-		updateCameraUniforms( this.cameraUniforms, camera );
-
-	}
-
-	/**
-	 * Collects the graphs of the materials, in the shading model's order. Returns whether they changed, so the function
-	 * from `getApplyFn` did and the kernels need rebuilding. Changed uniform values don't need a rebuild. "addTexture"
-	 * adds a texture a graph samples to the texture atlas, returning the descriptor "sampleTexel" samples it with.
+	 * Collects the materials' graphs for the shading model's outputs, adding the textures they sample to the atlas with
+	 * "addTexture". Returns true if the kernels need rebuilding.
 	 *
 	 * @param {Array<Material>} materials
-	 * @param {Object} textures
-	 * @param {function(Texture):number} textures.addTexture
-	 * @param {Function} textures.sampleTexel
+	 * @param {Array<{property:string,field:string,type:string}>} outputs
+	 * @param {function(Texture):number} addTexture
 	 * @returns {boolean}
 	 */
-	update( materials, { addTexture, sampleTexel } ) {
+	update( materials, outputs, addTexture ) {
 
 		const graphs = [];
-		const indices = new Int32Array( Math.max( materials.length, 2 ) ).fill( - 1 );
-		materials.forEach( ( material, i ) => {
+		this.graphIndices.clear();
+		materials.forEach( material => {
 
 			if ( ! material.isNodeMaterial ) {
 
@@ -61,42 +39,28 @@ export class MaterialGraphs {
 
 			}
 
-			const outputs = GRAPH_OUTPUTS
-				.filter( ( { key } ) => material[ key ] )
-				.map( output => ( { ...output, node: material[ output.key ] } ) );
+			const materialOutputs = outputs
+				.filter( ( { property } ) => material[ property ] )
+				.map( ( { property, field, type } ) => ( { field, type, node: material[ property ] } ) );
 
-			if ( outputs.length > 0 ) {
+			// TODO: share graphs that build to the same WGSL. Matching nodes isn't enough since graphs can read the material
+			if ( materialOutputs.length > 0 ) {
 
-				// the descriptor each texture node is sampled with from the atlas
 				const textures = new Map();
-				getTextureNodes( outputs ).forEach( node => textures.set( node, addTexture( node.value ) ) );
+				getTextureNodes( materialOutputs ).forEach( node => textures.set( node, addTexture( node.value ) ) );
 
-				indices[ i ] = graphs.length;
-				graphs.push( { material, outputs, textures } );
+				this.graphIndices.set( material, graphs.length );
+				graphs.push( { material, outputs: materialOutputs, textures } );
 
 			}
 
 		} );
 
-		const attribute = this.graphIndices.value;
-		if ( attribute.count < indices.length ) {
-
-			attribute.dispose();
-			this.graphIndices.value = new StorageBufferAttribute( indices, 1 );
-
-		} else {
-
-			attribute.array.set( indices );
-			attribute.needsUpdate = true;
-
-		}
-
-		const changed = sampleTexel !== this.sampleTexel || ! areGraphsEqual( graphs, this.graphs );
+		const changed = this.evaluateFn === null || ! areGraphsEqual( graphs, this.graphs );
 		this.graphs = graphs;
-		this.sampleTexel = sampleTexel;
 		if ( changed ) {
 
-			this.applyFn = this.getApplyMaterialGraphFn();
+			this.evaluateFn = getEvaluateMaterialGraphFn( graphs );
 
 		}
 
@@ -105,52 +69,75 @@ export class MaterialGraphs {
 	}
 
 	/**
-	 * Returns the WGSL function applying a hit's material graphs. Get it again when `update` returns true.
+	 * Returns the material's "graphIndex", or -1 without graphs.
 	 *
-	 * @returns {Function}
+	 * @param {Material} material
+	 * @returns {number}
 	 */
-	getApplyFn() {
+	getGraphIndex( material ) {
 
-		return this.applyFn;
-
-	}
-
-	// builds the function applying the current graphs
-	getApplyMaterialGraphFn() {
-
-		const runFn = getRunMaterialGraphFn( this.graphs, this.cameraUniforms, this.sampleTexel );
-		return getApplyMaterialGraphFn( runFn, this.graphIndices );
+		return this.graphIndices.get( material ) ?? - 1;
 
 	}
 
 }
 
-// whether two lists of graphs have the same materials and outputs, with the same nodes, and sample the same textures
-// with the same descriptors
-function areGraphsEqual( a, b ) {
+// whether the graphs have the same materials, each with the same nodes for the same fields and the same texture
+// descriptors
+function areGraphsEqual( graphsA, graphsB ) {
 
-	return a.length === b.length && a.every( ( graph, i ) => {
+	if ( graphsA.length !== graphsB.length ) {
 
-		const other = b[ i ];
-		const sameOutputs = graph.outputs.length === other.outputs.length && graph.outputs.every( ( output, j ) => {
+		return false;
 
-			return output.node === other.outputs[ j ].node && output.name === other.outputs[ j ].name;
+	}
 
-		} );
+	for ( let i = 0; i < graphsA.length; i ++ ) {
 
-		const sameTextures = graph.textures.size === other.textures.size && [ ...graph.textures ].every( ( [ node, descriptor ] ) => {
+		const graphA = graphsA[ i ];
+		const graphB = graphsB[ i ];
+		if ( graphA.material !== graphB.material || graphA.outputs.length !== graphB.outputs.length ) {
 
-			return other.textures.get( node ) === descriptor;
+			return false;
 
-		} );
+		}
 
-		return graph.material === other.material && sameOutputs && sameTextures;
+		for ( let j = 0; j < graphA.outputs.length; j ++ ) {
 
-	} );
+			const outputA = graphA.outputs[ j ];
+			const outputB = graphB.outputs[ j ];
+			if ( outputA.node !== outputB.node || outputA.field !== outputB.field || outputA.type !== outputB.type ) {
+
+				return false;
+
+			}
+
+		}
+
+		if ( graphA.textures.size !== graphB.textures.size ) {
+
+			return false;
+
+		}
+
+		for ( const [ node, descriptor ] of graphA.textures ) {
+
+			if ( graphB.textures.get( node ) !== descriptor ) {
+
+				return false;
+
+			}
+
+		}
+
+	}
+
+	return true;
 
 }
 
-// the texture nodes the outputs' graphs read, not counting those only created inside TSL function bodies
+// the 2D texture nodes the outputs' graphs read, which are sampled from the atlas. Others, like 3D textures, are
+// sampled directly. Doesn't count those only created inside TSL function bodies
 function getTextureNodes( outputs ) {
 
 	const textures = new Set();
@@ -164,17 +151,14 @@ function getTextureNodes( outputs ) {
 		}
 
 		seen.add( node );
-		if ( node.isTextureNode ) {
+		const is2D = ! node.isTexture3DNode && ! node.isCubeTextureNode && ! node.isStorageTextureNode && ! node.isPassTextureNode;
+		if ( node.isTextureNode && is2D ) {
 
 			textures.add( node );
 
 		}
 
-		for ( const child of node.getChildren() ) {
-
-			traverse( child );
-
-		}
+		node.getChildren().forEach( traverse );
 
 	};
 

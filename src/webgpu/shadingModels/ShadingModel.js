@@ -1,4 +1,4 @@
-/** @import { Camera, WebGPURenderer } from 'three/webgpu' */
+/** @import { WebGPURenderer } from 'three/webgpu' */
 /** @import { MaterialGraphs } from '../materialGraphs/MaterialGraphs.js' */
 import { RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter, StorageBufferAttribute, StructTypeNode } from 'three/webgpu';
 import { storage, texture, uniformArray } from 'three/tsl';
@@ -11,7 +11,6 @@ import { hitRecordStruct, scatterRecordStruct, materialMediumStruct } from '../n
 import { sampleTexelFunc, getTextureSizeFunc, getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
 import { getTextureHash } from '../../core/utils/sceneUpdateUtils.js';
 import { MaterialFeatures } from '../../uniforms/MaterialsTexture.js';
-import { noMaterialGraphFn } from '../materialGraphs/materialGraph.wgsl.js';
 
 function encodeTextureWrap( wrap ) {
 
@@ -74,7 +73,6 @@ export class ShadingModel {
 			applyDispersion: null,
 			isAuxSurface: null,
 			isMatte: null,
-			applyMaterialGraph: null,
 		}, proxyFn );
 		this.textureAtlas = new AtlasTexture();
 		this.features = new MaterialFeatures();
@@ -83,7 +81,9 @@ export class ShadingModel {
 		this.textures = [];
 		this.texturesMap = new Map();
 		this.materialGraphs = null;
-		this.camera = null;
+
+		// the graph outputs the surface record supports, e.g. { property: 'colorNode', field: 'color', type: 'vec3' }
+		this.materialGraphOutputs = [];
 
 	}
 
@@ -121,9 +121,6 @@ export class ShadingModel {
 	 * - "fns.isAuxSurface": ( surface, scatter ) -> bool, whether the denoiser's guides show the surface rather than
 	 *   what it reflects or transmits. Defaults to true.
 	 * - "fns.isMatte": ( surface ) -> bool, whether the surface renders transparent to the camera. Defaults to false.
-	 * - "fns.applyMaterialGraph": ( hit, vertexData, normal, shadingNormal, view, ptr<MaterialGraphResult> ), replacing
-	 *   the surface inputs a node material has TSL graphs for, from the "MaterialGraphs" set with "setMaterialGraphs".
-	 *   Set by "updateMaterials", and does nothing without graphs.
 	 */
 	updateFunctions() {
 
@@ -260,8 +257,6 @@ export class ShadingModel {
 
 		`;
 
-		fns.applyMaterialGraph = this.materialGraphs ? this.materialGraphs.getApplyFn() : noMaterialGraphFn;
-
 	}
 
 	/**
@@ -276,6 +271,12 @@ export class ShadingModel {
 		const before = features.getUsedFeatures().sort().join();
 		features.reset();
 		this.materials.forEach( material => this.detectFeatures( material, features ) );
+
+		if ( this.materialGraphs && this.materialGraphs.graphs.length > 0 ) {
+
+			features.setUsed( 'MATERIAL_GRAPHS' );
+
+		}
 
 		return features.getUsedFeatures().sort().join() !== before;
 
@@ -302,35 +303,13 @@ export class ShadingModel {
 	}
 
 	/**
-	 * Sets the node materials' TSL graphs "fns.applyMaterialGraph" runs, or null to leave the materials' surface
-	 * inputs as they are. Call "WebGPUPathTracer.updateMaterials" after, which rebuilds the kernels.
+	 * Sets the "MaterialGraphs" to use, or null. Call "WebGPUPathTracer.updateMaterials" after.
 	 *
 	 * @param {MaterialGraphs|null} materialGraphs
 	 */
 	setMaterialGraphs( materialGraphs ) {
 
 		this.materialGraphs = materialGraphs;
-		if ( materialGraphs && this.camera ) {
-
-			materialGraphs.updateCamera( this.camera );
-
-		}
-
-	}
-
-	/**
-	 * Reads the camera the rays are generated from, for the material graphs. Called when the camera changes.
-	 *
-	 * @param {Camera} camera
-	 */
-	updateCamera( camera ) {
-
-		this.camera = camera;
-		if ( this.materialGraphs ) {
-
-			this.materialGraphs.updateCamera( camera );
-
-		}
 
 	}
 
@@ -466,10 +445,10 @@ export class ShadingModel {
 
 	}
 
-	// collects and writes the materials under "root". Returns whether the functions running their TSL graphs changed
+	// collects and writes the materials under "root". Returns true if the material graphs changed
 	updateMaterials( root ) {
 
-		const { materials, materialsMap, textures, texturesMap, structs, fns } = this;
+		const { materials, materialsMap, textures, texturesMap, structs } = this;
 		materialsMap.clear();
 		materials.length = 0;
 
@@ -515,6 +494,11 @@ export class ShadingModel {
 
 		}
 
+		// collected first so the materials are written with their graph indices
+		const { materialGraphs } = this;
+		const addTexture = texture => this.addTexture( texture );
+		const graphsChanged = materialGraphs ? materialGraphs.update( materials, this.materialGraphOutputs, addTexture ) : false;
+
 		const { materialData } = this.writeMaterialsBuffer( materials );
 		const materialStruct = structs.material.proxyNode;
 		const materialsStorage = this.storage.materials.proxyNode;
@@ -529,21 +513,6 @@ export class ShadingModel {
 		materialsStorage.value.array.set( materialData );
 		materialsStorage.value.needsUpdate = true;
 
-		// the function applying the materials' TSL graphs, which changes with the graphs
-		const { materialGraphs } = this;
-		let applyMaterialGraph = noMaterialGraphFn;
-		if ( materialGraphs ) {
-
-			materialGraphs.update( materials, {
-				addTexture: texture => this.addTexture( texture ),
-				sampleTexel: fns.sampleTexel,
-			} );
-			applyMaterialGraph = materialGraphs.getApplyFn();
-
-		}
-
-		const graphsChanged = fns.applyMaterialGraph.proxyNode !== applyMaterialGraph;
-		fns.applyMaterialGraph = applyMaterialGraph;
 		return graphsChanged;
 
 		function add( mat ) {
