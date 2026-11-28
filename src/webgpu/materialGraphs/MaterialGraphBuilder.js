@@ -128,39 +128,68 @@ const getGraphTangent = wgslTagFn/* wgsl */`
 	}
 `;
 
-// Returns the WGSL function evaluating "node", one graph of "material", as "type". "textures" holds the atlas
-// descriptor of each texture node it samples
-export function getMaterialGraphFn( name, material, node, type, textures ) {
+// Returns the WGSL function evaluating "node", one graph of "material", as "type"
+export function getMaterialGraphFn( name, material, node, type ) {
 
 	return wgslTagFn/* wgsl */`
 		fn ${ name }() -> ${ builder => builder.getType( type ) } {
 
 			${ [ graphGlobals ] }
-			${ new MaterialGraphBodyNode( material, node, type, textures ) }
+			${ new MaterialGraphBodyNode( material, node, type ) }
 
 		}
 	`;
 
 }
 
+// Returns the 2D texture nodes the graphs read, which are sampled from the texture atlas. Others, like 3D textures,
+// are sampled directly. Doesn't count those only created inside TSL function bodies
+export function getTextureNodes( nodes ) {
+
+	const textures = new Set();
+	const seen = new Set();
+	const traverse = node => {
+
+		if ( ! node || ! node.isNode || seen.has( node ) ) {
+
+			return;
+
+		}
+
+		seen.add( node );
+		const is2D = ! node.isTexture3DNode && ! node.isCubeTextureNode && ! node.isStorageTextureNode && ! node.isPassTextureNode;
+		if ( node.isTextureNode && is2D ) {
+
+			textures.add( node );
+
+		}
+
+		node.getChildren().forEach( traverse );
+
+	};
+
+	nodes.forEach( traverse );
+	return [ ...textures ];
+
+}
+
 // The body of a graph's function, built with "MaterialGraphBuilder" when the kernel builds
 class MaterialGraphBodyNode extends Node {
 
-	constructor( material, node, type, textures ) {
+	constructor( material, node, type ) {
 
 		super();
 		this.material = material;
 		this.graphType = type;
 
-		// private so the kernel doesn't build them as child nodes
+		// private so the kernel doesn't build it as a child node
 		this._graphNode = node;
-		this._textures = textures;
 
 	}
 
 	build( builder ) {
 
-		return new MaterialGraphBuilder( builder, this.material ).buildGraph( this._graphNode, this.graphType, this._textures );
+		return new MaterialGraphBuilder( builder, this.material ).buildGraph( this._graphNode, this.graphType );
 
 	}
 
@@ -212,9 +241,9 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 
 	}
 
-	// returns the body of a function returning "node", reading the hit from the globals and sampling "textures" from
-	// the atlas
-	buildGraph( node, type, textures ) {
+	// returns the body of a function returning "node", reading the hit from the globals and sampling textures from the
+	// atlas
+	buildGraph( node, type ) {
 
 		const { kernelBuilder, material } = this;
 		const { camera, shadingModel } = kernelBuilder.getContext();
@@ -256,10 +285,11 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 		];
 
 		// texture nodes sample the atlas at their uvs, with the texture's transform
-		textures.forEach( ( descriptor, textureNode ) => {
+		getTextureNodes( [ node ] ).forEach( textureNode => {
 
 			const uvNode = textureNode.uvNode ?? textureNode.getDefaultUV();
 			const uv = textureNode.updateMatrix ? textureNode.getTransformedUV( uvNode ) : vec2( uvNode );
+			const descriptor = shadingModel.getAtlasDescriptor( textureNode.value );
 			overrides.push( [ textureNode, shadingModel.fns.sampleTexel( uv, int( descriptor ), float( 0 ) ) ] );
 
 		} );

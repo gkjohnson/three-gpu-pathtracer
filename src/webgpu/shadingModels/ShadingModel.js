@@ -339,7 +339,8 @@ export class ShadingModel {
 
 		if ( key in material && material[ key ] ) {
 
-			return this.addTexture( material[ key ] );
+			this.addTexture( material[ key ] );
+			return this.getAtlasDescriptor( material[ key ] );
 
 		} else {
 
@@ -350,8 +351,7 @@ export class ShadingModel {
 	}
 
 	/**
-	 * Adds a texture to "textures" by its shareable source, returning the descriptor "fns.sampleTexel" samples it
-	 * with. For use in "writeMaterialsBuffer".
+	 * Adds a texture to "textures" by its shareable source, if it isn't there yet.
 	 */
 	addTexture( texture ) {
 
@@ -365,7 +365,14 @@ export class ShadingModel {
 
 		}
 
-		const idx = texturesMap.get( hash );							// 23 bits
+	}
+
+	/**
+	 * Returns the descriptor "fns.sampleTexel" samples a texture in "textures" with.
+	 */
+	getAtlasDescriptor( texture ) {
+
+		const idx = this.texturesMap.get( getTextureHash( texture ) );	// 23 bits
 		const channel = texture.channel & 7;							// 3 bits
 		const wrapS = encodeTextureWrap( texture.wrapS );				// 2 bits
 		const wrapT = encodeTextureWrap( texture.wrapT );				// 2 bits
@@ -494,10 +501,16 @@ export class ShadingModel {
 
 		}
 
-		// collected first so the materials are written with their graph indices
+		// collected first so the materials are written with their graph indices, and the graphs' textures are packed
+		// with the materials'
 		const { materialGraphs } = this;
-		const addTexture = texture => this.addTexture( texture );
-		const graphsChanged = materialGraphs ? materialGraphs.update( materials, this.materialGraphOutputs, addTexture ) : false;
+		let graphsChanged = false;
+		if ( materialGraphs ) {
+
+			graphsChanged = materialGraphs.update( materials, this.materialGraphOutputs );
+			materialGraphs.textures.forEach( texture => this.addTexture( texture ) );
+
+		}
 
 		const { materialData } = this.writeMaterialsBuffer( materials );
 		const materialStruct = structs.material.proxyNode;

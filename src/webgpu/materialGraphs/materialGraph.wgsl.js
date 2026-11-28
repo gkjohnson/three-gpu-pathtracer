@@ -12,11 +12,11 @@ const materialsStorage = /* @__PURE__ */ contextProxy( 'shadingModel.storage.mat
 export function getEvaluateMaterialGraphFn( graphs ) {
 
 	// a switch case per material, setting each field it has a graph for
-	const cases = graphs.map( ( { material, outputs, textures }, index ) => {
+	const cases = graphs.map( ( { material, outputs }, index ) => {
 
 		const assignments = outputs.map( ( { field, type, node } ) => {
 
-			const graphFn = getMaterialGraphFn( `materialGraph${ index }_${ field }`, material, node, type, textures );
+			const graphFn = getMaterialGraphFn( `materialGraph${ index }_${ field }`, material, node, type );
 			return wgslTagCode/* wgsl */`surf.${ field } = ${ graphFn }();`;
 
 		} );

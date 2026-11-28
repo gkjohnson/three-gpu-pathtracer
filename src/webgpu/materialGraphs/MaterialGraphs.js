@@ -1,5 +1,6 @@
 /** @import { Material, Texture } from 'three/webgpu' */
 import { getEvaluateMaterialGraphFn } from './materialGraph.wgsl.js';
+import { getTextureNodes } from './MaterialGraphBuilder.js';
 
 /**
  * Builds node materials' TSL graphs into the surface record. Set with `ShadingModel.setMaterialGraphs`.
@@ -9,9 +10,13 @@ export class MaterialGraphs {
 	constructor() {
 
 		// each material with graphs, its outputs: the surface record "field", its "type" and the graph "node", and the
-		// atlas descriptor of each texture node the graphs sample
+		// texture nodes the graphs sample
 		this.graphs = [];
 		this.graphIndices = new Map();
+
+		// the textures the graphs sample, which the shading model adds to its texture atlas
+		/** @type {Array<Texture>} */
+		this.textures = [];
 
 		// fn evaluateMaterialGraph( hit, vertexData, view, surf: ptr<function, SurfaceRecord> )
 		this.evaluateFn = null;
@@ -19,15 +24,14 @@ export class MaterialGraphs {
 	}
 
 	/**
-	 * Collects the materials' graphs for the shading model's outputs, adding the textures they sample to the atlas with
-	 * "addTexture". Returns true if the kernels need rebuilding.
+	 * Collects the materials' graphs for the shading model's outputs, and the textures they sample. Returns true if
+	 * the kernels need rebuilding.
 	 *
 	 * @param {Array<Material>} materials
 	 * @param {Array<{property:string,field:string,type:string}>} outputs
-	 * @param {function(Texture):number} addTexture
 	 * @returns {boolean}
 	 */
-	update( materials, outputs, addTexture ) {
+	update( materials, outputs ) {
 
 		const graphs = [];
 		this.graphIndices.clear();
@@ -46,9 +50,7 @@ export class MaterialGraphs {
 			// TODO: share graphs that build to the same WGSL. Matching nodes isn't enough since graphs can read the material
 			if ( materialOutputs.length > 0 ) {
 
-				const textures = new Map();
-				getTextureNodes( materialOutputs ).forEach( node => textures.set( node, addTexture( node.value ) ) );
-
+				const textures = getTextureNodes( materialOutputs.map( ( { node } ) => node ) );
 				this.graphIndices.set( material, graphs.length );
 				graphs.push( { material, outputs: materialOutputs, textures } );
 
@@ -58,6 +60,7 @@ export class MaterialGraphs {
 
 		const changed = this.evaluateFn === null || ! areGraphsEqual( graphs, this.graphs );
 		this.graphs = graphs;
+		this.textures = graphs.flatMap( graph => graph.textures.map( node => node.value ) );
 		if ( changed ) {
 
 			this.evaluateFn = getEvaluateMaterialGraphFn( graphs );
@@ -82,8 +85,7 @@ export class MaterialGraphs {
 
 }
 
-// whether the graphs have the same materials, each with the same nodes for the same fields and the same texture
-// descriptors
+// whether the graphs have the same materials, each with the same nodes for the same fields, sampling the same textures
 function areGraphsEqual( graphsA, graphsB ) {
 
 	if ( graphsA.length !== graphsB.length ) {
@@ -114,15 +116,18 @@ function areGraphsEqual( graphsA, graphsB ) {
 
 		}
 
-		if ( graphA.textures.size !== graphB.textures.size ) {
+		// the textures' atlas descriptors are built into the kernels
+		if ( graphA.textures.length !== graphB.textures.length ) {
 
 			return false;
 
 		}
 
-		for ( const [ node, descriptor ] of graphA.textures ) {
+		for ( let j = 0; j < graphA.textures.length; j ++ ) {
 
-			if ( graphB.textures.get( node ) !== descriptor ) {
+			const textureA = graphA.textures[ j ];
+			const textureB = graphB.textures[ j ];
+			if ( textureA !== textureB || textureA.value !== textureB.value ) {
 
 				return false;
 
@@ -133,36 +138,5 @@ function areGraphsEqual( graphsA, graphsB ) {
 	}
 
 	return true;
-
-}
-
-// the 2D texture nodes the outputs' graphs read, which are sampled from the atlas. Others, like 3D textures, are
-// sampled directly. Doesn't count those only created inside TSL function bodies
-function getTextureNodes( outputs ) {
-
-	const textures = new Set();
-	const seen = new Set();
-	const traverse = node => {
-
-		if ( ! node || ! node.isNode || seen.has( node ) ) {
-
-			return;
-
-		}
-
-		seen.add( node );
-		const is2D = ! node.isTexture3DNode && ! node.isCubeTextureNode && ! node.isStorageTextureNode && ! node.isPassTextureNode;
-		if ( node.isTextureNode && is2D ) {
-
-			textures.add( node );
-
-		}
-
-		node.getChildren().forEach( traverse );
-
-	};
-
-	outputs.forEach( ( { node } ) => traverse( node ) );
-	return textures;
 
 }
