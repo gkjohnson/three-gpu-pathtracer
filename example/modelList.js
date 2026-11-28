@@ -11,56 +11,63 @@ const LDRAW_CREDIT = 'Model courtesy of the <a href="https://omr.ldraw.org/">LDr
 const MECABRICKS_CREDIT = 'Model courtesy of <a href="https://mecabricks.com/">MecaBricks library</a>.';
 const LDRAW_MODELS_URL = 'https://raw.githubusercontent.com/gkjohnson/ldraw-parts-library/master/models';
 
-// The RenderMan teapot as in the depth of field demo, the pot and its base ring and logo, in one space two units tall
-// and standing on the origin, so procedural patterns read from "positionLocal" line up across the parts. The file's
-// quantized attributes are converted to floats so they can be transformed
-const TEAPOT_POT = [ 'teapot_Body_Hollow', 'teapot_Lid', 'teapot_Foot_Left_02', 'teapot_Foot_Right_02', 'teapot_Steps_02' ];
-const TEAPOT_TRIM = [ 'teapot_Base_02', 'renderman_Text' ];
-function getTeapotParts( model ) {
+// the RenderMan teapot's parts, as in the depth of field demo: the pot, and the trim of its base ring and logo
+const TEAPOT_POT_PARTS = [ 'teapot_Body_Hollow', 'teapot_Lid', 'teapot_Foot_Left_02', 'teapot_Foot_Right_02', 'teapot_Steps_02' ];
+const TEAPOT_TRIM_PARTS = [ 'teapot_Base_02', 'renderman_Text' ];
 
-	model.updateMatrixWorld( true );
-	const toFloat = attribute => {
+// copies an attribute as floats, since the teapot's are quantized and can't be transformed
+function toFloatAttribute( attribute ) {
 
-		const array = new Float32Array( attribute.count * attribute.itemSize );
-		for ( let i = 0; i < attribute.count; i ++ ) {
+	const array = new Float32Array( attribute.count * attribute.itemSize );
+	for ( let i = 0; i < attribute.count; i ++ ) {
 
-			for ( let c = 0; c < attribute.itemSize; c ++ ) {
+		for ( let c = 0; c < attribute.itemSize; c ++ ) {
 
-				array[ i * attribute.itemSize + c ] = attribute.getComponent( i, c );
-
-			}
+			array[ i * attribute.itemSize + c ] = attribute.getComponent( i, c );
 
 		}
 
-		return new BufferAttribute( array, attribute.itemSize );
+	}
 
-	};
+	return new BufferAttribute( array, attribute.itemSize );
 
-	const box = new Box3();
-	const getGeometry = name => {
+}
+
+// Returns the teapot's pot and trim parts, two units tall and standing on the origin, so patterns read from
+// "positionLocal" line up across the parts, and the angle of its logo around the up axis
+function getTeapot( model ) {
+
+	model.updateMatrixWorld( true );
+	const getPart = name => {
 
 		const mesh = model.getObjectByName( name );
 		const geometry = new BufferGeometry();
 		geometry.setIndex( mesh.geometry.index );
-		geometry.setAttribute( 'position', toFloat( mesh.geometry.attributes.position ) );
-		geometry.setAttribute( 'normal', toFloat( mesh.geometry.attributes.normal ) );
+		geometry.setAttribute( 'position', toFloatAttribute( mesh.geometry.attributes.position ) );
+		geometry.setAttribute( 'normal', toFloatAttribute( mesh.geometry.attributes.normal ) );
 		geometry.applyMatrix4( mesh.matrixWorld );
 		geometry.computeBoundingBox();
-		box.union( geometry.boundingBox );
 		return geometry;
 
 	};
 
-	const pot = TEAPOT_POT.map( getGeometry );
-	const trim = TEAPOT_TRIM.map( getGeometry );
+	const pot = TEAPOT_POT_PARTS.map( getPart );
+	const trim = TEAPOT_TRIM_PARTS.map( getPart );
+	const parts = [ ...pot, ...trim ];
+
+	const box = new Box3();
+	parts.forEach( geometry => box.union( geometry.boundingBox ) );
 	const center = box.getCenter( new Vector3() );
 	const scale = 2 / ( box.max.y - box.min.y );
-	[ ...pot, ...trim ].forEach( geometry => geometry.translate( - center.x, - box.min.y, - center.z ).scale( scale, scale, scale ) );
-	return { pot, trim };
+	parts.forEach( geometry => geometry.translate( - center.x, - box.min.y, - center.z ).scale( scale, scale, scale ) );
+
+	const logo = trim[ TEAPOT_TRIM_PARTS.indexOf( 'renderman_Text' ) ];
+	const logoCenter = logo.boundingBox.getCenter( new Vector3() );
+	return { pot, trim, logoAngle: Math.atan2( logoCenter.x, logoCenter.z ) };
 
 }
 
-// Procedural node materials written in TSL, read in the teapot's space from "getTeapotParts"
+// Procedural node materials written in TSL, read in the teapot's space from "getTeapot"
 function createTslMaterials() {
 
 	const position = positionLocal;
@@ -464,24 +471,19 @@ export const MODEL_LIST = {
 		materialGraphs: true,
 		postProcess: model => {
 
-			// copies of the teapot, each with one of the procedural materials and a matte white base and logo
-			const { pot, trim } = getTeapotParts( model );
+			const { pot, trim, logoAngle } = getTeapot( model );
 			const trimMaterial = new MeshPhysicalMaterial( { color: 0xf0f0f0, roughness: 1 } );
-
-			// turned so the logo faces the default camera, which looks from ( - 1, 0, 1 )
-			const logo = trim[ TEAPOT_TRIM.indexOf( 'renderman_Text' ) ];
-			logo.computeBoundingBox();
-			const logoCenter = logo.boundingBox.getCenter( new Vector3() );
-			const rotation = Math.atan2( - 1, 1 ) - Math.atan2( logoCenter.x, logoCenter.z );
-
 			model.clear();
-			createTslMaterials().forEach( ( material, i, materials ) => {
 
-				// around a circle, with one teapot nearest the camera
+			// a ring of teapots, one per material, with one nearest the camera, all turned so their logos face the
+			// default camera at ( - 1, 0, 1 )
+			const materials = createTslMaterials();
+			materials.forEach( ( material, i ) => {
+
 				const angle = 3 * Math.PI / 4 + i * 2 * Math.PI / materials.length;
 				const teapot = new Group();
 				teapot.position.set( Math.cos( angle ), 0, Math.sin( angle ) ).multiplyScalar( 2.6 );
-				teapot.rotation.y = rotation;
+				teapot.rotation.y = Math.atan2( - 1, 1 ) - logoAngle;
 				pot.forEach( geometry => teapot.add( new Mesh( geometry, material ) ) );
 				trim.forEach( geometry => teapot.add( new Mesh( geometry, trimMaterial ) ) );
 				model.add( teapot );

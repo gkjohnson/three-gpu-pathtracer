@@ -166,7 +166,7 @@ class MaterialGraphBodyNode extends Node {
 
 }
 
-// Builds a material graph as three.js builds a fragment shader. Bindings and helper functions are declared in the
+// Builds a material graph as three.js builds a material's shader. Bindings and helper functions are declared in the
 // kernel's builder
 class MaterialGraphBuilder extends WGSLNodeBuilder {
 
