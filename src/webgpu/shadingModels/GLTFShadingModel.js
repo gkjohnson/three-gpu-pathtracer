@@ -54,6 +54,7 @@ export class GLTFShadingModel extends ShadingModel {
 		this.iridescentFresnel = iridescentFresnel;
 		this.transmissionFresnel = transmissionFresnelFunc( iridescentFresnel );
 
+		// the node material outputs whose TSL graphs replace surface record fields, by property, field and type
 		this.materialGraphOutputs = [
 			{ property: 'colorNode', field: 'color', type: 'vec3' },
 			{ property: 'opacityNode', field: 'opacity', type: 'float' },
