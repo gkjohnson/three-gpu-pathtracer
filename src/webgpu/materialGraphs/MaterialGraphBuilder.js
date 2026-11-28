@@ -5,7 +5,7 @@ import {
 	cameraViewMatrix, cameraWorldMatrix, cameraNormalMatrix, cameraPosition, cameraProjectionMatrix,
 	cameraProjectionMatrixInverse, cameraNear, cameraFar,
 } from 'three/tsl';
-import { wgslTagFn, wgslTagCode, contextProxy, contextProxyFn } from 'three-mesh-bvh/webgpu';
+import { wgslTagFn, wgslTagCode, contextProxy, contextProxyFn, WGSLTagFnNode } from 'three-mesh-bvh/webgpu';
 import { getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
 import { hitRecordStruct } from '../nodes/structs.wgsl.js';
 
@@ -30,6 +30,69 @@ VaryingNode.prototype.setup = function ( builder ) {
 	this.setupVarying( builder );
 
 	builder.flowNodeFromShaderStage( 'vertex', this.node );
+
+};
+
+// TODO: remove once three-mesh-bvh's "WGSLTagFnNode.getNodeFunction" works before setup. three-mesh-bvh's
+// "getNodeFunction", setting up the node first when three reads a call's type before it's set up
+WGSLTagFnNode.prototype.getNodeFunction = function ( builder ) {
+
+	if ( this._normalizedArgs === undefined ) this.setup( builder );
+
+	const { tokens, _normalizedArgs } = this;
+	const nodeData = builder.getDataFromNode( this );
+	let nodeFunction = nodeData.nodeFunction;
+	if ( nodeFunction === undefined ) {
+
+		// reconstruct the full code with known names for struct args
+		// and dummy identifiers for everything else
+		let fullCode = '';
+		for ( let i = 0, l = tokens.length; i < l; i ++ ) {
+
+			fullCode += tokens[ i ];
+
+			if ( i < _normalizedArgs.length ) {
+
+				const arg = _normalizedArgs[ i ];
+				if ( Array.isArray( arg ) ) {
+
+					// include array — no text output
+
+				} else if ( typeof arg === 'string' || typeof arg === 'number' ) {
+
+					// literals
+					fullCode += String( arg );
+
+				} else if ( arg.isStructLayoutNode ) {
+
+					// struct type node
+					fullCode += arg.getNodeType( builder );
+
+				} else if ( arg.isStruct ) {
+
+					// struct
+					fullCode += arg.layout.getNodeType( builder );
+
+				} else {
+
+					fullCode += '_arg' + i;
+
+				}
+
+			}
+
+		}
+
+		// remove comments
+		fullCode = fullCode.replace( /\/\/.*[\n\r]/g, '' );
+
+		// parse it so we have the signature defined - we will define the body content after
+		nodeFunction = builder.parser.parseFunction( fullCode );
+		nodeData.nodeFunction = nodeFunction;
+
+	}
+
+	return nodeFunction;
 
 };
 
@@ -157,7 +220,7 @@ export function getMaterialGraphFn( name, material, node, type ) {
 	return wgslTagFn/* wgsl */`
 		fn ${ name }() -> ${ builder => builder.getType( type ) } {
 
-			${ [ graphGlobals, getGraphPosition, getGraphNormal, getGraphTangent, getGraphUv, getGraphUv1, getGraphColor ] }
+			${ [ graphGlobals ] }
 			${ new MaterialGraphBodyNode( material, node, type ) }
 
 		}
@@ -238,15 +301,13 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 
 		const { kernelBuilder, material } = this;
 		const { camera } = kernelBuilder.getContext();
-		// typed expressions, since three reads their types before a function call node is set up
-		// TODO: call the functions directly once three-mesh-bvh's "WGSLTagFnNode.getNodeFunction" works before setup
 		const attributes = {
-			position: expression( 'getGraphPosition()', 'vec3' ).toVar(),
-			normal: expression( 'getGraphNormal()', 'vec3' ).toVar(),
-			tangent: expression( 'getGraphTangent()', 'vec4' ).toVar(),
-			uv: expression( 'getGraphUv()', 'vec2' ),
-			uv1: expression( 'getGraphUv1()', 'vec2' ),
-			color: expression( 'getGraphColor()', 'vec4' ),
+			position: getGraphPosition().toVar(),
+			normal: getGraphNormal().toVar(),
+			tangent: getGraphTangent().toVar(),
+			uv: getGraphUv(),
+			uv1: getGraphUv1(),
+			color: getGraphColor(),
 		};
 
 		// replace the object, camera and rasterizer values with the hit's
