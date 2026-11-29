@@ -454,12 +454,13 @@ export const getSurfaceRecordFunc = ( {
 		surf.opacity = albedo.a;
 		surf.roughness = roughness;
 
-		// node material graphs replace the surface values
-		// TODO: build three.js' "setupDiffuseColor" in the graphs once they can discard, so its color cascade applies
-		${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`${ evaluateMaterialGraph }( hit, vertexData, view, &surf );` }
+		// node material graphs replace the surface values. A point a graph discards passes through
+		// TODO: build three.js' "setupDiffuseColor" in the graphs now that they can discard, so its color cascade applies
+		var discarded = false;
+		${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`discarded = ${ evaluateMaterialGraph }( hit, vertexData, view, &surf );` }
 
 		surf.color *= tint.rgb;
-		surf.opacity = select( 1.0, surf.opacity * tint.a, material.transparent != 0 );
+		surf.opacity = select( select( 1.0, surf.opacity * tint.a, material.transparent != 0 ), 0.0, discarded );
 		surf.matte = material.matte != 0;
 
 		surf.ior = material.ior;
@@ -702,6 +703,8 @@ const sampleTrianglePoint = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.sampleT
 const sampleTexel = /* @__PURE__ */ contextProxyFn( 'shadingModel.fns.sampleTexel' );
 const getUvFromChannel = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getUvFromChannel' );
 const getColor = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getColor' );
+
+// TODO: run the material's graphs here too, so points they discard don't cast shadows
 export const getHitOpacityFunc = wgslTagFn/* wgsl */ `
 
 	fn getHitOpacity( materialIndex: u32, objectAlpha: f32, indices: vec3u, attributesOffset: u32, barycoord: vec3f, side: f32 ) -> f32 {
