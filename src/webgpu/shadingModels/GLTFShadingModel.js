@@ -1,7 +1,7 @@
 import { BackSide, FrontSide, DoubleSide, ColorManagement, Vector3 } from 'three/webgpu';
 import {
-	float, diffuseColor, diffuseContribution, metalness, roughness, ior, specularColor, specularColorBlended, specularF90,
-	diffuseRoughness, clearcoat, clearcoatRoughness, sheen, sheenRoughness, iridescence, iridescenceIOR,
+	float, vec3, cameraWorldMatrix, diffuseColor, diffuseContribution, metalness, roughness, ior, specularColor,
+	specularColorBlended, specularF90, diffuseRoughness, clearcoat, clearcoatRoughness, sheen, sheenRoughness, iridescence, iridescenceIOR,
 	iridescenceThickness, transmission, dispersion, emissive,
 } from 'three/tsl';
 import { wgslTagFn, contextProxy, contextProxyFn } from 'three-mesh-bvh/webgpu';
@@ -59,12 +59,13 @@ export class GLTFShadingModel extends ShadingModel {
 		this.transmissionFresnel = transmissionFresnelFunc( iridescentFresnel );
 
 		// the node material outputs whose TSL graphs replace surface record fields, by property, field and type, in the
-		// order three.js' "NodeMaterial.setup" evaluates them, so later graphs read earlier ones. The normals are first, as
-		// three.js builds them on first read, and the opacity is written before the color, whose alpha multiplies it as in
-		// three.js' "setupDiffuseColor"
+		// order three.js' "NodeMaterial.setup" evaluates them, so later graphs read earlier ones. The opacity is written
+		// before the color, whose alpha multiplies it as in three.js' "setupDiffuseColor"
+		const toWorldNormal = node => vec3( node ).transformDirection( cameraWorldMatrix );
 		this.materialGraphOutputs = [
-			{ property: 'normalNode', field: 'normal', type: 'vec3', isNormal: true },
-			{ property: 'clearcoatNormalNode', field: 'clearcoatNormal', type: 'vec3', isNormal: true },
+			// normal graphs are in view space
+			{ property: 'normalNode', field: 'normal', type: 'vec3', transform: toWorldNormal },
+			{ property: 'clearcoatNormalNode', field: 'clearcoatNormal', type: 'vec3', transform: toWorldNormal },
 			{ property: 'opacityNode', field: 'opacity', type: 'float' },
 			{ property: 'colorNode', field: 'color', type: 'vec4', write: 'surf.color = value.rgb; surf.opacity *= value.a;' },
 			{ property: 'metalnessNode', field: 'metalness', type: 'float' },
@@ -856,8 +857,8 @@ export class GLTFShadingModel extends ShadingModel {
 
 			intArray[ index ++ ] = this.getTextureDescriptor( m, 'emissiveMap' );
 
-			// normals - offset 16
-			intArray[ index ++ ] = this.getTextureDescriptor( m, 'normalMap' );
+			// normals - offset 16. A normal graph replaces the normal map
+			intArray[ index ++ ] = m.normalNode ? - 1 : this.getTextureDescriptor( m, 'normalMap' );
 			index ++; // because of vec2 alignment
 			if ( 'normalScale' in m ) {
 
@@ -874,7 +875,7 @@ export class GLTFShadingModel extends ShadingModel {
 			// clearcoat - offset 20
 			floatArray[ index ++ ] = this.getField( m, 'clearcoat', 0.0 );
 			intArray[ index ++ ] = this.getTextureDescriptor( m, 'clearcoatMap' );
-			intArray[ index ++ ] = this.getTextureDescriptor( m, 'clearcoatNormalMap' );
+			intArray[ index ++ ] = m.clearcoatNormalNode ? - 1 : this.getTextureDescriptor( m, 'clearcoatNormalMap' );
 			index ++; // because of vec2 alignment
 
 			// offset 24

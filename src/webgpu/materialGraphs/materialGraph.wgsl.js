@@ -1,5 +1,3 @@
-import { SubBuildNode } from 'three/webgpu';
-import { vec3, cameraWorldMatrix } from 'three/tsl';
 import { wgslTagFn, wgslTagCode, contextProxy } from 'three-mesh-bvh/webgpu';
 import { hitRecordStruct } from '../nodes/structs.wgsl.js';
 import { getMaterialGraphFn, setMaterialGraphHitFn, graphGlobals, toGraphRecord } from './MaterialGraphBuilder.js';
@@ -17,10 +15,9 @@ export function getEvaluateMaterialGraphFn( graphs ) {
 	// a switch case per material, setting each field it has a graph for, in order, so later graphs read earlier ones
 	const cases = graphs.map( ( { material, outputs }, index ) => {
 
-		const assignments = outputs.map( ( { field, type, node, isNormal, write } ) => {
+		const assignments = outputs.map( ( { field, type, node, transform, write } ) => {
 
-			// normal graphs read the geometry normal, as three.js builds them, and are in view space
-			const graphNode = isNormal ? new SubBuildNode( vec3( node ), 'NORMAL', 'vec3' ).transformDirection( cameraWorldMatrix ) : node;
+			const graphNode = transform ? transform( node ) : node;
 			const graphFn = getMaterialGraphFn( `materialGraph${ index }_${ field }`, material, graphNode, type );
 			if ( write ) {
 
