@@ -457,10 +457,12 @@ export const getSurfaceRecordFunc = ( {
 		// node material graphs replace the surface values. A point a graph discards passes through
 		// TODO: build three.js' "setupDiffuseColor" in the graphs now that they can discard, so its color cascade applies
 		var discarded = false;
-		${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`${ evaluateMaterialGraph }( hit, vertexData, view, &surf, &discarded );` }
+		${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
+			${ evaluateMaterialGraph }( hit, vertexData, view, &surf, &discarded );
+		` }
 
 		surf.color *= tint.rgb;
-		surf.opacity = select( select( 1.0, surf.opacity * tint.a, material.transparent != 0 ), 0.0, discarded );
+		surf.opacity = select( 1.0, surf.opacity * tint.a, material.transparent != 0 ) * f32( ! discarded );
 		surf.matte = material.matte != 0;
 
 		surf.ior = material.ior;
