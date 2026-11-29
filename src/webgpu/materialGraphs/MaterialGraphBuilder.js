@@ -282,6 +282,8 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 			...kernelBuilder.getContext(),
 			getAttribute: name => attributes[ name ] ?? null,
 			setupNormal: () => expression( 'graphSurf.normal', 'vec3' ).transformDirection( viewMatrix ),
+			// TODO: move this out of the graph builder, into the shading model, since the clearcoat normal is GLTF specific
+			setupClearcoatNormal: () => expression( 'graphSurf.clearcoatNormal', 'vec3' ).transformDirection( viewMatrix ),
 			setupPositionView: () => material.setupPositionView( this ),
 		};
 

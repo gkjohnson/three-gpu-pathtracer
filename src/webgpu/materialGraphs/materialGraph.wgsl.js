@@ -15,9 +15,10 @@ export function getEvaluateMaterialGraphFn( graphs ) {
 	// a switch case per material, setting each field it has a graph for, in order, so later graphs read earlier ones
 	const cases = graphs.map( ( { material, outputs }, index ) => {
 
-		const assignments = outputs.map( ( { field, type, node, write } ) => {
+		const assignments = outputs.map( ( { field, type, node, transform, write } ) => {
 
-			const graphFn = getMaterialGraphFn( `materialGraph${ index }_${ field }`, material, node, type );
+			const graphNode = transform ? transform( node ) : node;
+			const graphFn = getMaterialGraphFn( `materialGraph${ index }_${ field }`, material, graphNode, type );
 			if ( write ) {
 
 				return wgslTagCode/* wgsl */`{ let value = ${ graphFn }(); ${ toGraphRecord( write ) } }`;
