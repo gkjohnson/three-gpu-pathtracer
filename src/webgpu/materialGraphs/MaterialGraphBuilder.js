@@ -3,10 +3,7 @@ import {
 	overrideNodes, expression, convert, mat3, vec3, vec4, frontFacing, positionViewDirection, normalFlat,
 	modelWorldMatrix, modelWorldMatrixInverse, modelNormalMatrix, modelPosition, modelScale, modelDirection, modelViewPosition,
 	cameraViewMatrix, cameraWorldMatrix, cameraNormalMatrix, cameraPosition, cameraProjectionMatrix,
-	cameraProjectionMatrixInverse, cameraNear, cameraFar, mix, pow2,
-	diffuseColor, diffuseContribution, metalness, roughness, ior, specularColor, specularColorBlended, specularF90,
-	diffuseRoughness, clearcoat, clearcoatRoughness, sheen, sheenRoughness, iridescence, iridescenceIOR,
-	iridescenceThickness, transmission, dispersion, emissive,
+	cameraProjectionMatrixInverse, cameraNear, cameraFar,
 } from 'three/tsl';
 import { wgslTagFn, wgslTagCode, contextProxy, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
@@ -219,7 +216,7 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 	buildGraph( node, type ) {
 
 		const { kernelBuilder, material } = this;
-		const { camera } = kernelBuilder.getContext();
+		const { camera, shadingModel } = kernelBuilder.getContext();
 		const attributes = {
 			position: getGraphPosition().toVar(),
 			normal: getGraphNormal().toVar(),
@@ -235,36 +232,22 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 		const { viewMatrix } = camera;
 		const objectPosition = matrixWorld.element( 3 ).xyz;
 
-		// three.js' material properties from the record, as its "setupDiffuseColor" and "setupVariants" assign them.
-		// Roughnesses skip "getRoughness"' geometry roughness, which needs the rasterizer's derivatives
-		// TODO: run the material's own "setupDiffuseColor" and "setupVariants" with its "material*" nodes reading the
-		// record, so three.js assigns these itself instead of this copying its math
-		const surf = ( field, type ) => expression( `graphSurf.${ field }`, type );
-		const surfColor = surf( 'color', 'vec3' );
-		const surfMetalness = surf( 'metalness', 'float' );
-		const surfIor = surf( 'ior', 'float' );
-		const surfSpecularIntensity = surf( 'specularIntensity', 'float' );
-		const surfSpecularColor = pow2( surfIor.sub( 1 ).div( surfIor.add( 1 ) ) ).mul( surf( 'specularColor', 'vec3' ) ).min( vec3( 1 ) ).mul( surfSpecularIntensity );
+		// the shading normals later graphs read, from the record fields the normal outputs write, in view space
+		const readNormal = property => {
+
+			const { field } = shadingModel.materialGraphOutputs.find( output => output.property === property );
+			return expression( `graphSurf.${ field }`, 'vec3' ).transformDirection( viewMatrix );
+
+		};
+
 		const overrides = [
-			[ diffuseColor, vec4( surfColor, surf( 'opacity', 'float' ) ) ],
-			[ diffuseContribution, surfColor.mul( surfMetalness.oneMinus() ) ],
-			[ metalness, surfMetalness ],
-			[ roughness, surf( 'roughness', 'float' ).max( 0.045 ).min( 1 ) ],
-			[ ior, surfIor ],
-			[ specularColor, surfSpecularColor ],
-			[ specularColorBlended, mix( surfSpecularColor, surfColor, surfMetalness ) ],
-			[ specularF90, mix( surfSpecularIntensity, 1, surfMetalness ) ],
-			[ diffuseRoughness, surf( 'diffuseRoughness', 'float' ).clamp() ],
-			[ clearcoat, surf( 'clearcoat', 'float' ) ],
-			[ clearcoatRoughness, surf( 'clearcoatRoughness', 'float' ).max( 0.045 ).min( 1 ) ],
-			[ sheen, surf( 'sheenColor', 'vec3' ).mul( surf( 'sheen', 'float' ) ) ],
-			[ sheenRoughness, surf( 'sheenRoughness', 'float' ) ],
-			[ iridescence, surf( 'iridescence', 'float' ) ],
-			[ iridescenceIOR, surf( 'iridescenceIor', 'float' ) ],
-			[ iridescenceThickness, surf( 'iridescenceThickness', 'float' ) ],
-			[ transmission, surf( 'transmission', 'float' ) ],
-			[ dispersion, surf( 'dispersion', 'float' ) ],
-			[ emissive, surf( 'emission', 'vec3' ) ],
+
+			// the material properties later graphs read, from the record the graphs write
+			...shadingModel.materialGraphProperties.map( ( { node, type, read } ) => {
+
+				return [ node, expression( read.replace( /\bsurf\b/g, 'graphSurf' ), type ) ];
+
+			} ),
 
 			// the camera and object
 			[ cameraViewMatrix, viewMatrix ],
@@ -292,8 +275,8 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 		this.context = {
 			...kernelBuilder.getContext(),
 			getAttribute: name => attributes[ name ] ?? null,
-			setupNormal: () => surf( 'normal', 'vec3' ).transformDirection( viewMatrix ),
-			setupClearcoatNormal: () => surf( 'clearcoatNormal', 'vec3' ).transformDirection( viewMatrix ),
+			setupNormal: () => readNormal( 'normalNode' ),
+			setupClearcoatNormal: () => readNormal( 'clearcoatNormalNode' ),
 			setupPositionView: () => material.setupPositionView( this ),
 		};
 

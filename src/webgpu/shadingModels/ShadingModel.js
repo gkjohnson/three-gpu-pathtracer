@@ -86,6 +86,10 @@ export class ShadingModel {
 		// "isNormal" outputs are view space normals, written in world space
 		this.materialGraphOutputs = [];
 
+		// the three.js material properties later graphs read, as WGSL reading the surface record "surf", e.g.
+		// { node: metalness, type: 'float', read: 'surf.metalness' }
+		this.materialGraphProperties = [];
+
 	}
 
 	/**
