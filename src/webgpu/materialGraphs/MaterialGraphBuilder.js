@@ -246,14 +246,6 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 		const { viewMatrix } = camera;
 		const objectPosition = matrixWorld.element( 3 ).xyz;
 
-		// the shading normals later graphs read, from the record fields the normal outputs write, in view space
-		const readNormal = property => {
-
-			const { field } = shadingModel.materialGraphOutputs.find( output => output.property === property );
-			return expression( `graphSurf.${ field }`, 'vec3' ).transformDirection( viewMatrix );
-
-		};
-
 		const overrides = [
 
 			// the material properties later graphs read, from the record the graphs write
@@ -289,8 +281,9 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 		this.context = {
 			...kernelBuilder.getContext(),
 			getAttribute: name => attributes[ name ] ?? null,
-			setupNormal: () => readNormal( 'normalNode' ),
-			setupClearcoatNormal: () => readNormal( 'clearcoatNormalNode' ),
+			setupNormal: () => expression( 'graphSurf.normal', 'vec3' ).transformDirection( viewMatrix ),
+			// TODO: move this out of the graph builder, into the shading model, since the clearcoat normal is GLTF specific
+			setupClearcoatNormal: () => expression( 'graphSurf.clearcoatNormal', 'vec3' ).transformDirection( viewMatrix ),
 			setupPositionView: () => material.setupPositionView( this ),
 		};
 
