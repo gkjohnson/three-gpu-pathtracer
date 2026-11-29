@@ -74,6 +74,7 @@ export class GLTFShadingModel extends ShadingModel {
 		// Roughnesses skip "getRoughness"' geometry roughness, which needs the rasterizer's derivatives
 		// TODO: run the material's own "setupDiffuseColor" and "setupVariants" with its "material*" nodes reading the
 		// record, so three.js assigns these itself instead of this copying its math
+		// TODO: "surf" is replaced by name with the graphs' record. Make "read" a function taking the record's name instead
 		const iorRatio = '( ( surf.ior - 1.0 ) / ( surf.ior + 1.0 ) )';
 		const specularF0 = `min( ${ iorRatio } * ${ iorRatio } * surf.specularColor, vec3f( 1.0 ) ) * surf.specularIntensity`;
 		this.materialGraphProperties = [
