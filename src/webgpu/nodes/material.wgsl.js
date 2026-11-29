@@ -230,10 +230,6 @@ export const getSurfaceRecordFunc = ( {
 
 		normal *= side;
 
-		normal = ${ ensureValidViewNormal }( normal, faceNormal, view );
-
-		normal = ${ ensureValidReflectionNormal }( normal, faceNormal, view );
-
 		// the object and vertex colors tint the material's color, applied after the material graphs
 		var albedo = vec4( material.color, material.opacity );
 		var tint = objectColor;
@@ -336,10 +332,6 @@ export const getSurfaceRecordFunc = ( {
 
 		clearcoatNormal *= side;
 
-		clearcoatNormal = ${ ensureValidViewNormal }( clearcoatNormal, faceNormal, view );
-
-		clearcoatNormal = ${ ensureValidReflectionNormal }( clearcoatNormal, faceNormal, view );
-
 		var sheenColor = material.sheenColor;
 		if ( material.sheenColorMap != -1 ) {
 
@@ -421,26 +413,6 @@ export const getSurfaceRecordFunc = ( {
 
 		}
 
-		// adjust the surface basis to be oriented along the anisotropic vector
-		let anisotropyStrength = length( anisotropyDirVec );
-		var surfaceBasis = ${ getBasisFromNormalFunc }( normal );
-		if ( anisotropyStrength > 0.0 && length( vertexData.tangent.xyz ) > 0.0 && vertexData.tangent.w != 0.0 ) {
-
-			let anisotropyDir = anisotropyDirVec / anisotropyStrength;
-
-			// re-orthonormalize the tangent against the shading normal so the frame stays orthonormal -
-			// normal map adjustments will cause the normal and tangent to become non-orthonormal.
-			let tangent = normalize( vertexData.tangent.xyz - normal * dot( normal, vertexData.tangent.xyz ) );
-			let bitangent = cross( normal, tangent ) * vertexData.tangent.w;
-
-			surfaceBasis = mat3x3f(
-				tangent * anisotropyDir.x + bitangent * anisotropyDir.y,
-				bitangent * anisotropyDir.x - tangent * anisotropyDir.y,
-				normal
-			);
-
-		}
-
 		var surf: ${ surfaceRecordStruct };
 
 		surf.volumeParticle = false;
@@ -454,17 +426,6 @@ export const getSurfaceRecordFunc = ( {
 		surf.opacity = albedo.a;
 		surf.roughness = roughness;
 
-		// node material graphs replace the surface values. A point a graph discards passes through
-		// TODO: build three.js' "setupDiffuseColor" in the graphs now that they can discard, so its color cascade applies
-		var discarded = false;
-		${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
-			${ evaluateMaterialGraph }( hit, vertexData, view, &surf, &discarded );
-		` }
-
-		surf.color *= tint.rgb;
-		surf.opacity = select( 1.0, surf.opacity * tint.a, material.transparent != 0 ) * f32( ! discarded );
-		surf.matte = material.matte != 0;
-
 		surf.ior = material.ior;
 		surf.transmission = transmission;
 		surf.thinWall = material.thinWall == 1;
@@ -472,6 +433,7 @@ export const getSurfaceRecordFunc = ( {
 
 		surf.clearcoatNormal = clearcoatNormal;
 		surf.clearcoat = clearcoat;
+		surf.clearcoatRoughness = clearcoatRoughness;
 
 		surf.iridescence = iridescence;
 		surf.iridescenceIor = material.iridescenceIor;
@@ -482,23 +444,63 @@ export const getSurfaceRecordFunc = ( {
 
 		surf.sheen = material.sheen;
 		surf.sheenColor = sheenColor;
+		surf.sheenRoughness = sheenRoughness;
+
+		// node material graphs replace the surface values. A point a graph discards passes through
+		// TODO: build three.js' "setupDiffuseColor" in the graphs now that they can discard, so its color cascade applies
+		var discarded = false;
+		${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
+			${ evaluateMaterialGraph }( hit, vertexData, view, &surf, &discarded );
+		` }
+
+		surf.normal = ${ ensureValidViewNormal }( surf.normal, faceNormal, view );
+		surf.normal = ${ ensureValidReflectionNormal }( surf.normal, faceNormal, view );
+		surf.clearcoatNormal = ${ ensureValidViewNormal }( surf.clearcoatNormal, faceNormal, view );
+		surf.clearcoatNormal = ${ ensureValidReflectionNormal }( surf.clearcoatNormal, faceNormal, view );
+
+		// adjust the surface basis to be oriented along the anisotropic vector
+		let anisotropyStrength = length( anisotropyDirVec );
+		var surfaceBasis = ${ getBasisFromNormalFunc }( surf.normal );
+		if ( anisotropyStrength > 0.0 && length( vertexData.tangent.xyz ) > 0.0 && vertexData.tangent.w != 0.0 ) {
+
+			let anisotropyDir = anisotropyDirVec / anisotropyStrength;
+
+			// re-orthonormalize the tangent against the shading normal so the frame stays orthonormal -
+			// normal map adjustments will cause the normal and tangent to become non-orthonormal.
+			let tangent = normalize( vertexData.tangent.xyz - surf.normal * dot( surf.normal, vertexData.tangent.xyz ) );
+			let bitangent = cross( surf.normal, tangent ) * vertexData.tangent.w;
+
+			surfaceBasis = mat3x3f(
+				tangent * anisotropyDir.x + bitangent * anisotropyDir.y,
+				bitangent * anisotropyDir.x - tangent * anisotropyDir.y,
+				surf.normal
+			);
+
+		}
+
+		// discarded and alpha tested surfaces below the cutoff are passed, like in "getHitOpacity"
+		surf.color *= tint.rgb;
+		let opacity = surf.opacity * tint.a;
+		let alphaTested = discarded || opacity < material.alphaTest || opacity <= 0.0;
+		surf.opacity = select( select( 1.0, opacity, material.transparent != 0 ), 0.0, alphaTested );
+		surf.matte = material.matte != 0;
 
 		let minRoughness = max( MIN_ROUGHNESS, blurRoughness );
 		surf.roughness = clamp( surf.roughness, minRoughness, 1.0 );
-		surf.clearcoatRoughness = clamp( clearcoatRoughness, minRoughness, 1.0 );
-		surf.sheenRoughness = clamp( sheenRoughness, minRoughness, 1.0 );
+		surf.clearcoatRoughness = clamp( surf.clearcoatRoughness, minRoughness, 1.0 );
+		surf.sheenRoughness = clamp( surf.sheenRoughness, minRoughness, 1.0 );
 		surf.anisotropy = anisotropyStrength;
 
 		// frontFace is used to determine transmissive properties and PDF. If no transmission is used
 		// then we can just always assume this is a front face.
-		surf.frontFace = side == 1.0 || transmission == 0.0;
-		if ( material.thinWall == 1 || surf.frontFace ) {
+		surf.frontFace = side == 1.0 || surf.transmission == 0.0;
+		if ( surf.thinWall || surf.frontFace ) {
 
-			surf.eta = 1.0 / material.ior;
+			surf.eta = 1.0 / surf.ior;
 
 		} else {
 
-			surf.eta = material.ior;
+			surf.eta = surf.ior;
 
 		}
 		surf.f0 = ${ iorToF0Func }( surf.eta );
@@ -706,7 +708,9 @@ const sampleTexel = /* @__PURE__ */ contextProxyFn( 'shadingModel.fns.sampleTexe
 const getUvFromChannel = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getUvFromChannel' );
 const getColor = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getColor' );
 
-// TODO: run the material's graphs here too, so points they discard don't cast shadows
+// TODO: run the material's graphs here too. Traversal alpha tests the material's own opacity, while the surface record
+// alpha tests the graph's, so shadows ignore graph opacity and Discard, and a point the material's opacity cuts is cut
+// even when the graph's opacity is above the cutoff
 export const getHitOpacityFunc = wgslTagFn/* wgsl */ `
 
 	fn getHitOpacity( materialIndex: u32, objectAlpha: f32, indices: vec3u, attributesOffset: u32, barycoord: vec3f, side: f32 ) -> f32 {

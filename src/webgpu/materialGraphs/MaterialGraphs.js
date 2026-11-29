@@ -27,7 +27,7 @@ export class MaterialGraphs {
 	 * the kernels need rebuilding.
 	 *
 	 * @param {Array<Material>} materials
-	 * @param {Array<{property:string,field:string,type:string}>} outputs
+	 * @param {Array<{property:string,field:string,type:string,transform?:Function,write?:string}>} outputs
 	 * @returns {boolean}
 	 */
 	update( materials, outputs ) {
@@ -44,7 +44,7 @@ export class MaterialGraphs {
 
 			const materialOutputs = outputs
 				.filter( ( { property } ) => material[ property ] )
-				.map( ( { property, field, type } ) => ( { field, type, node: material[ property ] } ) );
+				.map( ( { property, ...output } ) => ( { ...output, node: material[ property ] } ) );
 
 			// TODO: share graphs that build to the same WGSL. Matching nodes isn't enough since graphs can read the material
 			if ( materialOutputs.length > 0 ) {
