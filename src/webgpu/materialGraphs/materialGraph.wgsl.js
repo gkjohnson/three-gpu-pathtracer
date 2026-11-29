@@ -1,6 +1,8 @@
+import { SubBuildNode } from 'three/webgpu';
+import { vec3, cameraWorldMatrix } from 'three/tsl';
 import { wgslTagFn, wgslTagCode, contextProxy } from 'three-mesh-bvh/webgpu';
 import { hitRecordStruct } from '../nodes/structs.wgsl.js';
-import { getMaterialGraphFn, setMaterialGraphHitFn } from './MaterialGraphBuilder.js';
+import { getMaterialGraphFn, setMaterialGraphHitFn, graphGlobals } from './MaterialGraphBuilder.js';
 
 const attributesStruct = /* @__PURE__ */ contextProxy( 'bvhData.structs.attributes' );
 const surfaceRecordStruct = /* @__PURE__ */ contextProxy( 'shadingModel.structs.surfaceRecord' );
@@ -11,13 +13,15 @@ const materialsStorage = /* @__PURE__ */ contextProxy( 'shadingModel.storage.mat
 // TODO: add the ray state, like the pixel and bounce, to the graph globals for the graphs that read them
 export function getEvaluateMaterialGraphFn( graphs ) {
 
-	// a switch case per material, setting each field it has a graph for
+	// a switch case per material, setting each field it has a graph for, in order, so later graphs read earlier ones
 	const cases = graphs.map( ( { material, outputs }, index ) => {
 
-		const assignments = outputs.map( ( { field, type, node } ) => {
+		const assignments = outputs.map( ( { field, type, node, isNormal } ) => {
 
-			const graphFn = getMaterialGraphFn( `materialGraph${ index }_${ field }`, material, node, type );
-			return wgslTagCode/* wgsl */`surf.${ field } = ${ graphFn }();`;
+			// normal graphs read the geometry normal, as three.js builds them, and are in view space
+			const graphNode = isNormal ? new SubBuildNode( vec3( node ), 'NORMAL', 'vec3' ).transformDirection( cameraWorldMatrix ) : node;
+			const graphFn = getMaterialGraphFn( `materialGraph${ index }_${ field }`, material, graphNode, type );
+			return wgslTagCode/* wgsl */`graphSurf.${ field } = ${ graphFn }();`;
 
 		} );
 
@@ -39,7 +43,8 @@ export function getEvaluateMaterialGraphFn( graphs ) {
 			surf: ptr<function, ${ surfaceRecordStruct }>,
 		) -> void {
 
-			${ setMaterialGraphHitFn }( hit, vertexData, view, surf.normal );
+			${ [ graphGlobals ] }
+			${ setMaterialGraphHitFn }( hit, vertexData, view, *surf );
 
 			let materialIndex = ${ objectsStorage }[ hit.objectIndex ].materialIndex;
 			switch ( ${ materialsStorage }[ materialIndex ].graphIndex ) {
@@ -48,6 +53,8 @@ export function getEvaluateMaterialGraphFn( graphs ) {
 				default: {}
 
 			}
+
+			*surf = graphSurf;
 
 		}
 	`;

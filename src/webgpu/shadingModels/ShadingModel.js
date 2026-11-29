@@ -82,7 +82,8 @@ export class ShadingModel {
 		this.texturesMap = new Map();
 		this.materialGraphs = null;
 
-		// the graph outputs the surface record supports, e.g. { property: 'colorNode', field: 'color', type: 'vec3' }
+		// the graph outputs the surface record supports, e.g. { property: 'colorNode', field: 'color', type: 'vec3' }.
+		// "isNormal" outputs are view space normals, written in world space
 		this.materialGraphOutputs = [];
 
 	}

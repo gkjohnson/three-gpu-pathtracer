@@ -230,10 +230,6 @@ export const getSurfaceRecordFunc = ( {
 
 		normal *= side;
 
-		normal = ${ ensureValidViewNormal }( normal, faceNormal, view );
-
-		normal = ${ ensureValidReflectionNormal }( normal, faceNormal, view );
-
 		// the object and vertex colors tint the material's color, applied after the material graphs
 		var albedo = vec4( material.color, material.opacity );
 		var tint = objectColor;
@@ -336,10 +332,6 @@ export const getSurfaceRecordFunc = ( {
 
 		clearcoatNormal *= side;
 
-		clearcoatNormal = ${ ensureValidViewNormal }( clearcoatNormal, faceNormal, view );
-
-		clearcoatNormal = ${ ensureValidReflectionNormal }( clearcoatNormal, faceNormal, view );
-
 		var sheenColor = material.sheenColor;
 		if ( material.sheenColorMap != -1 ) {
 
@@ -421,26 +413,6 @@ export const getSurfaceRecordFunc = ( {
 
 		}
 
-		// adjust the surface basis to be oriented along the anisotropic vector
-		let anisotropyStrength = length( anisotropyDirVec );
-		var surfaceBasis = ${ getBasisFromNormalFunc }( normal );
-		if ( anisotropyStrength > 0.0 && length( vertexData.tangent.xyz ) > 0.0 && vertexData.tangent.w != 0.0 ) {
-
-			let anisotropyDir = anisotropyDirVec / anisotropyStrength;
-
-			// re-orthonormalize the tangent against the shading normal so the frame stays orthonormal -
-			// normal map adjustments will cause the normal and tangent to become non-orthonormal.
-			let tangent = normalize( vertexData.tangent.xyz - normal * dot( normal, vertexData.tangent.xyz ) );
-			let bitangent = cross( normal, tangent ) * vertexData.tangent.w;
-
-			surfaceBasis = mat3x3f(
-				tangent * anisotropyDir.x + bitangent * anisotropyDir.y,
-				bitangent * anisotropyDir.x - tangent * anisotropyDir.y,
-				normal
-			);
-
-		}
-
 		var surf: ${ surfaceRecordStruct };
 
 		surf.volumeParticle = false;
@@ -454,14 +426,6 @@ export const getSurfaceRecordFunc = ( {
 		surf.opacity = albedo.a;
 		surf.roughness = roughness;
 
-		// node material graphs replace the surface values
-		// TODO: build three.js' "setupDiffuseColor" in the graphs once they can discard, so its color cascade applies
-		${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`${ evaluateMaterialGraph }( hit, vertexData, view, &surf );` }
-
-		surf.color *= tint.rgb;
-		surf.opacity = select( 1.0, surf.opacity * tint.a, material.transparent != 0 );
-		surf.matte = material.matte != 0;
-
 		surf.ior = material.ior;
 		surf.transmission = transmission;
 		surf.thinWall = material.thinWall == 1;
@@ -469,6 +433,7 @@ export const getSurfaceRecordFunc = ( {
 
 		surf.clearcoatNormal = clearcoatNormal;
 		surf.clearcoat = clearcoat;
+		surf.clearcoatRoughness = clearcoatRoughness;
 
 		surf.iridescence = iridescence;
 		surf.iridescenceIor = material.iridescenceIor;
@@ -479,6 +444,42 @@ export const getSurfaceRecordFunc = ( {
 
 		surf.sheen = material.sheen;
 		surf.sheenColor = sheenColor;
+		surf.sheenRoughness = sheenRoughness;
+
+		// node material graphs replace the surface values
+		// TODO: build three.js' "setupDiffuseColor" in the graphs once they can discard, so its color cascade applies
+		${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
+			${ evaluateMaterialGraph }( hit, vertexData, view, &surf );
+		` }
+
+		surf.normal = ${ ensureValidViewNormal }( surf.normal, faceNormal, view );
+		surf.normal = ${ ensureValidReflectionNormal }( surf.normal, faceNormal, view );
+		surf.clearcoatNormal = ${ ensureValidViewNormal }( surf.clearcoatNormal, faceNormal, view );
+		surf.clearcoatNormal = ${ ensureValidReflectionNormal }( surf.clearcoatNormal, faceNormal, view );
+
+		// adjust the surface basis to be oriented along the anisotropic vector
+		let anisotropyStrength = length( anisotropyDirVec );
+		var surfaceBasis = ${ getBasisFromNormalFunc }( surf.normal );
+		if ( anisotropyStrength > 0.0 && length( vertexData.tangent.xyz ) > 0.0 && vertexData.tangent.w != 0.0 ) {
+
+			let anisotropyDir = anisotropyDirVec / anisotropyStrength;
+
+			// re-orthonormalize the tangent against the shading normal so the frame stays orthonormal -
+			// normal map adjustments will cause the normal and tangent to become non-orthonormal.
+			let tangent = normalize( vertexData.tangent.xyz - surf.normal * dot( surf.normal, vertexData.tangent.xyz ) );
+			let bitangent = cross( surf.normal, tangent ) * vertexData.tangent.w;
+
+			surfaceBasis = mat3x3f(
+				tangent * anisotropyDir.x + bitangent * anisotropyDir.y,
+				bitangent * anisotropyDir.x - tangent * anisotropyDir.y,
+				surf.normal
+			);
+
+		}
+
+		surf.color *= tint.rgb;
+		surf.opacity = select( 1.0, surf.opacity * tint.a, material.transparent != 0 );
+		surf.matte = material.matte != 0;
 
 		let minRoughness = max( MIN_ROUGHNESS, blurRoughness );
 		surf.roughness = clamp( surf.roughness, minRoughness, 1.0 );

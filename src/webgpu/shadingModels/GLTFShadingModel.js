@@ -54,12 +54,15 @@ export class GLTFShadingModel extends ShadingModel {
 		this.iridescentFresnel = iridescentFresnel;
 		this.transmissionFresnel = transmissionFresnelFunc( iridescentFresnel );
 
-		// the node material outputs whose TSL graphs replace surface record fields, by property, field and type
+		// the node material outputs whose TSL graphs replace surface record fields, by property, field and type, in the
+		// order three.js' "NodeMaterial.setup" evaluates them. The normals are first, as three.js builds them on first read
 		this.materialGraphOutputs = [
+			{ property: 'normalNode', field: 'normal', type: 'vec3', isNormal: true },
+			{ property: 'clearcoatNormalNode', field: 'clearcoatNormal', type: 'vec3', isNormal: true },
 			{ property: 'colorNode', field: 'color', type: 'vec3' },
 			{ property: 'opacityNode', field: 'opacity', type: 'float' },
-			{ property: 'roughnessNode', field: 'roughness', type: 'float' },
 			{ property: 'metalnessNode', field: 'metalness', type: 'float' },
+			{ property: 'roughnessNode', field: 'roughness', type: 'float' },
 			{ property: 'emissiveNode', field: 'emission', type: 'vec3' },
 		];
 

@@ -3,7 +3,10 @@ import {
 	overrideNodes, expression, convert, mat3, vec3, vec4, frontFacing, positionViewDirection, normalFlat,
 	modelWorldMatrix, modelWorldMatrixInverse, modelNormalMatrix, modelPosition, modelScale, modelDirection, modelViewPosition,
 	cameraViewMatrix, cameraWorldMatrix, cameraNormalMatrix, cameraPosition, cameraProjectionMatrix,
-	cameraProjectionMatrixInverse, cameraNear, cameraFar,
+	cameraProjectionMatrixInverse, cameraNear, cameraFar, mix, pow2,
+	diffuseColor, diffuseContribution, metalness, roughness, ior, specularColor, specularColorBlended, specularF90,
+	diffuseRoughness, clearcoat, clearcoatRoughness, sheen, sheenRoughness, iridescence, iridescenceIOR,
+	iridescenceThickness, transmission, dispersion, emissive,
 } from 'three/tsl';
 import { wgslTagFn, wgslTagCode, contextProxy, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
@@ -11,27 +14,29 @@ import { hitRecordStruct } from '../nodes/structs.wgsl.js';
 import '../shims/MaterialGraphShims.js';
 
 const attributesStruct = /* @__PURE__ */ contextProxy( 'bvhData.structs.attributes' );
+const surfaceRecordStruct = /* @__PURE__ */ contextProxy( 'shadingModel.structs.surfaceRecord' );
 const objectsStorage = /* @__PURE__ */ contextProxy( 'bvhData.storage.objects' );
 const getVertex = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getVertex' );
 const getUvFromChannel = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getUvFromChannel' );
 const getColor = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getColor' );
 
-// the hit being shaded, which the overrides below read so they work in any function a graph builds into
+// the hit being shaded, which the overrides below read so they work in any function a graph builds into, and the
+// surface record the graphs write, which later graphs read as three.js' material properties
 // TODO: use "toVar" nodes for these, which three declares as private globals, like "bvh_objectIndex" in
 // PathtracerBVHComputeData, instead of hard coded names
-const graphGlobals = wgslTagCode/* wgsl */`
+export const graphGlobals = wgslTagCode/* wgsl */`
 	var<private> graphHit: ${ hitRecordStruct };
 	var<private> graphVertexData: ${ attributesStruct };
 	var<private> graphMatrixWorld: mat4x4f;
 	var<private> graphMatrixWorldInverse: mat4x4f;
 	var<private> graphAttributesOffset: u32;
 	var<private> graphView: vec3f;
-	var<private> graphNormal: vec3f;
+	var<private> graphSurf: ${ surfaceRecordStruct };
 `;
 
-// sets the hit the graphs read, with "normal" the shading normal
+// sets the hit and surface record the graphs read
 export const setMaterialGraphHitFn = wgslTagFn/* wgsl */`
-	fn setMaterialGraphHit( hit: ${ hitRecordStruct }, vertexData: ${ attributesStruct }, view: vec3f, normal: vec3f ) -> void {
+	fn setMaterialGraphHit( hit: ${ hitRecordStruct }, vertexData: ${ attributesStruct }, view: vec3f, surf: ${ surfaceRecordStruct } ) -> void {
 
 		${ [ graphGlobals ] }
 		let objectInfo = &${ objectsStorage }[ hit.objectIndex ];
@@ -41,7 +46,7 @@ export const setMaterialGraphHitFn = wgslTagFn/* wgsl */`
 		graphMatrixWorldInverse = objectInfo.inverseMatrixWorld;
 		graphAttributesOffset = objectInfo.attributesOffset;
 		graphView = view;
-		graphNormal = normal;
+		graphSurf = surf;
 
 	}
 `;
@@ -229,7 +234,39 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 		const matrixWorldInverse = expression( 'graphMatrixWorldInverse', 'mat4' );
 		const { viewMatrix } = camera;
 		const objectPosition = matrixWorld.element( 3 ).xyz;
+
+		// three.js' material properties from the record, as its "setupDiffuseColor" and "setupVariants" assign them.
+		// Roughnesses skip "getRoughness"' geometry roughness, which needs the rasterizer's derivatives
+		const surf = ( field, type ) => expression( `graphSurf.${ field }`, type );
+		const surfColor = surf( 'color', 'vec3' );
+		const surfMetalness = surf( 'metalness', 'float' );
+		const surfIor = surf( 'ior', 'float' );
+		const surfSpecularIntensity = surf( 'specularIntensity', 'float' );
+		const surfSpecularColor = pow2( surfIor.sub( 1 ).div( surfIor.add( 1 ) ) ).mul( surf( 'specularColor', 'vec3' ) ).min( vec3( 1 ) ).mul( surfSpecularIntensity );
+		const propertyOverrides = [
+			[ diffuseColor, vec4( surfColor, surf( 'opacity', 'float' ) ) ],
+			[ diffuseContribution, surfColor.mul( surfMetalness.oneMinus() ) ],
+			[ metalness, surfMetalness ],
+			[ roughness, surf( 'roughness', 'float' ).max( 0.045 ).min( 1 ) ],
+			[ ior, surfIor ],
+			[ specularColor, surfSpecularColor ],
+			[ specularColorBlended, mix( surfSpecularColor, surfColor, surfMetalness ) ],
+			[ specularF90, mix( surfSpecularIntensity, 1, surfMetalness ) ],
+			[ diffuseRoughness, surf( 'diffuseRoughness', 'float' ).clamp() ],
+			[ clearcoat, surf( 'clearcoat', 'float' ) ],
+			[ clearcoatRoughness, surf( 'clearcoatRoughness', 'float' ).max( 0.045 ).min( 1 ) ],
+			[ sheen, surf( 'sheenColor', 'vec3' ).mul( surf( 'sheen', 'float' ) ) ],
+			[ sheenRoughness, surf( 'sheenRoughness', 'float' ) ],
+			[ iridescence, surf( 'iridescence', 'float' ) ],
+			[ iridescenceIOR, surf( 'iridescenceIor', 'float' ) ],
+			[ iridescenceThickness, surf( 'iridescenceThickness', 'float' ) ],
+			[ transmission, surf( 'transmission', 'float' ) ],
+			[ dispersion, surf( 'dispersion', 'float' ) ],
+			[ emissive, surf( 'emission', 'vec3' ) ],
+		];
+
 		const overrides = [
+			...propertyOverrides,
 			[ cameraViewMatrix, viewMatrix ],
 			[ cameraWorldMatrix, camera.worldMatrix ],
 			[ cameraNormalMatrix, camera.normalMatrix ],
@@ -255,7 +292,8 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 		this.context = {
 			...kernelBuilder.getContext(),
 			getAttribute: name => attributes[ name ] ?? null,
-			setupNormal: () => expression( 'graphNormal', 'vec3' ).transformDirection( viewMatrix ),
+			setupNormal: () => surf( 'normal', 'vec3' ).transformDirection( viewMatrix ),
+			setupClearcoatNormal: () => surf( 'clearcoatNormal', 'vec3' ).transformDirection( viewMatrix ),
 			setupPositionView: () => material.setupPositionView( this ),
 		};
 
