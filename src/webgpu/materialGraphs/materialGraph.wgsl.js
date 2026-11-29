@@ -17,11 +17,17 @@ export function getEvaluateMaterialGraphFn( graphs ) {
 	// a switch case per material, setting each field it has a graph for, in order, so later graphs read earlier ones
 	const cases = graphs.map( ( { material, outputs }, index ) => {
 
-		const assignments = outputs.map( ( { field, type, node, isNormal } ) => {
+		const assignments = outputs.map( ( { field, type, node, isNormal, write } ) => {
 
 			// normal graphs read the geometry normal, as three.js builds them, and are in view space
 			const graphNode = isNormal ? new SubBuildNode( vec3( node ), 'NORMAL', 'vec3' ).transformDirection( cameraWorldMatrix ) : node;
 			const graphFn = getMaterialGraphFn( `materialGraph${ index }_${ field }`, material, graphNode, type );
+			if ( write ) {
+
+				return wgslTagCode/* wgsl */`{ let value = ${ graphFn }(); ${ write.replace( /\bsurf\b/g, 'graphSurf' ) } }`;
+
+			}
+
 			return wgslTagCode/* wgsl */`graphSurf.${ field } = ${ graphFn }();`;
 
 		} );

@@ -59,12 +59,13 @@ export class GLTFShadingModel extends ShadingModel {
 		this.transmissionFresnel = transmissionFresnelFunc( iridescentFresnel );
 
 		// the node material outputs whose TSL graphs replace surface record fields, by property, field and type, in the
-		// order three.js' "NodeMaterial.setup" evaluates them. The normals are first, as three.js builds them on first read
+		// order three.js' "NodeMaterial.setup" evaluates them. The normals are first, as three.js builds them on first read,
+		// and the opacity is written before the color, whose alpha multiplies it as in three.js' "setupDiffuseColor"
 		this.materialGraphOutputs = [
 			{ property: 'normalNode', field: 'normal', type: 'vec3', isNormal: true },
 			{ property: 'clearcoatNormalNode', field: 'clearcoatNormal', type: 'vec3', isNormal: true },
-			{ property: 'colorNode', field: 'color', type: 'vec3' },
 			{ property: 'opacityNode', field: 'opacity', type: 'float' },
+			{ property: 'colorNode', field: 'color', type: 'vec4', write: 'surf.color = value.rgb; surf.opacity *= value.a;' },
 			{ property: 'metalnessNode', field: 'metalness', type: 'float' },
 			{ property: 'roughnessNode', field: 'roughness', type: 'float' },
 			{ property: 'iorNode', field: 'ior', type: 'float' },
@@ -73,7 +74,8 @@ export class GLTFShadingModel extends ShadingModel {
 			{ property: 'diffuseRoughnessNode', field: 'diffuseRoughness', type: 'float' },
 			{ property: 'clearcoatNode', field: 'clearcoat', type: 'float' },
 			{ property: 'clearcoatRoughnessNode', field: 'clearcoatRoughness', type: 'float' },
-			{ property: 'sheenNode', field: 'sheenColor', type: 'vec3' },
+			// a sheen graph is three.js' sheen times sheen color, so it's written to "sheenColor" with full sheen
+			{ property: 'sheenNode', field: 'sheenColor', type: 'vec3', write: 'surf.sheenColor = value; surf.sheen = 1.0;' },
 			{ property: 'sheenRoughnessNode', field: 'sheenRoughness', type: 'float' },
 			{ property: 'iridescenceNode', field: 'iridescence', type: 'float' },
 			{ property: 'iridescenceIORNode', field: 'iridescenceIor', type: 'float' },
@@ -993,8 +995,7 @@ export class GLTFShadingModel extends ShadingModel {
 			}
 
 			intArray[ index ++ ] = Number( this.getField( m, 'matte', false ) ); // matte
-			// a sheen graph is three.js' sheen times sheen color, so it's written to "sheenColor" with full sheen
-			floatArray[ index ++ ] = m.sheenNode ? 1.0 : this.getField( m, 'sheen', 0.0 );
+			floatArray[ index ++ ] = this.getField( m, 'sheen', 0.0 );
 			index ++; // vec3 alignment requirements
 
 			// sheenColor - offset 56
