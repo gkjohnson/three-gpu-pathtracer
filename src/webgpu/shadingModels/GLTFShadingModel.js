@@ -1,5 +1,9 @@
 import { BackSide, FrontSide, DoubleSide, ColorManagement, Vector3 } from 'three/webgpu';
-import { float } from 'three/tsl';
+import {
+	float, diffuseColor, diffuseContribution, metalness, roughness, ior, specularColor, specularColorBlended, specularF90,
+	diffuseRoughness, clearcoat, clearcoatRoughness, sheen, sheenRoughness, iridescence, iridescenceIOR,
+	iridescenceThickness, transmission, dispersion, emissive,
+} from 'three/tsl';
 import { wgslTagFn, contextProxy, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { ShadingModel } from './ShadingModel.js';
 import { specularBrdfFunc, specularBtdfFunc, fresnelMixFunc, conductorFresnelFunc, fresnelCoatFunc, iridescentFresnelFunc, isMatchedIorFunc, thinWallTransmissionRoughnessFunc, transmissionFresnelFunc, getSurfaceRecordFunc, applyDispersionFunc, getHitOpacityFunc, getHitEmissionFunc } from '../nodes/material.wgsl.js';
@@ -54,28 +58,57 @@ export class GLTFShadingModel extends ShadingModel {
 		this.iridescentFresnel = iridescentFresnel;
 		this.transmissionFresnel = transmissionFresnelFunc( iridescentFresnel );
 
-		// the node material outputs whose TSL graphs replace surface record fields, by property, field and type. The
-		// opacity is written before the color, whose alpha multiplies it as in three.js' "setupDiffuseColor"
+		// the node material outputs whose TSL graphs replace surface record fields, by property, field and type, in the
+		// order three.js' "NodeMaterial.setup" evaluates them, so later graphs read earlier ones. The opacity is written
+		// before the color, whose alpha multiplies it as in three.js' "setupDiffuseColor"
 		this.materialGraphOutputs = [
 			{ property: 'opacityNode', field: 'opacity', type: 'float' },
 			{ property: 'colorNode', field: 'color', type: 'vec4', write: 'surf.color = value.rgb; surf.opacity *= value.a;' },
-			{ property: 'roughnessNode', field: 'roughness', type: 'float' },
 			{ property: 'metalnessNode', field: 'metalness', type: 'float' },
-			{ property: 'emissiveNode', field: 'emission', type: 'vec3' },
+			{ property: 'roughnessNode', field: 'roughness', type: 'float' },
+			{ property: 'iorNode', field: 'ior', type: 'float' },
+			{ property: 'specularColorNode', field: 'specularColor', type: 'vec3' },
+			{ property: 'specularIntensityNode', field: 'specularIntensity', type: 'float' },
 			{ property: 'diffuseRoughnessNode', field: 'diffuseRoughness', type: 'float' },
 			{ property: 'clearcoatNode', field: 'clearcoat', type: 'float' },
 			{ property: 'clearcoatRoughnessNode', field: 'clearcoatRoughness', type: 'float' },
 			// a sheen graph is three.js' sheen times sheen color, so it's written to "sheenColor" with full sheen
 			{ property: 'sheenNode', field: 'sheenColor', type: 'vec3', write: 'surf.sheenColor = value; surf.sheen = 1.0;' },
 			{ property: 'sheenRoughnessNode', field: 'sheenRoughness', type: 'float' },
-			{ property: 'transmissionNode', field: 'transmission', type: 'float' },
-			{ property: 'iorNode', field: 'ior', type: 'float' },
-			{ property: 'dispersionNode', field: 'dispersion', type: 'float' },
 			{ property: 'iridescenceNode', field: 'iridescence', type: 'float' },
 			{ property: 'iridescenceIORNode', field: 'iridescenceIor', type: 'float' },
 			{ property: 'iridescenceThicknessNode', field: 'iridescenceThickness', type: 'float' },
-			{ property: 'specularColorNode', field: 'specularColor', type: 'vec3' },
-			{ property: 'specularIntensityNode', field: 'specularIntensity', type: 'float' },
+			{ property: 'transmissionNode', field: 'transmission', type: 'float' },
+			{ property: 'dispersionNode', field: 'dispersion', type: 'float' },
+			{ property: 'emissiveNode', field: 'emission', type: 'vec3' },
+		];
+
+		// the material properties later graphs read, as three.js' "setupDiffuseColor" and "setupVariants" assign them.
+		// Roughnesses skip "getRoughness"' geometry roughness, which needs the rasterizer's derivatives
+		// TODO: run the material's own "setupDiffuseColor" and "setupVariants" with its "material*" nodes reading the
+		// record, so three.js assigns these itself instead of this copying its math
+		const iorRatio = '( ( surf.ior - 1.0 ) / ( surf.ior + 1.0 ) )';
+		const specularF0 = `min( ${ iorRatio } * ${ iorRatio } * surf.specularColor, vec3f( 1.0 ) ) * surf.specularIntensity`;
+		this.materialGraphProperties = [
+			{ node: diffuseColor, type: 'vec4', read: 'vec4f( surf.color, surf.opacity )' },
+			{ node: diffuseContribution, type: 'vec3', read: 'surf.color * ( 1.0 - surf.metalness )' },
+			{ node: metalness, type: 'float', read: 'surf.metalness' },
+			{ node: roughness, type: 'float', read: 'clamp( surf.roughness, 0.045, 1.0 )' },
+			{ node: ior, type: 'float', read: 'surf.ior' },
+			{ node: specularColor, type: 'vec3', read: specularF0 },
+			{ node: specularColorBlended, type: 'vec3', read: `mix( ${ specularF0 }, surf.color, surf.metalness )` },
+			{ node: specularF90, type: 'float', read: 'mix( surf.specularIntensity, 1.0, surf.metalness )' },
+			{ node: diffuseRoughness, type: 'float', read: 'saturate( surf.diffuseRoughness )' },
+			{ node: clearcoat, type: 'float', read: 'surf.clearcoat' },
+			{ node: clearcoatRoughness, type: 'float', read: 'clamp( surf.clearcoatRoughness, 0.045, 1.0 )' },
+			{ node: sheen, type: 'vec3', read: 'surf.sheenColor * surf.sheen' },
+			{ node: sheenRoughness, type: 'float', read: 'surf.sheenRoughness' },
+			{ node: iridescence, type: 'float', read: 'surf.iridescence' },
+			{ node: iridescenceIOR, type: 'float', read: 'surf.iridescenceIor' },
+			{ node: iridescenceThickness, type: 'float', read: 'surf.iridescenceThickness' },
+			{ node: transmission, type: 'float', read: 'surf.transmission' },
+			{ node: dispersion, type: 'float', read: 'surf.dispersion' },
+			{ node: emissive, type: 'vec3', read: 'surf.emission' },
 		];
 
 	}
