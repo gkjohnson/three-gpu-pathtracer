@@ -7,8 +7,8 @@ const surfaceRecordStruct = /* @__PURE__ */ contextProxy( 'shadingModel.structs.
 const objectsStorage = /* @__PURE__ */ contextProxy( 'bvhData.storage.objects' );
 const materialsStorage = /* @__PURE__ */ contextProxy( 'shadingModel.storage.materials' );
 
-// Returns the function running the graphs of the hit's material, writing their outputs to "surf". Returns whether a
-// graph discarded the point
+// Returns the function running the graphs of the hit's material, writing their outputs to "surf" and whether a graph
+// discarded the point to "discarded"
 // TODO: add the ray state, like the pixel and bounce, to the graph globals for the graphs that read them
 export function getEvaluateMaterialGraphFn( graphs ) {
 
@@ -38,7 +38,8 @@ export function getEvaluateMaterialGraphFn( graphs ) {
 			vertexData: ${ attributesStruct },
 			view: vec3f,
 			surf: ptr<function, ${ surfaceRecordStruct }>,
-		) -> bool {
+			discarded: ptr<function, bool>,
+		) -> void {
 
 			${ [ graphGlobals ] }
 			${ setMaterialGraphHitFn }( hit, vertexData, view, surf.normal );
@@ -51,7 +52,7 @@ export function getEvaluateMaterialGraphFn( graphs ) {
 
 			}
 
-			return graphDiscarded;
+			*discarded = graphDiscarded;
 
 		}
 	`;
