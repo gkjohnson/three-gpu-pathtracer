@@ -744,8 +744,7 @@ export class GLTFShadingModel extends ShadingModel {
 	// TODO: sample emission graphs as lights
 	getEmissiveLuminance( material ) {
 
-		const hasEmissionGraph = Boolean( this.materialGraphs && material && material.emissiveNode );
-		if ( ! material || ! material.emissive || material.isFogVolumeMaterial || hasEmissionGraph ) {
+		if ( ! material || ! material.emissive || material.isFogVolumeMaterial || material.emissiveNode ) {
 
 			return 0;
 
@@ -959,8 +958,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 			intArray[ index ++ ] = Number( this.getField( m, 'matte', false ) ); // matte
 			// a sheen graph is three.js' sheen times sheen color, so it's written to "sheenColor" with full sheen
-			const hasSheenGraph = Boolean( this.materialGraphs && m.sheenNode );
-			floatArray[ index ++ ] = hasSheenGraph ? 1.0 : this.getField( m, 'sheen', 0.0 );
+			floatArray[ index ++ ] = m.sheenNode ? 1.0 : this.getField( m, 'sheen', 0.0 );
 			index ++; // vec3 alignment requirements
 
 			// sheenColor - offset 56
