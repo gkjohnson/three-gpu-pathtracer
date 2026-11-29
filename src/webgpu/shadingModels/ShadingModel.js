@@ -85,6 +85,8 @@ export class ShadingModel {
 		// the graph outputs the surface record supports, e.g. { property: 'colorNode', field: 'color', type: 'vec3' }.
 		// An optional "transform" converts the graph before it's written. An optional "write" replaces the plain assignment,
 		// as WGSL writing the graph's "value" to the surface record "surf"
+		// TODO: merge "transform" and "write" into one. They're separate because WGSL writes can't reach global nodes,
+		// like the camera matrix the normals are converted with
 		this.materialGraphOutputs = [];
 
 		// the three.js material properties later graphs read, as WGSL reading the surface record "surf", e.g.
