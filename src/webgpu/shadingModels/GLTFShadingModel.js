@@ -67,6 +67,19 @@ export class GLTFShadingModel extends ShadingModel {
 			{ property: 'opacityNode', field: 'opacity', type: 'float' },
 			{ property: 'metalnessNode', field: 'metalness', type: 'float' },
 			{ property: 'roughnessNode', field: 'roughness', type: 'float' },
+			{ property: 'iorNode', field: 'ior', type: 'float' },
+			{ property: 'specularColorNode', field: 'specularColor', type: 'vec3' },
+			{ property: 'specularIntensityNode', field: 'specularIntensity', type: 'float' },
+			{ property: 'diffuseRoughnessNode', field: 'diffuseRoughness', type: 'float' },
+			{ property: 'clearcoatNode', field: 'clearcoat', type: 'float' },
+			{ property: 'clearcoatRoughnessNode', field: 'clearcoatRoughness', type: 'float' },
+			{ property: 'sheenNode', field: 'sheenColor', type: 'vec3' },
+			{ property: 'sheenRoughnessNode', field: 'sheenRoughness', type: 'float' },
+			{ property: 'iridescenceNode', field: 'iridescence', type: 'float' },
+			{ property: 'iridescenceIORNode', field: 'iridescenceIor', type: 'float' },
+			{ property: 'iridescenceThicknessNode', field: 'iridescenceThickness', type: 'float' },
+			{ property: 'transmissionNode', field: 'transmission', type: 'float' },
+			{ property: 'dispersionNode', field: 'dispersion', type: 'float' },
 			{ property: 'emissiveNode', field: 'emission', type: 'vec3' },
 		];
 
@@ -755,7 +768,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 		}
 
-		if ( this.getField( material, 'clearcoat', 0.0 ) > 0.0 ) {
+		if ( this.getField( material, 'clearcoat', 0.0 ) > 0.0 || material.clearcoatNode ) {
 
 			features.setUsed( 'CLEARCOAT' );
 
@@ -767,8 +780,7 @@ export class GLTFShadingModel extends ShadingModel {
 	// TODO: sample emission graphs as lights
 	getEmissiveLuminance( material ) {
 
-		const hasEmissionGraph = Boolean( this.materialGraphs && material && material.emissiveNode );
-		if ( ! material || ! material.emissive || material.isFogVolumeMaterial || hasEmissionGraph ) {
+		if ( ! material || ! material.emissive || material.isFogVolumeMaterial || material.emissiveNode ) {
 
 			return 0;
 
@@ -981,7 +993,8 @@ export class GLTFShadingModel extends ShadingModel {
 			}
 
 			intArray[ index ++ ] = Number( this.getField( m, 'matte', false ) ); // matte
-			floatArray[ index ++ ] = this.getField( m, 'sheen', 0.0 );
+			// a sheen graph is three.js' sheen times sheen color, so it's written to "sheenColor" with full sheen
+			floatArray[ index ++ ] = m.sheenNode ? 1.0 : this.getField( m, 'sheen', 0.0 );
 			index ++; // vec3 alignment requirements
 
 			// sheenColor - offset 56
