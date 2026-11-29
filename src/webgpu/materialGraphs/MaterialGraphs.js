@@ -12,7 +12,7 @@ export class MaterialGraphs {
 		this.graphs = [];
 		this.graphIndices = new Map();
 
-		// fn evaluateMaterialGraph( hit, vertexData, view, surf: ptr<function, SurfaceRecord> )
+		// fn evaluateMaterialGraph( hit, vertexData, view, surf: ptr<function, SurfaceRecord>, discarded: ptr<function, bool> )
 		this.evaluateFn = null;
 
 	}

@@ -474,14 +474,17 @@ export const getSurfaceRecordFunc = ( {
 		surf.sheenColor = sheenColor;
 		surf.sheenRoughness = sheenRoughness;
 
-		// node material graphs replace the surface values
-		// TODO: build three.js' "setupDiffuseColor" in the graphs once they can discard, so its color cascade applies
-		${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`${ evaluateMaterialGraph }( hit, vertexData, view, &surf );` }
+		// node material graphs replace the surface values. A point a graph discards passes through
+		// TODO: build three.js' "setupDiffuseColor" in the graphs now that they can discard, so its color cascade applies
+		var discarded = false;
+		${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
+			${ evaluateMaterialGraph }( hit, vertexData, view, &surf, &discarded );
+		` }
 
-		// alpha tested surfaces below the cutoff are passed, like in "getHitOpacity"
+		// discarded and alpha tested surfaces below the cutoff are passed, like in "getHitOpacity"
 		surf.color *= tint.rgb;
 		let opacity = surf.opacity * tint.a;
-		let alphaTested = opacity < material.alphaTest || opacity <= 0.0;
+		let alphaTested = discarded || opacity < material.alphaTest || opacity <= 0.0;
 		surf.opacity = select( select( 1.0, opacity, material.transparent != 0 ), 0.0, alphaTested );
 		surf.matte = material.matte != 0;
 
@@ -708,9 +711,9 @@ const sampleTexel = /* @__PURE__ */ contextProxyFn( 'shadingModel.fns.sampleTexe
 const getUvFromChannel = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getUvFromChannel' );
 const getColor = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getColor' );
 
-// TODO: run the material's opacity graph here. Traversal alpha tests the material's own opacity, while the surface record
-// alpha tests the graph's, so shadows ignore graph opacity and a point the material's opacity cuts is cut even when the
-// graph's opacity is above the cutoff
+// TODO: run the material's graphs here too. Traversal alpha tests the material's own opacity, while the surface record
+// alpha tests the graph's, so shadows ignore graph opacity and Discard, and a point the material's opacity cuts is cut
+// even when the graph's opacity is above the cutoff
 export const getHitOpacityFunc = wgslTagFn/* wgsl */ `
 
 	fn getHitOpacity( materialIndex: u32, objectAlpha: f32, indices: vec3u, attributesOffset: u32, barycoord: vec3f, side: f32 ) -> f32 {

@@ -16,10 +16,11 @@ const getVertex = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getVertex' );
 const getUvFromChannel = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getUvFromChannel' );
 const getColor = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getColor' );
 
-// the hit being shaded, which the overrides below read so they work in any function a graph builds into
+// the hit being shaded, which the overrides below read so they work in any function a graph builds into, and whether
+// a graph discarded the point
 // TODO: use "toVar" nodes for these, which three declares as private globals, like "bvh_objectIndex" in
 // PathtracerBVHComputeData, instead of hard coded names
-const graphGlobals = wgslTagCode/* wgsl */`
+export const graphGlobals = wgslTagCode/* wgsl */`
 	var<private> graphHit: ${ hitRecordStruct };
 	var<private> graphVertexData: ${ attributesStruct };
 	var<private> graphMatrixWorld: mat4x4f;
@@ -27,6 +28,7 @@ const graphGlobals = wgslTagCode/* wgsl */`
 	var<private> graphAttributesOffset: u32;
 	var<private> graphView: vec3f;
 	var<private> graphNormal: vec3f;
+	var<private> graphDiscarded: bool;
 `;
 
 // sets the hit the graphs read, with "normal" the shading normal
@@ -42,6 +44,7 @@ export const setMaterialGraphHitFn = wgslTagFn/* wgsl */`
 		graphAttributesOffset = objectInfo.attributesOffset;
 		graphView = view;
 		graphNormal = normal;
+		graphDiscarded = false;
 
 	}
 `;
@@ -207,6 +210,13 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 
 		const { kernelBuilder } = this;
 		return kernelBuilder.getStructTypeFromNode( node, membersLayout, name, kernelBuilder.shaderStage );
+
+	}
+
+	// compute shaders can't discard, so three.js' "Discard" flags the point instead
+	addLineFlowCode( code, node ) {
+
+		return super.addLineFlowCode( code === 'discard' ? 'graphDiscarded = true' : code, node );
 
 	}
 
