@@ -1,4 +1,5 @@
 /** @import { WebGPURenderer } from 'three/webgpu' */
+/** @import { MaterialGraphs } from '../materialGraphs/MaterialGraphs.js' */
 import { RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter, StorageBufferAttribute, StructTypeNode } from 'three/webgpu';
 import { storage, texture, uniformArray } from 'three/tsl';
 import { wgslTagFn, proxyFn, contextProxy } from 'three-mesh-bvh/webgpu';
@@ -67,6 +68,7 @@ export class ShadingModel {
 			bsdfSample: null,
 			bsdfEvalPdf: null,
 			getHitOpacity: null,
+			getHitEmission: null,
 			getMaterialMedium: null,
 			applyDispersion: null,
 			isAuxSurface: null,
@@ -78,6 +80,10 @@ export class ShadingModel {
 		this.materialsMap = new Map();
 		this.textures = [];
 		this.texturesMap = new Map();
+		this.materialGraphs = null;
+
+		// the graph outputs the surface record supports, e.g. { property: 'colorNode', field: 'color', type: 'vec3' }
+		this.materialGraphOutputs = [];
 
 	}
 
@@ -107,6 +113,8 @@ export class ShadingModel {
 	 *   opacity of a triangle the ray traversal hits, with its vertices read at "attributesOffset": 0 for a face on a
 	 *   side the material doesn't render, a side of 0 counting either side, or for a fully transparent or alpha tested
 	 *   surface, below 1 for a partially transparent one, and 1 otherwise. Defaults to 1.
+	 * - "fns.getHitEmission": ( materialIndex, indices, attributesOffset, barycoord, side ) -> vec3f, the light a point
+	 *   on a triangle emits from the side "side", read by the emissive triangle light sampling. Defaults to none.
 	 * - "fns.getMaterialMedium": ( materialIndex ) -> MaterialMedium, the material's volume. Defaults to none.
 	 * - "fns.applyDispersion": ( ptr<SurfaceRecord>, wavelength ) -> bool, refracting a dispersive surface at a
 	 *   wavelength, returning whether the surface is dispersive. Defaults to false.
@@ -197,6 +205,17 @@ export class ShadingModel {
 
 		`;
 
+		// nothing emits by default
+		fns.getHitEmission = wgslTagFn/* wgsl */`
+
+			fn getHitEmission( materialIndex: u32, indices: vec3u, attributesOffset: u32, barycoord: vec3f, side: f32 ) -> vec3f {
+
+				return vec3f( 0.0 );
+
+			}
+
+		`;
+
 		fns.getMaterialMedium = wgslTagFn/* wgsl */`
 
 			fn getMaterialMedium( materialIndex: u32 ) -> ${ materialMediumStruct } {
@@ -253,6 +272,12 @@ export class ShadingModel {
 		features.reset();
 		this.materials.forEach( material => this.detectFeatures( material, features ) );
 
+		if ( this.materialGraphs && this.materialGraphs.graphs.length > 0 ) {
+
+			features.setUsed( 'MATERIAL_GRAPHS' );
+
+		}
+
 		return features.getUsedFeatures().sort().join() !== before;
 
 	}
@@ -261,6 +286,30 @@ export class ShadingModel {
 	 * Marks the features a material uses with "features.setUsed". The base model supports none.
 	 */
 	detectFeatures( /* material, features */ ) {
+
+	}
+
+	/**
+	 * Returns the luminance a material emits per unit area, which the emissive triangle light sampling weighs the
+	 * triangles by. It only needs to estimate what "fns.getHitEmission" returns, and anything above zero is sampled.
+	 * The base model emits nothing.
+	 *
+	 * @returns {number}
+	 */
+	getEmissiveLuminance( /* material */ ) {
+
+		return 0;
+
+	}
+
+	/**
+	 * Sets the "MaterialGraphs" to use, or null. Call "WebGPUPathTracer.updateMaterials" after.
+	 *
+	 * @param {MaterialGraphs|null} materialGraphs
+	 */
+	setMaterialGraphs( materialGraphs ) {
+
+		this.materialGraphs = materialGraphs;
 
 	}
 
@@ -387,6 +436,7 @@ export class ShadingModel {
 
 	}
 
+	// collects and writes the materials under "root". Returns true if the material graphs changed
 	updateMaterials( root ) {
 
 		const { materials, materialsMap, textures, texturesMap, structs } = this;
@@ -435,6 +485,10 @@ export class ShadingModel {
 
 		}
 
+		// collected first so the materials are written with their graph indices
+		const { materialGraphs } = this;
+		const graphsChanged = materialGraphs ? materialGraphs.update( materials, this.materialGraphOutputs ) : false;
+
 		const { materialData } = this.writeMaterialsBuffer( materials );
 		const materialStruct = structs.material.proxyNode;
 		const materialsStorage = this.storage.materials.proxyNode;
@@ -448,6 +502,8 @@ export class ShadingModel {
 
 		materialsStorage.value.array.set( materialData );
 		materialsStorage.value.needsUpdate = true;
+
+		return graphsChanged;
 
 		function add( mat ) {
 

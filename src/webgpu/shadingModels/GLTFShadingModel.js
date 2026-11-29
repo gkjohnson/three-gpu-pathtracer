@@ -1,8 +1,8 @@
-import { BackSide, FrontSide, DoubleSide } from 'three/webgpu';
+import { BackSide, FrontSide, DoubleSide, ColorManagement, Vector3 } from 'three/webgpu';
 import { float } from 'three/tsl';
 import { wgslTagFn, contextProxy, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { ShadingModel } from './ShadingModel.js';
-import { specularBrdfFunc, specularBtdfFunc, fresnelMixFunc, conductorFresnelFunc, fresnelCoatFunc, iridescentFresnelFunc, isMatchedIorFunc, thinWallTransmissionRoughnessFunc, transmissionFresnelFunc, getSurfaceRecordFunc, applyDispersionFunc, getHitOpacityFunc } from '../nodes/material.wgsl.js';
+import { specularBrdfFunc, specularBtdfFunc, fresnelMixFunc, conductorFresnelFunc, fresnelCoatFunc, iridescentFresnelFunc, isMatchedIorFunc, thinWallTransmissionRoughnessFunc, transmissionFresnelFunc, getSurfaceRecordFunc, applyDispersionFunc, getHitOpacityFunc, getHitEmissionFunc } from '../nodes/material.wgsl.js';
 import { getMaterialExtinctionFn } from '../nodes/medium.wgsl.js';
 import { isAuxSurfaceFn } from '../nodes/auxiliary.wgsl.js';
 import { eonBrdfFunc, eonDirectionFunc, eonPDFFunc } from '../nodes/eon.wgsl.js';
@@ -21,6 +21,9 @@ import { rand1, rand2, RNG_INDEX_SCATTER_DIRECTION, RNG_INDEX_SCATTER_TYPE } fro
 import { ifFeature } from '../nodes/features.js';
 import { TurquinTexture } from '../TurquinTexture.js';
 import { iorToF0Func, schlickFresnelFunc, schlickFresnelVecFunc, dielectricFresnelFunc } from '../nodes/utils.wgsl.js';
+
+const _emissive = /* @__PURE__ */ new Vector3();
+const _luminanceCoefficients = /* @__PURE__ */ new Vector3();
 
 const CLEARCOAT_IOR = float( 1.5 );
 const SINGULAR_EVENT_SCALE = float( 1e6 );
@@ -50,6 +53,15 @@ export class GLTFShadingModel extends ShadingModel {
 		this.fresnelCoat = fresnelCoat;
 		this.iridescentFresnel = iridescentFresnel;
 		this.transmissionFresnel = transmissionFresnelFunc( iridescentFresnel );
+
+		// the node material outputs whose TSL graphs replace surface record fields, by property, field and type
+		this.materialGraphOutputs = [
+			{ property: 'colorNode', field: 'color', type: 'vec3' },
+			{ property: 'opacityNode', field: 'opacity', type: 'float' },
+			{ property: 'roughnessNode', field: 'roughness', type: 'float' },
+			{ property: 'metalnessNode', field: 'metalness', type: 'float' },
+			{ property: 'emissiveNode', field: 'emission', type: 'vec3' },
+		];
 
 	}
 
@@ -642,6 +654,7 @@ export class GLTFShadingModel extends ShadingModel {
 		`;
 
 		fns.getHitOpacity = getHitOpacityFunc;
+		fns.getHitEmission = getHitEmissionFunc;
 
 		const materials = contextProxy( 'shadingModel.storage.materials' );
 		fns.getMaterialMedium = wgslTagFn/* wgsl */`
@@ -711,6 +724,22 @@ export class GLTFShadingModel extends ShadingModel {
 			features.setUsed( 'CLEARCOAT' );
 
 		}
+
+	}
+
+	// the emissive color and intensity, ignoring the emissive map. Fog boundaries don't emit
+	// TODO: sample emission graphs as lights
+	getEmissiveLuminance( material ) {
+
+		const hasEmissionGraph = Boolean( this.materialGraphs && material && material.emissiveNode );
+		if ( ! material || ! material.emissive || material.isFogVolumeMaterial || hasEmissionGraph ) {
+
+			return 0;
+
+		}
+
+		ColorManagement.getLuminanceCoefficients( _luminanceCoefficients );
+		return _emissive.setFromColor( material.emissive ).dot( _luminanceCoefficients ) * this.getField( material, 'emissiveIntensity', 1 );
 
 	}
 
@@ -1019,8 +1048,11 @@ export class GLTFShadingModel extends ShadingModel {
 			floatArray[ index ++ ] = this.getField( m, 'scatterStrength', 0.0 );
 			floatArray[ index ++ ] = this.getField( m, 'scatterAnisotropy', 0.0 );
 
+			// graphIndex - offset 293
+			intArray[ index ++ ] = this.materialGraphs ? this.materialGraphs.getGraphIndex( m ) : - 1;
+
 			// padding to the struct's 16 byte alignment
-			index += 3;
+			index += 2;
 
 		}
 

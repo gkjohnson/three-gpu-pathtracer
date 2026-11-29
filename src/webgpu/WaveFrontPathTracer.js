@@ -119,6 +119,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.subsurfaceKernel.context.bvhData = bvhData;
 		this.cameraRayKernel.context.bvhData = bvhData;
 		this.cameraMediumKernel.context.bvhData = bvhData;
+		this.logicKernel.context.bvhData = bvhData;
 		this.rebuild();
 
 	}
@@ -161,6 +162,19 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.traceShadowRayKernel.context.shadingModel = shadingModel;
 		this.subsurfaceKernel.context.shadingModel = shadingModel;
 		this.cameraMediumKernel.context.shadingModel = shadingModel;
+		this.logicKernel.context.shadingModel = shadingModel;
+		this.rebuild();
+
+	}
+
+	setCameraUniforms( cameraUniforms ) {
+
+		this.logicKernel.context.camera = cameraUniforms;
+		this.materialKernel.context.camera = cameraUniforms;
+		this.traceRayKernel.context.camera = cameraUniforms;
+		this.traceShadowRayKernel.context.camera = cameraUniforms;
+		this.subsurfaceKernel.context.camera = cameraUniforms;
+		this.cameraMediumKernel.context.camera = cameraUniforms;
 		this.rebuild();
 
 	}

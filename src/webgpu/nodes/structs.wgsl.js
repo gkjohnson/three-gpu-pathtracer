@@ -178,6 +178,10 @@ export const materialStruct = new StructTypeNode( {
 	multiscatterColor: 'vec3',
 	scatterStrength: 'float',
 	scatterAnisotropy: 'float',
+
+	// offset 293 floats
+	// -1 without material graphs
+	graphIndex: 'int',
 	// total size = 296
 }, 'Material' );
 
@@ -285,6 +289,26 @@ export const lightRecordStruct = new StructTypeNode( {
 	emission: 'vec3f',
 	lightType: 'int',
 }, 'LightRecord' );
+
+// A light tree node. Leaves have an emissive triangle instead of children
+export const lightTreeNodeStruct = new StructTypeNode( {
+	boundsMin: 'vec3f',
+	power: 'float',
+	boundsMax: 'vec3f',
+	isLeaf: 'bool',
+	firstChildIndex: 'uint',
+	secondChildIndex: 'uint',
+	emissiveTriangleIndex: 'uint',
+}, 'LightTreeNode' );
+
+// An emissive triangle and its leaf in the light tree
+export const emissiveTriangleStruct = new StructTypeNode( {
+	// the BVHComputeData object record and the triangle in that object's geometry
+	objectIndex: 'uint',
+	triangleIndex: 'uint',
+	leafNodeIndex: 'uint',
+	area: 'float',
+}, 'EmissiveTriangle' );
 
 export const lobeWeightsStruct = new StructTypeNode( {
 	diffuse: 'float',
