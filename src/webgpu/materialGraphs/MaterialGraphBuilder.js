@@ -237,13 +237,15 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 
 		// three.js' material properties from the record, as its "setupDiffuseColor" and "setupVariants" assign them.
 		// Roughnesses skip "getRoughness"' geometry roughness, which needs the rasterizer's derivatives
+		// TODO: run the material's own "setupDiffuseColor" and "setupVariants" with its "material*" nodes reading the
+		// record, so three.js assigns these itself instead of this copying its math
 		const surf = ( field, type ) => expression( `graphSurf.${ field }`, type );
 		const surfColor = surf( 'color', 'vec3' );
 		const surfMetalness = surf( 'metalness', 'float' );
 		const surfIor = surf( 'ior', 'float' );
 		const surfSpecularIntensity = surf( 'specularIntensity', 'float' );
 		const surfSpecularColor = pow2( surfIor.sub( 1 ).div( surfIor.add( 1 ) ) ).mul( surf( 'specularColor', 'vec3' ) ).min( vec3( 1 ) ).mul( surfSpecularIntensity );
-		const propertyOverrides = [
+		const overrides = [
 			[ diffuseColor, vec4( surfColor, surf( 'opacity', 'float' ) ) ],
 			[ diffuseContribution, surfColor.mul( surfMetalness.oneMinus() ) ],
 			[ metalness, surfMetalness ],
@@ -263,10 +265,8 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 			[ transmission, surf( 'transmission', 'float' ) ],
 			[ dispersion, surf( 'dispersion', 'float' ) ],
 			[ emissive, surf( 'emission', 'vec3' ) ],
-		];
 
-		const overrides = [
-			...propertyOverrides,
+			// the camera and object
 			[ cameraViewMatrix, viewMatrix ],
 			[ cameraWorldMatrix, camera.worldMatrix ],
 			[ cameraNormalMatrix, camera.normalMatrix ],
