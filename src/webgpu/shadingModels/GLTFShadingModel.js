@@ -732,8 +732,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 		}
 
-		const hasClearcoatGraph = Boolean( this.materialGraphs && material.clearcoatNode );
-		if ( this.getField( material, 'clearcoat', 0.0 ) > 0.0 || hasClearcoatGraph ) {
+		if ( this.getField( material, 'clearcoat', 0.0 ) > 0.0 || material.clearcoatNode ) {
 
 			features.setUsed( 'CLEARCOAT' );
 
