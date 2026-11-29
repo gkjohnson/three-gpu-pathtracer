@@ -2,7 +2,7 @@ import { SubBuildNode } from 'three/webgpu';
 import { vec3, cameraWorldMatrix } from 'three/tsl';
 import { wgslTagFn, wgslTagCode, contextProxy } from 'three-mesh-bvh/webgpu';
 import { hitRecordStruct } from '../nodes/structs.wgsl.js';
-import { getMaterialGraphFn, setMaterialGraphHitFn, graphGlobals } from './MaterialGraphBuilder.js';
+import { getMaterialGraphFn, setMaterialGraphHitFn, graphGlobals, toGraphRecord } from './MaterialGraphBuilder.js';
 
 const attributesStruct = /* @__PURE__ */ contextProxy( 'bvhData.structs.attributes' );
 const surfaceRecordStruct = /* @__PURE__ */ contextProxy( 'shadingModel.structs.surfaceRecord' );
@@ -24,7 +24,7 @@ export function getEvaluateMaterialGraphFn( graphs ) {
 			const graphFn = getMaterialGraphFn( `materialGraph${ index }_${ field }`, material, graphNode, type );
 			if ( write ) {
 
-				return wgslTagCode/* wgsl */`{ let value = ${ graphFn }(); ${ write.replace( /\bsurf\b/g, 'graphSurf' ) } }`;
+				return wgslTagCode/* wgsl */`{ let value = ${ graphFn }(); ${ toGraphRecord( write ) } }`;
 
 			}
 

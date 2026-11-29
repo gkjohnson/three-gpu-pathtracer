@@ -51,6 +51,10 @@ export const setMaterialGraphHitFn = wgslTagFn/* wgsl */`
 	}
 `;
 
+// replaces the surface record "surf" in a shading model's WGSL with the graphs' record
+// TODO: have shading models write their reads and writes as functions of the record's name instead
+export const toGraphRecord = wgsl => wgsl.replace( /\bsurf\b/g, 'graphSurf' );
+
 // the hit's attributes in local space, computed when a graph reads them
 const getGraphPosition = wgslTagFn/* wgsl */`
 	fn getGraphPosition() -> vec3f {
@@ -255,7 +259,7 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 			// the material properties later graphs read, from the record the graphs write
 			...shadingModel.materialGraphProperties.map( ( { node, type, read } ) => {
 
-				return [ node, expression( read.replace( /\bsurf\b/g, 'graphSurf' ), type ) ];
+				return [ node, expression( toGraphRecord( read ), type ) ];
 
 			} ),
 
