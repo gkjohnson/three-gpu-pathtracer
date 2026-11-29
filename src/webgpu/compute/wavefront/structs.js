@@ -143,6 +143,9 @@ export const shadowTraceResultStruct = new StructTypeNode( {
 	// the share of bsdf rays the skipped faces would stop, whose light weight moves to the light sample
 	skippedOcclusion: 'float',
 
+	// the share of bsdf rays the skipped faces would transmit, which find the light with full weight past them
+	skippedTransmission: 'float',
+
 }, 'ShadowTraceResult' );
 
 // The ray and shadow ray queues are plain arrays of queued rays, with their append-only lengths in a

@@ -123,7 +123,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 				return ${ getDirectLightFn }(
 					lightRec.pdf, lightRec.emission, lightRec.lightType, evalColor, evalPdf,
-					transmittance, shadowHit.skippedOcclusion, throughput, bounce + 1u, maxBounces,
+					transmittance, shadowHit.skippedOcclusion, shadowHit.skippedTransmission, throughput, bounce + 1u, maxBounces,
 				);
 
 			}

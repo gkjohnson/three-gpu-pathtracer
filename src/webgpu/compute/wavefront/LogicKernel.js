@@ -126,7 +126,8 @@ export class LogicKernel extends ComputeKernel {
 
 						let directLight = ${ getDirectLightFn }(
 							input.lightPdf, input.lightEmission, input.lightType, input.lightEvalColor, input.lightEvalPdf,
-							shadowHit.transmittance, shadowHit.skippedOcclusion, throughputColor, input.hit.bounce, maxBounces,
+							shadowHit.transmittance, shadowHit.skippedOcclusion, shadowHit.skippedTransmission, throughputColor,
+							input.hit.bounce, maxBounces,
 						);
 						resultColor += vec4f( directLight, 0.0 );
 

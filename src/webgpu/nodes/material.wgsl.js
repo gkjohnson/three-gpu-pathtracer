@@ -771,6 +771,19 @@ export const getHitOpacityFunc = wgslTagFn/* wgsl */ `
 
 `;
 
+// The share of rays a material's surface transmits, which bsdf rays pass through, for a shading model's
+// "getHitTransmission"
+export const getHitTransmissionFunc = wgslTagFn/* wgsl */ `
+
+	fn getHitTransmission( materialIndex: u32 ) -> f32 {
+
+		let material = &${ materialsStorage }[ materialIndex ];
+		return material.transmission * ( 1.0 - material.metalness );
+
+	}
+
+`;
+
 // The light emitted by a point on one side of a triangle, for a shading model's "getHitEmission". Sides the material doesn't
 // render don't emit
 export const getHitEmissionFunc = wgslTagFn/* wgsl */ `

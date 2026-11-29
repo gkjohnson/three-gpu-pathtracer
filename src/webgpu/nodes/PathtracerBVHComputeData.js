@@ -55,6 +55,7 @@ const intersectionResultStruct = new StructTypeNode( {
 	side: 'float',
 	dist: 'float',
 	skippedOcclusion: 'float',
+	skippedTransmission: 'float',
 	occlusion: 'float',
 }, 'PathTracerIntersectionResult' );
 
@@ -289,6 +290,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 		// the shading model decides how a material's surfaces are hit and its volume traversed
 		const getHitOpacity = contextProxyFn( 'shadingModel.fns.getHitOpacity' );
+		const getHitTransmission = contextProxyFn( 'shadingModel.fns.getHitTransmission' );
 		const getMaterialMedium = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
 
 		// the object being traversed, set when the ray is transformed into its space
@@ -496,13 +498,16 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 							}
 
-							// skip the objects not visible to shadow rays. Record the share of bsdf rays this face
-							// would stop on the side the material renders: all of them if it's opaque, its opacity if
-							// it's partially transparent
+							// skip the objects not visible to shadow rays. Of the bsdf rays still passing freely, record
+							// the share this face would stop on the side the material renders and the share it
+							// transmits: its opacity, split by how much it transmits
 							if ( object.visibleToShadowRays == 0u ) {
 
 								let sideOpacity = ${ getHitOpacity }( object.materialIndex, object.color.a, indices, attributesOffset, triResult.barycoord, triResult.side );
-								result.skippedOcclusion += ( 1.0 - result.skippedOcclusion ) * sideOpacity;
+								let transmission = ${ getHitTransmission }( object.materialIndex );
+								let passing = 1.0 - result.skippedOcclusion - result.skippedTransmission;
+								result.skippedOcclusion += passing * sideOpacity * ( 1.0 - transmission );
+								result.skippedTransmission += passing * sideOpacity * transmission;
 								continue;
 
 							}
