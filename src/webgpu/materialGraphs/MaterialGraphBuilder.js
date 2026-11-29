@@ -152,7 +152,9 @@ export function getMaterialGraphFn( name, material, node, type ) {
 }
 
 // Returns the 2D texture nodes the graphs read, which are sampled from the texture atlas. Others, like 3D textures,
-// are sampled directly. Doesn't count those only created inside TSL function bodies
+// are sampled directly
+// TODO: textures created inside TSL function bodies aren't found here, so they're sampled directly too. Find them
+// while the graphs build instead
 export function getTextureNodes( nodes ) {
 
 	const textures = new Set();
