@@ -11,13 +11,15 @@ import { hitRecordStruct } from '../nodes/structs.wgsl.js';
 import '../shims/MaterialGraphShims.js';
 
 const attributesStruct = /* @__PURE__ */ contextProxy( 'bvhData.structs.attributes' );
+const surfaceRecordStruct = /* @__PURE__ */ contextProxy( 'shadingModel.structs.surfaceRecord' );
 const objectsStorage = /* @__PURE__ */ contextProxy( 'bvhData.storage.objects' );
 const getVertex = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getVertex' );
 const getUvFromChannel = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getUvFromChannel' );
 const getColor = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getColor' );
 
-// the hit being shaded, which the overrides below read so they work in any function a graph builds into, and whether
-// a graph discarded the point
+// the hit being shaded, which the overrides below read so they work in any function a graph builds into, the surface
+// record the graphs write, which later graphs read as three.js' material properties, and whether a graph discarded the
+// point
 // TODO: use "toVar" nodes for these, which three declares as private globals, like "bvh_objectIndex" in
 // PathtracerBVHComputeData, instead of hard coded names
 export const graphGlobals = wgslTagCode/* wgsl */`
@@ -27,13 +29,13 @@ export const graphGlobals = wgslTagCode/* wgsl */`
 	var<private> graphMatrixWorldInverse: mat4x4f;
 	var<private> graphAttributesOffset: u32;
 	var<private> graphView: vec3f;
-	var<private> graphNormal: vec3f;
+	var<private> graphSurf: ${ surfaceRecordStruct };
 	var<private> graphDiscarded: bool;
 `;
 
-// sets the hit the graphs read, with "normal" the shading normal
+// sets the hit and surface record the graphs read
 export const setMaterialGraphHitFn = wgslTagFn/* wgsl */`
-	fn setMaterialGraphHit( hit: ${ hitRecordStruct }, vertexData: ${ attributesStruct }, view: vec3f, normal: vec3f ) -> void {
+	fn setMaterialGraphHit( hit: ${ hitRecordStruct }, vertexData: ${ attributesStruct }, view: vec3f, surf: ${ surfaceRecordStruct } ) -> void {
 
 		${ [ graphGlobals ] }
 		let objectInfo = &${ objectsStorage }[ hit.objectIndex ];
@@ -43,11 +45,15 @@ export const setMaterialGraphHitFn = wgslTagFn/* wgsl */`
 		graphMatrixWorldInverse = objectInfo.inverseMatrixWorld;
 		graphAttributesOffset = objectInfo.attributesOffset;
 		graphView = view;
-		graphNormal = normal;
+		graphSurf = surf;
 		graphDiscarded = false;
 
 	}
 `;
+
+// replaces the surface record "surf" in a shading model's WGSL with the graphs' record
+// TODO: have shading models write their reads and writes as functions of the record's name instead
+export const toGraphRecord = wgsl => wgsl.replace( /\bsurf\b/g, 'graphSurf' );
 
 // the hit's attributes in local space, computed when a graph reads them
 const getGraphPosition = wgslTagFn/* wgsl */`
@@ -224,7 +230,7 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 	buildGraph( node, type ) {
 
 		const { kernelBuilder, material } = this;
-		const { camera } = kernelBuilder.getContext();
+		const { camera, shadingModel } = kernelBuilder.getContext();
 		const attributes = {
 			position: getGraphPosition().toVar(),
 			normal: getGraphNormal().toVar(),
@@ -239,7 +245,17 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 		const matrixWorldInverse = expression( 'graphMatrixWorldInverse', 'mat4' );
 		const { viewMatrix } = camera;
 		const objectPosition = matrixWorld.element( 3 ).xyz;
+
 		const overrides = [
+
+			// the material properties later graphs read, from the record the graphs write
+			...shadingModel.materialGraphProperties.map( ( { node, type, read } ) => {
+
+				return [ node, expression( toGraphRecord( read ), type ) ];
+
+			} ),
+
+			// the camera and object
 			[ cameraViewMatrix, viewMatrix ],
 			[ cameraWorldMatrix, camera.worldMatrix ],
 			[ cameraNormalMatrix, camera.normalMatrix ],
@@ -265,7 +281,7 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 		this.context = {
 			...kernelBuilder.getContext(),
 			getAttribute: name => attributes[ name ] ?? null,
-			setupNormal: () => expression( 'graphNormal', 'vec3' ).transformDirection( viewMatrix ),
+			setupNormal: () => expression( 'graphSurf.normal', 'vec3' ).transformDirection( viewMatrix ),
 			setupPositionView: () => material.setupPositionView( this ),
 		};
 

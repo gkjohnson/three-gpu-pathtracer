@@ -86,6 +86,10 @@ export class ShadingModel {
 		// An optional "write" replaces the plain assignment, as WGSL writing the graph's "value" to the surface record "surf"
 		this.materialGraphOutputs = [];
 
+		// the three.js material properties later graphs read, as WGSL reading the surface record "surf", e.g.
+		// { node: metalness, type: 'float', read: 'surf.metalness' }
+		this.materialGraphProperties = [];
+
 	}
 
 	/**
