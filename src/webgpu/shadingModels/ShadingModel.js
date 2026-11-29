@@ -82,7 +82,8 @@ export class ShadingModel {
 		this.texturesMap = new Map();
 		this.materialGraphs = null;
 
-		// the graph outputs the surface record supports, e.g. { property: 'colorNode', field: 'color', type: 'vec3' }
+		// the graph outputs the surface record supports, e.g. { property: 'colorNode', field: 'color', type: 'vec3' }.
+		// An optional "write" replaces the plain assignment, as WGSL writing the graph's "value" to the surface record "surf"
 		this.materialGraphOutputs = [];
 
 	}

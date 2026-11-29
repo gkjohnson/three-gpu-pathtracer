@@ -54,17 +54,19 @@ export class GLTFShadingModel extends ShadingModel {
 		this.iridescentFresnel = iridescentFresnel;
 		this.transmissionFresnel = transmissionFresnelFunc( iridescentFresnel );
 
-		// the node material outputs whose TSL graphs replace surface record fields, by property, field and type
+		// the node material outputs whose TSL graphs replace surface record fields, by property, field and type. The
+		// opacity is written before the color, whose alpha multiplies it as in three.js' "setupDiffuseColor"
 		this.materialGraphOutputs = [
-			{ property: 'colorNode', field: 'color', type: 'vec3' },
 			{ property: 'opacityNode', field: 'opacity', type: 'float' },
+			{ property: 'colorNode', field: 'color', type: 'vec4', write: 'surf.color = value.rgb; surf.opacity *= value.a;' },
 			{ property: 'roughnessNode', field: 'roughness', type: 'float' },
 			{ property: 'metalnessNode', field: 'metalness', type: 'float' },
 			{ property: 'emissiveNode', field: 'emission', type: 'vec3' },
 			{ property: 'diffuseRoughnessNode', field: 'diffuseRoughness', type: 'float' },
 			{ property: 'clearcoatNode', field: 'clearcoat', type: 'float' },
 			{ property: 'clearcoatRoughnessNode', field: 'clearcoatRoughness', type: 'float' },
-			{ property: 'sheenNode', field: 'sheenColor', type: 'vec3' },
+			// a sheen graph is three.js' sheen times sheen color, so it's written to "sheenColor" with full sheen
+			{ property: 'sheenNode', field: 'sheenColor', type: 'vec3', write: 'surf.sheenColor = value; surf.sheen = 1.0;' },
 			{ property: 'sheenRoughnessNode', field: 'sheenRoughness', type: 'float' },
 			{ property: 'transmissionNode', field: 'transmission', type: 'float' },
 			{ property: 'iorNode', field: 'ior', type: 'float' },
@@ -957,8 +959,7 @@ export class GLTFShadingModel extends ShadingModel {
 			}
 
 			intArray[ index ++ ] = Number( this.getField( m, 'matte', false ) ); // matte
-			// a sheen graph is three.js' sheen times sheen color, so it's written to "sheenColor" with full sheen
-			floatArray[ index ++ ] = m.sheenNode ? 1.0 : this.getField( m, 'sheen', 0.0 );
+			floatArray[ index ++ ] = this.getField( m, 'sheen', 0.0 );
 			index ++; // vec3 alignment requirements
 
 			// sheenColor - offset 56
