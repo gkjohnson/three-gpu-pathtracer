@@ -17,7 +17,7 @@ export class MaterialGraphs {
 		/** @type {Array<Texture>} */
 		this.textures = [];
 
-		// fn evaluateMaterialGraph( hit, vertexData, view, surf: ptr<function, SurfaceRecord> )
+		// fn evaluateMaterialGraph( hit, vertexData, view, surf: ptr<function, SurfaceRecord>, discarded: ptr<function, bool> )
 		this.evaluateFn = null;
 
 	}
