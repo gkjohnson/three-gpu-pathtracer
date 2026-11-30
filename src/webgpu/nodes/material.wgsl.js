@@ -161,6 +161,8 @@ export const getSurfaceRecordFunc = ( {
 		let side = hit.side;
 		let faceNormal = hit.normal;
 
+		var surf: ${ surfaceRecordStruct };
+
 		// "faceNormal" is provided on the hit side so flip it back to the geometric side
 		var normal = faceNormal * side;
 		if ( material.flatShading == 0 ) {
@@ -290,21 +292,21 @@ export const getSurfaceRecordFunc = ( {
 		}
 
 		${ ifFeature( 'CLEARCOAT' )/* wgsl */`
-			var clearcoat = material.clearcoat;
+			surf.clearcoat = material.clearcoat;
 			if ( material.clearcoatMap != -1 ) {
 
 				let uvPrime = material.clearcoatMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.clearcoatMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.clearcoatMap, 0 );
-				clearcoat *= texColor.r;
+				surf.clearcoat *= texColor.r;
 
 			}
 
-			var clearcoatRoughness = material.clearcoatRoughness;
+			surf.clearcoatRoughness = material.clearcoatRoughness;
 			if ( material.clearcoatRoughnessMap != -1 ) {
 
 				let uvPrime = material.clearcoatRoughnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.clearcoatRoughnessMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.clearcoatRoughnessMap, 0 );
-				clearcoatRoughness *= texColor.g;
+				surf.clearcoatRoughness *= texColor.g;
 
 			}
 
@@ -331,51 +333,56 @@ export const getSurfaceRecordFunc = ( {
 
 			}
 
-			clearcoatNormal *= side;
+			surf.clearcoatNormal = clearcoatNormal * side;
 		` }
 
 		${ ifFeature( 'SHEEN' )/* wgsl */`
-			var sheenColor = material.sheenColor;
+			surf.sheen = material.sheen;
+			surf.sheenColor = material.sheenColor;
 			if ( material.sheenColorMap != -1 ) {
 
 				let uvPrime = material.sheenColorMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.sheenColorMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.sheenColorMap, 0 );
-				sheenColor *= texColor.rgb;
+				surf.sheenColor *= texColor.rgb;
 
 			}
 
-			var sheenRoughness = material.sheenRoughness;
+			surf.sheenRoughness = material.sheenRoughness;
 			if ( material.sheenRoughnessMap != -1 ) {
 
 				let uvPrime = material.sheenRoughnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.sheenRoughnessMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.sheenRoughnessMap, 0 );
-				sheenRoughness *= texColor.a;
+				surf.sheenRoughness *= texColor.a;
 
 			}
 		` }
 
-		var iridescence = material.iridescence;
-		if ( material.iridescenceMap != -1 ) {
+		// without iridescence these stay zero, so the film mix in the specular lobe drops out
+		${ ifFeature( 'IRIDESCENCE' )/* wgsl */`
+			surf.iridescence = material.iridescence;
+			if ( material.iridescenceMap != -1 ) {
 
-			let uvPrime = material.iridescenceMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.iridescenceMap ), 1 );
-			let texColor = ${ sampleTexel }( uvPrime.xy,material.iridescenceMap, 0 );
-			iridescence *= texColor.r;
+				let uvPrime = material.iridescenceMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.iridescenceMap ), 1 );
+				let texColor = ${ sampleTexel }( uvPrime.xy,material.iridescenceMap, 0 );
+				surf.iridescence *= texColor.r;
 
-		}
+			}
 
-		var iridescenceThickness = material.iridescenceThicknessMaximum;
-		if ( material.iridescenceThicknessMap != -1 ) {
+			surf.iridescenceIor = material.iridescenceIor;
+			surf.iridescenceThickness = material.iridescenceThicknessMaximum;
+			if ( material.iridescenceThicknessMap != -1 ) {
 
-			let uvPrime = material.iridescenceThicknessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.iridescenceThicknessMap ), 1 );
-			let texColor = ${ sampleTexel }( uvPrime.xy,material.iridescenceThicknessMap, 0 );
+				let uvPrime = material.iridescenceThicknessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.iridescenceThicknessMap ), 1 );
+				let texColor = ${ sampleTexel }( uvPrime.xy,material.iridescenceThicknessMap, 0 );
 
-			iridescenceThickness = mix(
-				material.iridescenceThicknessMinimum,
-				material.iridescenceThicknessMaximum,
-				texColor.g,
-			);
+				surf.iridescenceThickness = mix(
+					material.iridescenceThicknessMinimum,
+					material.iridescenceThicknessMaximum,
+					texColor.g,
+				);
 
-		}
+			}
+		` }
 
 		var specularColor = material.specularColor;
 		if ( material.specularColorMap != -1 ) {
@@ -417,8 +424,6 @@ export const getSurfaceRecordFunc = ( {
 
 		}
 
-		var surf: ${ surfaceRecordStruct };
-
 		surf.volumeParticle = false;
 		surf.faceNormal = faceNormal;
 		surf.normal = normal;
@@ -434,22 +439,6 @@ export const getSurfaceRecordFunc = ( {
 		surf.transmission = transmission;
 		surf.thinWall = material.thinWall == 1;
 		surf.dispersion = material.dispersion;
-
-		${ ifFeature( 'CLEARCOAT' )/* wgsl */`
-			surf.clearcoatNormal = clearcoatNormal;
-			surf.clearcoat = clearcoat;
-			surf.clearcoatRoughness = clearcoatRoughness;
-		` }
-
-		${ ifFeature( 'SHEEN' )/* wgsl */`
-			surf.sheen = material.sheen;
-			surf.sheenColor = sheenColor;
-			surf.sheenRoughness = sheenRoughness;
-		` }
-
-		surf.iridescence = iridescence;
-		surf.iridescenceIor = material.iridescenceIor;
-		surf.iridescenceThickness = iridescenceThickness;
 
 		surf.specularColor = specularColor;
 		surf.specularIntensity = specularIntensity;
@@ -1035,24 +1024,26 @@ export const transmissionFresnelFunc = ( iridescentFresnel = iridescentFresnelFu
 		reflectance = clamp( reflectance, vec3f( 0.0 ), vec3f( 1.0 ) );
 		var transmittance = vec3f( 1.0 ) - reflectance;
 
-		if ( surf.iridescence > 0.0 ) {
+		${ ifFeature( 'IRIDESCENCE' )/* wgsl */`
+			if ( surf.iridescence > 0.0 ) {
 
-			// The media on either side of the film are air outside and the volume interior as
-			// the base. Swap them on interior hits so film-interface TIR remains possible.
-			let outsideIor = select( surf.ior, 1.0, airIncident );
-			let filmBaseIor = select( 1.0, surf.ior, airIncident );
-			let filmReflectance = clamp( ${ iridescentFresnel }(
-				cosine,
-				vec3f( ${ iorToF0Func }( filmBaseIor ) ),
-				surf.iridescenceIor,
-				outsideIor,
-				surf.iridescenceThickness,
-			), vec3f( 0.0 ), vec3f( 1.0 ) );
+				// The media on either side of the film are air outside and the volume interior as
+				// the base. Swap them on interior hits so film-interface TIR remains possible.
+				let outsideIor = select( surf.ior, 1.0, airIncident );
+				let filmBaseIor = select( 1.0, surf.ior, airIncident );
+				let filmReflectance = clamp( ${ iridescentFresnel }(
+					cosine,
+					vec3f( ${ iorToF0Func }( filmBaseIor ) ),
+					surf.iridescenceIor,
+					outsideIor,
+					surf.iridescenceThickness,
+				), vec3f( 0.0 ), vec3f( 1.0 ) );
 
-			reflectance = mix( reflectance, filmReflectance, surf.iridescence );
-			transmittance = mix( transmittance, vec3f( 1.0 ) - filmReflectance, surf.iridescence );
+				reflectance = mix( reflectance, filmReflectance, surf.iridescence );
+				transmittance = mix( transmittance, vec3f( 1.0 ) - filmReflectance, surf.iridescence );
 
-		}
+			}
+		` }
 
 		result.reflectance = reflectance;
 		result.transmittance = transmittance;
