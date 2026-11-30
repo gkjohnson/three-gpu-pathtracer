@@ -161,6 +161,11 @@ export const getSurfaceRecordFunc = ( {
 		let side = hit.side;
 		let faceNormal = hit.normal;
 
+		// the material's values and textures are read straight into the record, which the graphs then replace
+		var surf: ${ surfaceRecordStruct };
+		surf.volumeParticle = false;
+		surf.faceNormal = faceNormal;
+
 		// "faceNormal" is provided on the hit side so flip it back to the geometric side
 		var normal = faceNormal * side;
 		if ( material.flatShading == 0 ) {
@@ -228,10 +233,9 @@ export const getSurfaceRecordFunc = ( {
 
 		}
 
-		normal *= side;
+		surf.normal = normal * side;
 
 		// the object and vertex colors tint the material's color, applied after the material graphs
-		var albedo = vec4( material.color, material.opacity );
 		var tint = objectColor;
 		if ( material.vertexColors == 1 ) {
 
@@ -239,72 +243,82 @@ export const getSurfaceRecordFunc = ( {
 
 		}
 
+		surf.color = material.color;
+		surf.opacity = material.opacity;
 		if ( material.map != -1 ) {
 
 			let uvPrime = material.mapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.map ), 1 );
-			albedo *= ${ sampleTexel }( uvPrime.xy,material.map, 0 );
+			let texColor = ${ sampleTexel }( uvPrime.xy,material.map, 0 );
+			surf.color *= texColor.rgb;
+			surf.opacity *= texColor.a;
 
 		}
 
 		if ( material.alphaMap != -1 ) {
 
 			let uvPrime = material.alphaMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.alphaMap ), 1 );
-			albedo.a *= ${ sampleTexel }( uvPrime.xy,material.alphaMap, 0 ).g;
+			surf.opacity *= ${ sampleTexel }( uvPrime.xy,material.alphaMap, 0 ).g;
 
 		}
 
-		var roughness = material.roughness;
+		surf.roughness = material.roughness;
 		if ( material.roughnessMap != -1 ) {
 
 			let uvPrime = material.roughnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.roughnessMap ), 1 );
 			let texColor = ${ sampleTexel }( uvPrime.xy,material.roughnessMap, 0 );
-			roughness *= texColor.g;
+			surf.roughness *= texColor.g;
 
 		}
 
-		var metalness = material.metalness;
+		surf.diffuseRoughness = material.diffuseRoughness;
+
+		surf.metalness = material.metalness;
 		if ( material.metalnessMap != -1 ) {
 
 			let uvPrime = material.metalnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.metalnessMap ), 1 );
 			let texColor = ${ sampleTexel }( uvPrime.xy,material.metalnessMap, 0 );
-			metalness *= texColor.b;
+			surf.metalness *= texColor.b;
 
 		}
 
-		var emission = material.emissiveIntensity * material.emissive;
+		surf.emission = material.emissiveIntensity * material.emissive;
 		if ( material.emissiveMap != -1 ) {
 
 			let uvPrime = material.emissiveMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.emissiveMap ), 1 );
 			let texColor = ${ sampleTexel }( uvPrime.xy,material.emissiveMap, 0 );
-			emission *= texColor.rgb;
+			surf.emission *= texColor.rgb;
 
 		}
 
-		var transmission = material.transmission;
+		surf.transmission = material.transmission;
 		if ( material.transmissionMap != -1 ) {
 
 			let uvPrime = material.transmissionMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.transmissionMap ), 1 );
 			let texColor = ${ sampleTexel }( uvPrime.xy,material.transmissionMap, 0 );
-			transmission *= texColor.r;
+			surf.transmission *= texColor.r;
 
 		}
 
+		surf.ior = material.ior;
+		surf.thinWall = material.thinWall == 1;
+		surf.dispersion = material.dispersion;
+
 		${ ifFeature( 'CLEARCOAT' )/* wgsl */`
-			var clearcoat = material.clearcoat;
+			surf.clearcoat = material.clearcoat;
 			if ( material.clearcoatMap != -1 ) {
 
 				let uvPrime = material.clearcoatMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.clearcoatMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.clearcoatMap, 0 );
-				clearcoat *= texColor.r;
+				surf.clearcoat *= texColor.r;
 
 			}
 
-			var clearcoatRoughness = material.clearcoatRoughness;
+			surf.clearcoatRoughness = material.clearcoatRoughness;
 			if ( material.clearcoatRoughnessMap != -1 ) {
 
 				let uvPrime = material.clearcoatRoughnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.clearcoatRoughnessMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.clearcoatRoughnessMap, 0 );
-				clearcoatRoughness *= texColor.g;
+				surf.clearcoatRoughness *= texColor.g;
 
 			}
 
@@ -331,46 +345,49 @@ export const getSurfaceRecordFunc = ( {
 
 			}
 
-			clearcoatNormal *= side;
+			surf.clearcoatNormal = clearcoatNormal * side;
 		` }
 
 		${ ifFeature( 'SHEEN' )/* wgsl */`
-			var sheenColor = material.sheenColor;
+			surf.sheen = material.sheen;
+			surf.sheenColor = material.sheenColor;
 			if ( material.sheenColorMap != -1 ) {
 
 				let uvPrime = material.sheenColorMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.sheenColorMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.sheenColorMap, 0 );
-				sheenColor *= texColor.rgb;
+				surf.sheenColor *= texColor.rgb;
 
 			}
 
-			var sheenRoughness = material.sheenRoughness;
+			surf.sheenRoughness = material.sheenRoughness;
 			if ( material.sheenRoughnessMap != -1 ) {
 
 				let uvPrime = material.sheenRoughnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.sheenRoughnessMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.sheenRoughnessMap, 0 );
-				sheenRoughness *= texColor.a;
+				surf.sheenRoughness *= texColor.a;
 
 			}
 		` }
 
+		// without iridescence these stay zero, so the film mix in the specular lobe drops out
 		${ ifFeature( 'IRIDESCENCE' )/* wgsl */`
-			var iridescence = material.iridescence;
+			surf.iridescence = material.iridescence;
 			if ( material.iridescenceMap != -1 ) {
 
 				let uvPrime = material.iridescenceMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.iridescenceMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.iridescenceMap, 0 );
-				iridescence *= texColor.r;
+				surf.iridescence *= texColor.r;
 
 			}
 
-			var iridescenceThickness = material.iridescenceThicknessMaximum;
+			surf.iridescenceIor = material.iridescenceIor;
+			surf.iridescenceThickness = material.iridescenceThicknessMaximum;
 			if ( material.iridescenceThicknessMap != -1 ) {
 
 				let uvPrime = material.iridescenceThicknessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.iridescenceThicknessMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.iridescenceThicknessMap, 0 );
 
-				iridescenceThickness = mix(
+				surf.iridescenceThickness = mix(
 					material.iridescenceThicknessMinimum,
 					material.iridescenceThicknessMaximum,
 					texColor.g,
@@ -379,21 +396,21 @@ export const getSurfaceRecordFunc = ( {
 			}
 		` }
 
-		var specularColor = material.specularColor;
+		surf.specularColor = material.specularColor;
 		if ( material.specularColorMap != -1 ) {
 
 			let uvPrime = material.specularColorMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.specularColorMap ), 1 );
 			let texColor = ${ sampleTexel }( uvPrime.xy,material.specularColorMap, 0 );
-			specularColor *= texColor.rgb;
+			surf.specularColor *= texColor.rgb;
 
 		}
 
-		var specularIntensity = material.specularIntensity;
+		surf.specularIntensity = material.specularIntensity;
 		if ( material.specularIntensityMap != -1 ) {
 
 			let uvPrime = material.specularIntensityMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.specularIntensityMap ), 1 );
 			let texColor = ${ sampleTexel }( uvPrime.xy,material.specularIntensityMap, 0 );
-			specularIntensity *= texColor.a;
+			surf.specularIntensity *= texColor.a;
 
 		}
 
@@ -418,46 +435,6 @@ export const getSurfaceRecordFunc = ( {
 			}
 
 		}
-
-		var surf: ${ surfaceRecordStruct };
-
-		surf.volumeParticle = false;
-		surf.faceNormal = faceNormal;
-		surf.normal = normal;
-
-		surf.metalness = metalness;
-		surf.diffuseRoughness = material.diffuseRoughness;
-		surf.color = albedo.rgb;
-		surf.emission = emission;
-		surf.opacity = albedo.a;
-		surf.roughness = roughness;
-
-		surf.ior = material.ior;
-		surf.transmission = transmission;
-		surf.thinWall = material.thinWall == 1;
-		surf.dispersion = material.dispersion;
-
-		${ ifFeature( 'CLEARCOAT' )/* wgsl */`
-			surf.clearcoatNormal = clearcoatNormal;
-			surf.clearcoat = clearcoat;
-			surf.clearcoatRoughness = clearcoatRoughness;
-		` }
-
-		${ ifFeature( 'SHEEN' )/* wgsl */`
-			surf.sheen = material.sheen;
-			surf.sheenColor = sheenColor;
-			surf.sheenRoughness = sheenRoughness;
-		` }
-
-		// without iridescence these stay zero, so the film mix in the specular lobe drops out
-		${ ifFeature( 'IRIDESCENCE' )/* wgsl */`
-			surf.iridescence = iridescence;
-			surf.iridescenceIor = material.iridescenceIor;
-			surf.iridescenceThickness = iridescenceThickness;
-		` }
-
-		surf.specularColor = specularColor;
-		surf.specularIntensity = specularIntensity;
 
 		// node material graphs replace the surface values. A point a graph discards passes through
 		// TODO: build three.js' "setupDiffuseColor" in the graphs now that they can discard, so its color cascade applies
