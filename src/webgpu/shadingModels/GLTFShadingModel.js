@@ -1,5 +1,9 @@
 import { BackSide, FrontSide, DoubleSide, ColorManagement, Vector3 } from 'three/webgpu';
-import { float } from 'three/tsl';
+import {
+	float, vec3, cameraWorldMatrix, diffuseColor, diffuseContribution, metalness, roughness, ior, specularColor,
+	specularColorBlended, specularF90, diffuseRoughness, clearcoat, clearcoatRoughness, sheen, sheenRoughness, iridescence, iridescenceIOR,
+	iridescenceThickness, transmission, dispersion, emissive,
+} from 'three/tsl';
 import { wgslTagFn, contextProxy, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { ShadingModel } from './ShadingModel.js';
 import { specularBrdfFunc, specularBtdfFunc, fresnelMixFunc, conductorFresnelFunc, fresnelCoatFunc, iridescentFresnelFunc, isMatchedIorFunc, thinWallTransmissionRoughnessFunc, transmissionFresnelFunc, getSurfaceRecordFunc, applyDispersionFunc, getHitOpacityFunc, getHitEmissionFunc } from '../nodes/material.wgsl.js';
@@ -53,6 +57,63 @@ export class GLTFShadingModel extends ShadingModel {
 		this.fresnelCoat = fresnelCoat;
 		this.iridescentFresnel = iridescentFresnel;
 		this.transmissionFresnel = transmissionFresnelFunc( iridescentFresnel );
+
+		// the node material outputs whose TSL graphs replace surface record fields, by property, field and type, in the
+		// order three.js' "NodeMaterial.setup" evaluates them, so later graphs read earlier ones. The opacity is written
+		// before the color, whose alpha multiplies it as in three.js' "setupDiffuseColor"
+		const toWorldNormal = node => vec3( node ).transformDirection( cameraWorldMatrix );
+		this.materialGraphOutputs = [
+			// normal graphs are in view space
+			{ property: 'normalNode', field: 'normal', type: 'vec3', transform: toWorldNormal },
+			{ property: 'clearcoatNormalNode', field: 'clearcoatNormal', type: 'vec3', transform: toWorldNormal },
+			{ property: 'opacityNode', field: 'opacity', type: 'float' },
+			{ property: 'colorNode', field: 'color', type: 'vec4', write: 'surf.color = value.rgb; surf.opacity *= value.a;' },
+			{ property: 'metalnessNode', field: 'metalness', type: 'float' },
+			{ property: 'roughnessNode', field: 'roughness', type: 'float' },
+			{ property: 'iorNode', field: 'ior', type: 'float' },
+			{ property: 'specularColorNode', field: 'specularColor', type: 'vec3' },
+			{ property: 'specularIntensityNode', field: 'specularIntensity', type: 'float' },
+			{ property: 'diffuseRoughnessNode', field: 'diffuseRoughness', type: 'float' },
+			{ property: 'clearcoatNode', field: 'clearcoat', type: 'float' },
+			{ property: 'clearcoatRoughnessNode', field: 'clearcoatRoughness', type: 'float' },
+			// a sheen graph is three.js' sheen times sheen color, so it's written to "sheenColor" with full sheen
+			{ property: 'sheenNode', field: 'sheenColor', type: 'vec3', write: 'surf.sheenColor = value; surf.sheen = 1.0;' },
+			{ property: 'sheenRoughnessNode', field: 'sheenRoughness', type: 'float' },
+			{ property: 'iridescenceNode', field: 'iridescence', type: 'float' },
+			{ property: 'iridescenceIORNode', field: 'iridescenceIor', type: 'float' },
+			{ property: 'iridescenceThicknessNode', field: 'iridescenceThickness', type: 'float' },
+			{ property: 'transmissionNode', field: 'transmission', type: 'float' },
+			{ property: 'dispersionNode', field: 'dispersion', type: 'float' },
+			{ property: 'emissiveNode', field: 'emission', type: 'vec3' },
+		];
+
+		// the material properties later graphs read, as three.js' "setupDiffuseColor" and "setupVariants" assign them.
+		// Roughnesses skip "getRoughness"' geometry roughness, which needs the rasterizer's derivatives
+		// TODO: run the material's own "setupDiffuseColor" and "setupVariants" with its "material*" nodes reading the
+		// record, so three.js assigns these itself instead of this copying its math
+		const iorRatio = '( ( surf.ior - 1.0 ) / ( surf.ior + 1.0 ) )';
+		const specularF0 = `min( ${ iorRatio } * ${ iorRatio } * surf.specularColor, vec3f( 1.0 ) ) * surf.specularIntensity`;
+		this.materialGraphProperties = [
+			{ node: diffuseColor, type: 'vec4', read: 'vec4f( surf.color, surf.opacity )' },
+			{ node: diffuseContribution, type: 'vec3', read: 'surf.color * ( 1.0 - surf.metalness )' },
+			{ node: metalness, type: 'float', read: 'surf.metalness' },
+			{ node: roughness, type: 'float', read: 'clamp( surf.roughness, 0.045, 1.0 )' },
+			{ node: ior, type: 'float', read: 'surf.ior' },
+			{ node: specularColor, type: 'vec3', read: specularF0 },
+			{ node: specularColorBlended, type: 'vec3', read: `mix( ${ specularF0 }, surf.color, surf.metalness )` },
+			{ node: specularF90, type: 'float', read: 'mix( surf.specularIntensity, 1.0, surf.metalness )' },
+			{ node: diffuseRoughness, type: 'float', read: 'saturate( surf.diffuseRoughness )' },
+			{ node: clearcoat, type: 'float', read: 'surf.clearcoat' },
+			{ node: clearcoatRoughness, type: 'float', read: 'clamp( surf.clearcoatRoughness, 0.045, 1.0 )' },
+			{ node: sheen, type: 'vec3', read: 'surf.sheenColor * surf.sheen' },
+			{ node: sheenRoughness, type: 'float', read: 'surf.sheenRoughness' },
+			{ node: iridescence, type: 'float', read: 'surf.iridescence' },
+			{ node: iridescenceIOR, type: 'float', read: 'surf.iridescenceIor' },
+			{ node: iridescenceThickness, type: 'float', read: 'surf.iridescenceThickness' },
+			{ node: transmission, type: 'float', read: 'surf.transmission' },
+			{ node: dispersion, type: 'float', read: 'surf.dispersion' },
+			{ node: emissive, type: 'vec3', read: 'surf.emission' },
+		];
 
 	}
 
@@ -137,13 +198,15 @@ export class GLTFShadingModel extends ShadingModel {
 					}
 				` }
 
-				// sheen
-				if ( NdotL > 0.0 && surf.sheen > 0.0 ) {
+				${ ifFeature( 'SHEEN' )/* wgsl */`
+					// sheen
+					if ( NdotL > 0.0 && surf.sheen > 0.0 ) {
 
-					result += attenuation * surf.sheen * ${ sheenColorFunc }( ctx.V, ctx.L, ctx.H, surf );
-					attenuation *= mix( 1.0, ${ sheenAlbedoScalingFunc }( ctx.V, ctx.L, surf ), surf.sheen );
+						result += attenuation * surf.sheen * ${ sheenColorFunc }( ctx.V, ctx.L, ctx.H, surf );
+						attenuation *= mix( 1.0, ${ sheenAlbedoScalingFunc }( ctx.V, ctx.L, surf ), surf.sheen );
 
-				}
+					}
+				` }
 
 				// transmission
 				// handles specular reflection and transmission
@@ -319,7 +382,12 @@ export class GLTFShadingModel extends ShadingModel {
 				result.pdf = 0.0;
 
 				let wo = normalize( surf.normalInvBasis * worldWo );
-				let woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
+
+				// the view direction in the clearcoat's frame, or the base frame's without clearcoat
+				var woClearcoat = wo;
+				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
+					woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
+				` }
 
 				// TODO: mirror bsdfEval's layer structure - the glass layer should own both its
 				// reflection and refraction halves
@@ -519,7 +587,6 @@ export class GLTFShadingModel extends ShadingModel {
 
 				let wo = normalize( surf.normalInvBasis * worldWo );
 				let wi = normalize( surf.normalInvBasis * worldWi );
-				let woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
 
 				let isTransmission = wi.z < 0.0;
 				if ( isTransmission && ${ isMatchedIorFunc }( surf.eta ) ) {
@@ -549,6 +616,12 @@ export class GLTFShadingModel extends ShadingModel {
 					wh *= sign( wh.z );
 
 				}
+
+				// the view direction in the clearcoat's frame, or the base frame's without clearcoat
+				var woClearcoat = wo;
+				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
+					woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
+				` }
 
 				let weights = ${ getLobeWeightsFunc }( wo, wo, woClearcoat, vec3( 0, 0, 1 ), ${ CLEARCOAT_IOR }, surf );
 
@@ -712,13 +785,19 @@ export class GLTFShadingModel extends ShadingModel {
 
 		}
 
-		if ( this.getField( material, 'clearcoat', 0.0 ) > 0.0 ) {
+		if ( this.getField( material, 'clearcoat', 0.0 ) > 0.0 || material.clearcoatNode ) {
 
 			features.setUsed( 'CLEARCOAT' );
 
 		}
 
-		if ( this.getField( material, 'iridescence', 0.0 ) > 0.0 ) {
+		if ( this.getField( material, 'sheen', 0.0 ) > 0.0 || material.sheenNode ) {
+
+			features.setUsed( 'SHEEN' );
+
+		}
+
+		if ( this.getField( material, 'iridescence', 0.0 ) > 0.0 || material.iridescenceNode ) {
 
 			features.setUsed( 'IRIDESCENCE' );
 
@@ -727,9 +806,10 @@ export class GLTFShadingModel extends ShadingModel {
 	}
 
 	// the emissive color and intensity, ignoring the emissive map. Fog boundaries don't emit
+	// TODO: sample emission graphs as lights
 	getEmissiveLuminance( material ) {
 
-		if ( ! material || ! material.emissive || material.isFogVolumeMaterial ) {
+		if ( ! material || ! material.emissive || material.isFogVolumeMaterial || material.emissiveNode ) {
 
 			return 0;
 
@@ -803,8 +883,8 @@ export class GLTFShadingModel extends ShadingModel {
 
 			intArray[ index ++ ] = this.getTextureDescriptor( m, 'emissiveMap' );
 
-			// normals - offset 16
-			intArray[ index ++ ] = this.getTextureDescriptor( m, 'normalMap' );
+			// normals - offset 16. A normal graph replaces the normal map
+			intArray[ index ++ ] = m.normalNode ? - 1 : this.getTextureDescriptor( m, 'normalMap' );
 			index ++; // because of vec2 alignment
 			if ( 'normalScale' in m ) {
 
@@ -821,7 +901,7 @@ export class GLTFShadingModel extends ShadingModel {
 			// clearcoat - offset 20
 			floatArray[ index ++ ] = this.getField( m, 'clearcoat', 0.0 );
 			intArray[ index ++ ] = this.getTextureDescriptor( m, 'clearcoatMap' );
-			intArray[ index ++ ] = this.getTextureDescriptor( m, 'clearcoatNormalMap' );
+			intArray[ index ++ ] = m.clearcoatNormalNode ? - 1 : this.getTextureDescriptor( m, 'clearcoatNormalMap' );
 			index ++; // because of vec2 alignment
 
 			// offset 24
@@ -1045,8 +1125,11 @@ export class GLTFShadingModel extends ShadingModel {
 			floatArray[ index ++ ] = this.getField( m, 'scatterStrength', 0.0 );
 			floatArray[ index ++ ] = this.getField( m, 'scatterAnisotropy', 0.0 );
 
+			// graphIndex - offset 293
+			intArray[ index ++ ] = this.materialGraphs ? this.materialGraphs.getGraphIndex( m ) : - 1;
+
 			// padding to the struct's 16 byte alignment
-			index += 3;
+			index += 2;
 
 		}
 
