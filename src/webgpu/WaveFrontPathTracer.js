@@ -35,6 +35,10 @@ const LOW_RES_ITERATIONS = 5;
 
 const MAX_SAMPLE_ITERATIONS = 32;
 
+// the slot count a partition of the material sort covers at least, so a slot's ray data stays near its neighbors', as
+// in Cycles
+const MATERIAL_SORT_PARTITION_SIZE = 65536;
+
 const SAMPLE_COUNT_READBACK_INTERVAL_MS = 250;
 
 export class WaveFrontPathTracer extends PathTracerBackend {
@@ -61,9 +65,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.rayQueue = null;
 		this.shadowRayQueue = null;
 		this.queueCounters = null;
-
-		// the slot count a partition of the material sort covers at least
-		this.materialSortPartitionSize = 65536;
 
 		// per-queue-slot trace results, indexed by the ray's position in its queue. The ray results also
 		// hold the hits of medium walks, filled from the back
@@ -502,6 +503,10 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		subsurfaceKernel.globalSeed = this.globalSeed;
 		cameraMediumKernel.globalSeed = this.globalSeed;
 
+		// the slots are only sorted when material graphs run, since changing the graphs rebuilds and replaces this task
+		const materialGraphs = materialKernel.context.shadingModel?.materialGraphs;
+		const sortByMaterial = Boolean( materialGraphs && materialGraphs.graphs.length > 0 );
+
 		// the pixels left to sample as of the last measurement, which limit the paths in flight. A reset or rebuild
 		// replaces this task, so measurements from before it can't change them
 		let unfinishedPixels = Infinity;
@@ -555,15 +560,21 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				zeroDispatchKernel.target = mediumQueue;
 				this.dispatch( zeroDispatchKernel, [ MEDIUM_QUEUE_HEADER ] );
 
-				// sort the slots by material for MaterialKernel, in partitions covering the pool
-				const partitionSize = Math.max( this.materialSortPartitionSize, Math.ceil( rayCount / MATERIAL_SORT_PARTITIONS ) );
-				for ( const kernel of [ countMaterialsKernel, scatterMaterialsKernel ] ) {
+				// sort the slots by material graph for MaterialKernel, in partitions covering the pool. Without graphs every
+				// slot runs the same code, so the slots are shaded in order
+				materialKernel.sortedByMaterial = sortByMaterial ? 1 : 0;
+				if ( sortByMaterial ) {
 
-					kernel.rayDataStorage = rayDataStorage;
-					kernel.queueCounters = queueCounters;
-					kernel.rayCount = rayCount;
-					kernel.partitionSize = partitionSize;
-					this.dispatch( kernel, kernel.getDispatchSize( rayCount, 1, 1 ) );
+					const partitionSize = Math.max( MATERIAL_SORT_PARTITION_SIZE, Math.ceil( rayCount / MATERIAL_SORT_PARTITIONS ) );
+					for ( const kernel of [ countMaterialsKernel, scatterMaterialsKernel ] ) {
+
+						kernel.rayDataStorage = rayDataStorage;
+						kernel.queueCounters = queueCounters;
+						kernel.rayCount = rayCount;
+						kernel.partitionSize = partitionSize;
+						this.dispatch( kernel, kernel.getDispatchSize( rayCount, 1, 1 ) );
+
+					}
 
 				}
 
