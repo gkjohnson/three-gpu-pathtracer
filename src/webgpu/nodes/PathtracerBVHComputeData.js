@@ -504,7 +504,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 							if ( object.visibleToShadowRays == 0u ) {
 
 								let sideOpacity = ${ getHitOpacity }( object.materialIndex, object.color.a, indices, attributesOffset, triResult.barycoord, triResult.side );
-								let transmission = ${ getHitTransmission }( object.materialIndex );
+								let transmission = ${ getHitTransmission }( object.materialIndex, indices, attributesOffset, triResult.barycoord );
 								let passing = 1.0 - result.skippedOcclusion - result.skippedTransmission;
 								result.skippedOcclusion += passing * sideOpacity * ( 1.0 - transmission );
 								result.skippedTransmission += passing * sideOpacity * transmission;

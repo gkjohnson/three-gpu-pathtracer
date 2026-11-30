@@ -115,8 +115,8 @@ export class ShadingModel {
 	 *   opacity of a triangle the ray traversal hits, with its vertices read at "attributesOffset": 0 for a face on a
 	 *   side the material doesn't render, a side of 0 counting either side, or for a fully transparent or alpha tested
 	 *   surface, below 1 for a partially transparent one, and 1 otherwise. Defaults to 1.
-	 * - "fns.getHitTransmission": ( materialIndex ) -> f32, the share of rays the material's surface transmits, which
-	 *   bsdf rays pass through. Defaults to 0.
+	 * - "fns.getHitTransmission": ( materialIndex, indices, attributesOffset, barycoord ) -> f32, the share of rays a
+	 *   point on a triangle transmits, which bsdf rays pass through. Defaults to 0.
 	 * - "fns.getHitEmission": ( materialIndex, indices, attributesOffset, barycoord, side ) -> vec3f, the light a point
 	 *   on a triangle emits from the side "side", read by the emissive triangle light sampling. Defaults to none.
 	 * - "fns.getMaterialMedium": ( materialIndex ) -> MaterialMedium, the material's volume. Defaults to none.
@@ -212,7 +212,7 @@ export class ShadingModel {
 		// nothing transmits by default
 		fns.getHitTransmission = wgslTagFn/* wgsl */`
 
-			fn getHitTransmission( materialIndex: u32 ) -> f32 {
+			fn getHitTransmission( materialIndex: u32, indices: vec3u, attributesOffset: u32, barycoord: vec3f ) -> f32 {
 
 				return 0.0;
 
