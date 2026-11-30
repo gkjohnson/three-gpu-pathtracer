@@ -463,10 +463,6 @@ export const getSurfaceRecordFunc = ( {
 
 		surf.normal = ${ ensureValidViewNormal }( surf.normal, faceNormal, view );
 		surf.normal = ${ ensureValidReflectionNormal }( surf.normal, faceNormal, view );
-		${ ifFeature( 'CLEARCOAT' )/* wgsl */`
-			surf.clearcoatNormal = ${ ensureValidViewNormal }( surf.clearcoatNormal, faceNormal, view );
-			surf.clearcoatNormal = ${ ensureValidReflectionNormal }( surf.clearcoatNormal, faceNormal, view );
-		` }
 
 		// adjust the surface basis to be oriented along the anisotropic vector
 		let anisotropyStrength = length( anisotropyDirVec );
@@ -497,9 +493,6 @@ export const getSurfaceRecordFunc = ( {
 
 		let minRoughness = max( MIN_ROUGHNESS, blurRoughness );
 		surf.roughness = clamp( surf.roughness, minRoughness, 1.0 );
-		${ ifFeature( 'CLEARCOAT' )/* wgsl */`
-			surf.clearcoatRoughness = clamp( surf.clearcoatRoughness, minRoughness, 1.0 );
-		` }
 		${ ifFeature( 'SHEEN' )/* wgsl */`
 			surf.sheenRoughness = clamp( surf.sheenRoughness, minRoughness, 1.0 );
 		` }
@@ -523,7 +516,11 @@ export const getSurfaceRecordFunc = ( {
 		surf.normalBasis = surfaceBasis;
 		surf.normalInvBasis = ${ inverseMat3x3Func }( surf.normalBasis );
 
+		// the clearcoat's normal checks, roughness clamp and frame, after the graphs as for the base surface
 		${ ifFeature( 'CLEARCOAT' )/* wgsl */`
+			surf.clearcoatNormal = ${ ensureValidViewNormal }( surf.clearcoatNormal, faceNormal, view );
+			surf.clearcoatNormal = ${ ensureValidReflectionNormal }( surf.clearcoatNormal, faceNormal, view );
+			surf.clearcoatRoughness = clamp( surf.clearcoatRoughness, minRoughness, 1.0 );
 			surf.clearcoatBasis = ${ getBasisFromNormalFunc }( surf.clearcoatNormal );
 			surf.clearcoatInvBasis = ${ inverseMat3x3Func }( surf.clearcoatBasis );
 		` }
