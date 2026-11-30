@@ -198,13 +198,15 @@ export class GLTFShadingModel extends ShadingModel {
 					}
 				` }
 
-				// sheen
-				if ( NdotL > 0.0 && surf.sheen > 0.0 ) {
+				${ ifFeature( 'SHEEN' )/* wgsl */`
+					// sheen
+					if ( NdotL > 0.0 && surf.sheen > 0.0 ) {
 
-					result += attenuation * surf.sheen * ${ sheenColorFunc }( ctx.V, ctx.L, ctx.H, surf );
-					attenuation *= mix( 1.0, ${ sheenAlbedoScalingFunc }( ctx.V, ctx.L, surf ), surf.sheen );
+						result += attenuation * surf.sheen * ${ sheenColorFunc }( ctx.V, ctx.L, ctx.H, surf );
+						attenuation *= mix( 1.0, ${ sheenAlbedoScalingFunc }( ctx.V, ctx.L, surf ), surf.sheen );
 
-				}
+					}
+				` }
 
 				// transmission
 				// handles specular reflection and transmission
@@ -378,7 +380,12 @@ export class GLTFShadingModel extends ShadingModel {
 				result.pdf = 0.0;
 
 				let wo = normalize( surf.normalInvBasis * worldWo );
-				let woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
+
+				// the view direction in the clearcoat's frame, or the base frame's without clearcoat
+				var woClearcoat = wo;
+				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
+					woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
+				` }
 
 				// TODO: mirror bsdfEval's layer structure - the glass layer should own both its
 				// reflection and refraction halves
@@ -578,7 +585,6 @@ export class GLTFShadingModel extends ShadingModel {
 
 				let wo = normalize( surf.normalInvBasis * worldWo );
 				let wi = normalize( surf.normalInvBasis * worldWi );
-				let woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
 
 				let isTransmission = wi.z < 0.0;
 				if ( isTransmission && ${ isMatchedIorFunc }( surf.eta ) ) {
@@ -608,6 +614,12 @@ export class GLTFShadingModel extends ShadingModel {
 					wh *= sign( wh.z );
 
 				}
+
+				// the view direction in the clearcoat's frame, or the base frame's without clearcoat
+				var woClearcoat = wo;
+				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
+					woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
+				` }
 
 				let weights = ${ getLobeWeightsFunc }( wo, wo, woClearcoat, vec3( 0, 0, 1 ), ${ CLEARCOAT_IOR }, surf );
 
@@ -774,6 +786,12 @@ export class GLTFShadingModel extends ShadingModel {
 		if ( this.getField( material, 'clearcoat', 0.0 ) > 0.0 || material.clearcoatNode ) {
 
 			features.setUsed( 'CLEARCOAT' );
+
+		}
+
+		if ( this.getField( material, 'sheen', 0.0 ) > 0.0 || material.sheenNode ) {
+
+			features.setUsed( 'SHEEN' );
 
 		}
 
