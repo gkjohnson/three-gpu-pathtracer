@@ -150,8 +150,17 @@ export class UVMapCamera extends Camera {
 				let p1 = ( objectInfo.matrixWorld * vec4f( v1.position, 1.0 ) ).xyz;
 				let p2 = ( objectInfo.matrixWorld * vec4f( v2.position, 1.0 ) ).xyz;
 
+				// a triangle with no area in the scene but some in the uv layout has no normal, so its texels are
+				// declined like the empty ones rather than accumulating the non-finite values of normalizing zero
+				let crossed = cross( p1 - p0, p2 - p0 );
+				if ( dot( crossed, crossed ) == 0.0 ) {
+
+					return false;
+
+				}
+
 				// the triangle normal from its winding, since the vertex normals can bend past it on thin edges
-				let faceNormal = normalize( cross( p1 - p0, p2 - p0 ) );
+				let faceNormal = normalize( crossed );
 
 				surface.indices = indices;
 				surface.barycoord = bary;
