@@ -44,14 +44,15 @@ export const diffuseDirectionFunc = wgslFn( /* wgsl */ `
 
 export const getLobeWeightsFunc = wgslTagFn/* wgsl */`
 
-	fn getLobeWeights( wo: vec3f, wi: vec3f, worldWo: vec3f, wh: vec3f, clearcoatIor: f32, surf: SurfaceRecord ) -> ${ lobeWeightsStruct } {
+	// TODO: replace the fixed clearcoat weight and "woClearcoat" with generic layers, each taking its share of the weight
+	// in turn from an array of layers
+	fn getLobeWeights( wo: vec3f, wi: vec3f, woClearcoat: vec3f, wh: vec3f, clearcoatIor: f32, surf: SurfaceRecord ) -> ${ lobeWeightsStruct } {
 
 		var weights: ${ lobeWeightsStruct };
 		var remaining = 1.0;
 
 		// without clearcoat the weight keeps its zero initial value, so the lobe is never selected
 		${ ifFeature( 'CLEARCOAT' )/* wgsl */`
-			let woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
 			let clearcoatF0 = ${ iorToF0Func }( clearcoatIor );
 			let clearcoatFresnel = ${ schlickFresnelFunc }( saturate( woClearcoat.z ), clearcoatF0 );
 			weights.clearcoat = surf.clearcoat * clearcoatFresnel;
