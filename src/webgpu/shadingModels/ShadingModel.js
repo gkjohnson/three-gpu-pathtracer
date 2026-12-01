@@ -331,6 +331,41 @@ export class ShadingModel {
 	}
 
 	/**
+	 * Packs the textures the material graphs sampled for the first time while the kernels built into the atlas. Call
+	 * after the kernels build. Returns whether the number of textures changed, so the kernels need rebuilding.
+	 *
+	 * @param {WebGPURenderer} renderer
+	 * @returns {boolean}
+	 */
+	updateGraphTextures( renderer ) {
+
+		const { materialGraphs } = this;
+		if ( ! materialGraphs || ! materialGraphs.texturesChanged ) {
+
+			return false;
+
+		}
+
+		this.addGraphTextures();
+		return this.updateTextures( renderer );
+
+	}
+
+	// adds the textures the material graphs sample to "textures", and writes their atlas descriptors to their uniforms
+	addGraphTextures() {
+
+		const { materialGraphs } = this;
+		materialGraphs.textureDescriptors.forEach( ( descriptor, texture ) => {
+
+			this.addTexture( texture );
+			descriptor.value = this.getAtlasDescriptor( texture );
+
+		} );
+		materialGraphs.texturesChanged = false;
+
+	}
+
+	/**
 	 * Returns the "*Map" descriptor of a material's texture, or -1 without one, adding the texture to
 	 * "textures" by its shareable source. For use in "writeMaterialsBuffer".
 	 */
@@ -501,20 +536,14 @@ export class ShadingModel {
 
 		}
 
-		// collected first so the materials are written with their graph indices. The textures the graphs were built with
-		// are packed with the materials', and their atlas descriptors are uniforms, so a new descriptor doesn't rebuild
+		// collected first so the materials are written with their graph indices, and the textures the graphs were built
+		// with are packed with the materials'
 		const { materialGraphs } = this;
 		let graphsChanged = false;
 		if ( materialGraphs ) {
 
 			graphsChanged = materialGraphs.update( materials, this.materialGraphOutputs );
-			materialGraphs.textureDescriptors.forEach( ( descriptor, texture ) => {
-
-				this.addTexture( texture );
-				descriptor.value = this.getAtlasDescriptor( texture );
-
-			} );
-			materialGraphs.texturesChanged = false;
+			this.addGraphTextures();
 
 		}
 

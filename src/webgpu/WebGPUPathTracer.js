@@ -1684,11 +1684,11 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
-		// textures the material graphs sampled for the first time while building are added to the atlas, which rebuilds the
+		// the shading model packs the textures its material graphs found while the kernels built, which rebuilds the
 		// kernels if the number of textures changed
-		if ( this._shadingModel.materialGraphs?.texturesChanged ) {
+		if ( this._shadingModel.updateGraphTextures( renderer ) ) {
 
-			this.updateMaterials();
+			pathTracer.rebuild();
 
 		}
 
