@@ -320,8 +320,7 @@ export const wrapTexelIndexFunc = wgslFn( /* wgsl */ `
 
 ` );
 
-// Builds getTextureSize, the size in texels of the texture a "*Map" descriptor refers to, from the same
-// textureInfo texture sampleTexel reads. A distinct name must be given when a second atlas is read in the same pipeline
+// Builds getTextureSize, the size in texels of the texture a "*Map" descriptor refers to
 export const getTextureSizeFunc = ( textureInfo, name = 'getTextureSize' ) => wgslTagFn/* wgsl */ `
 
 	fn ${ name }( packed: i32 ) -> vec2f {
@@ -332,10 +331,7 @@ export const getTextureSizeFunc = ( textureInfo, name = 'getTextureSize' ) => wg
 	}
 `;
 
-// Factory: builds sampleTexel bound to the given per-instance textureInfo texture node.
-// Called once per scene so a single sampleTexel / textureInfo binding is shared by every
-// caller in a pipeline. A distinct name must be given when a second atlas binding is used
-// in the same pipeline.
+// Builds sampleTexel, sampling a texture from the atlas with its "*Map" descriptor
 export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => wgslTagFn/* wgsl */ `
 
 	fn ${ name }( uv: vec2f, packed: i32, lod: f32 ) -> vec4f {

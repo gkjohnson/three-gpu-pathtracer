@@ -208,7 +208,7 @@ export class AtlasTexture {
 
 	}
 
-	// "name" names the functions reading the atlas, so two atlases can be read in one kernel
+	// "name" keeps the function names unique per atlas
 	constructor( options = {}, name = '' ) {
 
 		// RenderTarget already defaults to RGBA8, linear filtering, clamp wrapping
@@ -220,10 +220,10 @@ export class AtlasTexture {
 		} );
 		this.texture.isArrayTexture = true;
 
-		// packed info for each texture, one texel each, see _buildTextureInfo
+		// one texel of packed info per texture
 		this.textureInfo = new DataTexture( new Uint32Array( 4 ), 1, 1, RGBAIntegerFormat, UnsignedIntType );
 
-		// "sampleTexel( uv, descriptor, lod )" and "getTextureSize( descriptor )", reading the atlas
+		// the functions reading the atlas
 		const textureInfoNode = texture( this.textureInfo );
 		this.sampleTexel = sampleTexelFunc( textureInfoNode, texture( this.texture ), `sample${ name }Texel` );
 		this.getTextureSize = getTextureSizeFunc( textureInfoNode, `get${ name }TextureSize` );

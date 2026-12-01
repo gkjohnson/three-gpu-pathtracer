@@ -1308,7 +1308,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		_bvhData.updateMaterialIndices();
 		this._updateEmissiveTriangles();
 
-		// the kernels compile in the used features and material graphs, so a change needs a rebuild
+		// the features and material graphs are compiled into the kernels
 		const featuresChanged = _shadingModel.updateFeatures();
 		_shadingModel.updateTextures( _renderer );
 		if ( featuresChanged || graphsChanged ) {
