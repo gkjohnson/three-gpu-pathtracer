@@ -402,27 +402,32 @@ export const getSurfaceRecordFunc = ( {
 
 		}
 
-		// extract the anisotropy magnitude vector in tangent space
-		var anisotropyDirVec = material.anisotropy * vec2f( cos( material.anisotropyRotation ), sin( material.anisotropyRotation ) );
-		if ( material.anisotropyMap != -1 ) {
+		// without anisotropy the strength stays zero and the frame follows the normal
+		${ ifFeature( 'ANISOTROPY' )/* wgsl */`
+			// extract the anisotropy magnitude vector in tangent space
+			var anisotropyDirVec = material.anisotropy * vec2f( cos( material.anisotropyRotation ), sin( material.anisotropyRotation ) );
+			if ( material.anisotropyMap != -1 ) {
 
-			let uvPrime = material.anisotropyMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.anisotropyMap ), 1.0 );
-			let aniTex = ${ sampleTexel }( uvPrime.xy,material.anisotropyMap, 0 );
+				let uvPrime = material.anisotropyMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.anisotropyMap ), 1.0 );
+				let aniTex = ${ sampleTexel }( uvPrime.xy,material.anisotropyMap, 0 );
 
-			// map rg encode the direction ([-1,1]), b the strength; rotate + scale by the material anisotropy.
-			let mapDir = aniTex.rg * 2.0 - vec2f( 1.0 );
-			let mapStr = aniTex.b;
-			let mapLen = length( mapDir );
-			if ( mapLen > EPSILON ) {
+				// map rg encode the direction ([-1,1]), b the strength; rotate + scale by the material anisotropy.
+				let mapDir = aniTex.rg * 2.0 - vec2f( 1.0 );
+				let mapStr = aniTex.b;
+				let mapLen = length( mapDir );
+				if ( mapLen > EPSILON ) {
 
-				anisotropyDirVec = mat2x2f(
-					anisotropyDirVec.x, anisotropyDirVec.y,
-					- anisotropyDirVec.y, anisotropyDirVec.x
-				) * mapStr * mapDir / mapLen;
+					anisotropyDirVec = mat2x2f(
+						anisotropyDirVec.x, anisotropyDirVec.y,
+						- anisotropyDirVec.y, anisotropyDirVec.x
+					) * mapStr * mapDir / mapLen;
+
+				}
 
 			}
 
-		}
+			surf.anisotropy = length( anisotropyDirVec );
+		` }
 
 		surf.volumeParticle = false;
 		surf.faceNormal = faceNormal;
@@ -453,25 +458,26 @@ export const getSurfaceRecordFunc = ( {
 		surf.normal = ${ ensureValidViewNormal }( surf.normal, faceNormal, view );
 		surf.normal = ${ ensureValidReflectionNormal }( surf.normal, faceNormal, view );
 
-		// adjust the surface basis to be oriented along the anisotropic vector
-		let anisotropyStrength = length( anisotropyDirVec );
 		var surfaceBasis = ${ getBasisFromNormalFunc }( surf.normal );
-		if ( anisotropyStrength > 0.0 && length( vertexData.tangent.xyz ) > 0.0 && vertexData.tangent.w != 0.0 ) {
+		${ ifFeature( 'ANISOTROPY' )/* wgsl */`
+			// adjust the surface basis to be oriented along the anisotropic vector, from the anisotropy block above
+			if ( surf.anisotropy > 0.0 && length( vertexData.tangent.xyz ) > 0.0 && vertexData.tangent.w != 0.0 ) {
 
-			let anisotropyDir = anisotropyDirVec / anisotropyStrength;
+				let anisotropyDir = anisotropyDirVec / surf.anisotropy;
 
-			// re-orthonormalize the tangent against the shading normal so the frame stays orthonormal -
-			// normal map adjustments will cause the normal and tangent to become non-orthonormal.
-			let tangent = normalize( vertexData.tangent.xyz - surf.normal * dot( surf.normal, vertexData.tangent.xyz ) );
-			let bitangent = cross( surf.normal, tangent ) * vertexData.tangent.w;
+				// re-orthonormalize the tangent against the shading normal so the frame stays orthonormal -
+				// normal map adjustments will cause the normal and tangent to become non-orthonormal.
+				let tangent = normalize( vertexData.tangent.xyz - surf.normal * dot( surf.normal, vertexData.tangent.xyz ) );
+				let bitangent = cross( surf.normal, tangent ) * vertexData.tangent.w;
 
-			surfaceBasis = mat3x3f(
-				tangent * anisotropyDir.x + bitangent * anisotropyDir.y,
-				bitangent * anisotropyDir.x - tangent * anisotropyDir.y,
-				surf.normal
-			);
+				surfaceBasis = mat3x3f(
+					tangent * anisotropyDir.x + bitangent * anisotropyDir.y,
+					bitangent * anisotropyDir.x - tangent * anisotropyDir.y,
+					surf.normal
+				);
 
-		}
+			}
+		` }
 
 		// discarded and alpha tested surfaces below the cutoff are passed, like in "getHitOpacity"
 		surf.color *= tint.rgb;
@@ -485,7 +491,6 @@ export const getSurfaceRecordFunc = ( {
 		${ ifFeature( 'SHEEN' )/* wgsl */`
 			surf.sheenRoughness = clamp( surf.sheenRoughness, minRoughness, 1.0 );
 		` }
-		surf.anisotropy = anisotropyStrength;
 
 		// frontFace is used to determine transmissive properties and PDF. If no transmission is used
 		// then we can just always assume this is a front face.

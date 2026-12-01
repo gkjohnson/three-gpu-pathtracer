@@ -803,6 +803,12 @@ export class GLTFShadingModel extends ShadingModel {
 
 		}
 
+		if ( this.getField( material, 'anisotropy', 0.0 ) > 0.0 ) {
+
+			features.setUsed( 'ANISOTROPY' );
+
+		}
+
 	}
 
 	// the emissive color and intensity, ignoring the emissive map. Fog boundaries don't emit
