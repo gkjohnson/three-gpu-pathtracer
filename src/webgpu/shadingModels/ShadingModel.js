@@ -271,7 +271,7 @@ export class ShadingModel {
 
 	/**
 	 * Detects the optional features the materials use, like "FOG", so the kernels only compile in the code
-	 * for those. Call after "updateMaterials". Returns whether the set changed, so the kernels need rebuilding.
+	 * for those. Called by "updateMaterials". Returns whether the set changed, so the kernels need rebuilding.
 	 *
 	 * @returns {boolean}
 	 */
@@ -313,7 +313,7 @@ export class ShadingModel {
 	}
 
 	/**
-	 * Packs the materials' textures into the atlas "fns.sampleTexel" reads. Call after "updateMaterials".
+	 * Packs the materials' textures into the atlas "fns.sampleTexel" reads. Called by "updateMaterials".
 	 * Returns whether the number of textures changed, so the kernels need rebuilding.
 	 *
 	 * @param {WebGPURenderer} renderer
@@ -451,8 +451,9 @@ export class ShadingModel {
 
 	}
 
-	// collects and writes the materials under "root". Returns true if the material graphs changed
-	updateMaterials( root ) {
+	// collects and writes the materials under "root", their features and their textures. Returns true if the kernels need
+	// rebuilding
+	updateMaterials( root, renderer ) {
 
 		const { materials, materialsMap, textures, texturesMap, structs } = this;
 		materialsMap.clear();
@@ -531,7 +532,10 @@ export class ShadingModel {
 		materialsStorage.value.array.set( materialData );
 		materialsStorage.value.needsUpdate = true;
 
-		return graphsChanged;
+		// the kernels compile in the graphs and the used features, and size the texture info, so a change needs a rebuild
+		const featuresChanged = this.updateFeatures();
+		const texturesChanged = this.updateTextures( renderer );
+		return graphsChanged || featuresChanged || texturesChanged;
 
 		function add( mat ) {
 

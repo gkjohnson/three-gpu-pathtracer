@@ -1144,8 +1144,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		// the materials are written first since the bvh data writes their indices with the transforms
 		const { _shadingModel: shadingModel } = this;
-		shadingModel.updateMaterials( scene );
-		shadingModel.updateFeatures();
+		shadingModel.updateMaterials( scene, this._renderer );
 
 		// Build TLAS and compute functions
 		const bvhData = new PathtracerBVHComputeData( scene, shadingModel );
@@ -1159,7 +1158,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		}
 
 		this._setStage( STAGE_COMPILING );
-		shadingModel.updateTextures( this._renderer );
 
 		if ( this._bvhData ) {
 
@@ -1202,9 +1200,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const { _bvhData, _renderer, scene } = this;
 		if ( _bvhData ) {
 
-			shadingModel.updateMaterials( scene );
-			shadingModel.updateFeatures();
-			shadingModel.updateTextures( _renderer );
+			shadingModel.updateMaterials( scene, _renderer );
 			_bvhData.setShadingModel( shadingModel );
 			this._updateEmissiveTriangles();
 
@@ -1304,15 +1300,11 @@ export class WebGPUPathTracer extends EventDispatcher {
 	updateMaterials() {
 
 		const { _bvhData, _renderer, _shadingModel, scene } = this;
-		const graphsChanged = _shadingModel.updateMaterials( scene );
+		const needsRebuild = _shadingModel.updateMaterials( scene, _renderer );
 		_bvhData.updateMaterialIndices();
 		this._updateEmissiveTriangles();
 
-		// the kernels size the texture info and compile in the used features and material graphs, so a change needs a
-		// rebuild
-		const featuresChanged = _shadingModel.updateFeatures();
-		const texturesChanged = _shadingModel.updateTextures( _renderer );
-		if ( featuresChanged || texturesChanged || graphsChanged ) {
+		if ( needsRebuild ) {
 
 			this._pathTracer.rebuild();
 
