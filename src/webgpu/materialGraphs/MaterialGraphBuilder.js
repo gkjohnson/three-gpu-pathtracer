@@ -101,14 +101,12 @@ const getGraphColor = wgslTagFn/* wgsl */`
 	}
 `;
 
-// the vertex tangent, or one derived from the triangle's uvs when missing. The normal is computed inline, since
-// including "getGraphNormal" here declares it twice when one material's graph reads the tangent and another's the
-// normal
+// the vertex tangent, or one derived from the triangle's uvs when missing
 const getGraphTangent = wgslTagFn/* wgsl */`
 	fn getGraphTangent() -> vec4f {
 
 		${ [ graphGlobals ] }
-		let normal = normalize( ( transpose( graphMatrixWorld ) * vec4f( graphVertexData.normal.xyz, 0.0 ) ).xyz );
+		let normal = ${ getGraphNormal() };
 		let vertexTangent = vec4f( ( graphMatrixWorldInverse * vec4f( graphVertexData.tangent.xyz, 0.0 ) ).xyz, graphVertexData.tangent.w );
 		if ( length( vertexTangent.xyz ) > 0.0 && vertexTangent.w != 0.0 ) {
 
