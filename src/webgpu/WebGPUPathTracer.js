@@ -1692,6 +1692,14 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
+		// textures the material graphs sampled for the first time while building are added to the atlas, which rebuilds the
+		// kernels if the number of textures changed
+		if ( this._shadingModel.materialGraphs?.texturesChanged ) {
+
+			this.updateMaterials();
+
+		}
+
 		let delta = 1000 * timer.getDelta();
 		const firstFrame = this._resetTime === - 1;
 		if ( firstFrame ) {

@@ -1,6 +1,6 @@
 import { BufferAttribute, BufferGeometry, Node, PerspectiveCamera, WGSLNodeBuilder } from 'three/webgpu';
 import {
-	overrideNodes, expression, convert, float, int, mat3, vec2, vec3, vec4, frontFacing, positionViewDirection, normalFlat,
+	overrideNodes, expression, convert, float, mat3, vec3, vec4, frontFacing, positionViewDirection, normalFlat,
 	modelWorldMatrix, modelWorldMatrixInverse, modelNormalMatrix, modelPosition, modelScale, modelDirection, modelViewPosition,
 	cameraViewMatrix, cameraWorldMatrix, cameraNormalMatrix, cameraPosition, cameraProjectionMatrix,
 	cameraProjectionMatrixInverse, cameraNear, cameraFar,
@@ -151,36 +151,12 @@ export function getMaterialGraphFn( name, material, node, type ) {
 
 }
 
-// Returns the 2D texture nodes the graphs read, which are sampled from the texture atlas. Others, like 3D textures,
-// are sampled directly
-// TODO: textures created inside TSL function bodies aren't found here, so they're sampled directly too. Find them
-// while the graphs build instead
-export function getTextureNodes( nodes ) {
+// whether a texture the graphs sample comes from the texture atlas, like the materials' maps. Others, like 3D, cube,
+// depth and render target textures, are sampled directly
+function isAtlasTexture( texture ) {
 
-	const textures = new Set();
-	const seen = new Set();
-	const traverse = node => {
-
-		if ( ! node || ! node.isNode || seen.has( node ) ) {
-
-			return;
-
-		}
-
-		seen.add( node );
-		const is2D = ! node.isTexture3DNode && ! node.isCubeTextureNode && ! node.isStorageTextureNode && ! node.isPassTextureNode;
-		if ( node.isTextureNode && is2D ) {
-
-			textures.add( node );
-
-		}
-
-		node.getChildren().forEach( traverse );
-
-	};
-
-	nodes.forEach( traverse );
-	return [ ...textures ];
+	return Boolean( texture && texture.isTexture ) && ! texture.isCubeTexture && ! texture.isData3DTexture &&
+		! texture.isDataArrayTexture && ! texture.isDepthTexture && ! texture.isStorageTexture && ! texture.isRenderTargetTexture;
 
 }
 
@@ -233,8 +209,49 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 
 	getUniformFromNode( node, type, shaderStage, name = null ) {
 
+		// atlas textures are sampled through their descriptor, so their bindings stay in this builder, unused
+		if ( node.isTextureNode && isAtlasTexture( node.value ) ) {
+
+			return super.getUniformFromNode( node, type, shaderStage, name );
+
+		}
+
 		const { kernelBuilder } = this;
 		return kernelBuilder.getUniformFromNode( node, type, kernelBuilder.shaderStage, name );
+
+	}
+
+	// atlas textures sample the atlas at the texture node's uv, which has the texture's transform applied, with the
+	// descriptor in the texture's uniform. This also finds the textures TSL functions create while building
+	generateTexture( texture, textureProperty, uvSnippet, ...args ) {
+
+		if ( ! isAtlasTexture( texture ) ) {
+
+			return super.generateTexture( texture, textureProperty, uvSnippet, ...args );
+
+		}
+
+		const { shadingModel } = this.kernelBuilder.getContext();
+		const descriptor = shadingModel.materialGraphs.getTextureDescriptor( texture );
+		return shadingModel.fns.sampleTexel( expression( uvSnippet, 'vec2' ), descriptor, float( 0 ) ).build( this, 'vec4' );
+
+	}
+
+	generateTextureLevel( texture, textureProperty, uvSnippet, ...args ) {
+
+		return isAtlasTexture( texture ) ? this.generateTexture( texture, textureProperty, uvSnippet ) : super.generateTextureLevel( texture, textureProperty, uvSnippet, ...args );
+
+	}
+
+	generateTextureBias( texture, textureProperty, uvSnippet, ...args ) {
+
+		return isAtlasTexture( texture ) ? this.generateTexture( texture, textureProperty, uvSnippet ) : super.generateTextureBias( texture, textureProperty, uvSnippet, ...args );
+
+	}
+
+	generateTextureGrad( texture, textureProperty, uvSnippet, ...args ) {
+
+		return isAtlasTexture( texture ) ? this.generateTexture( texture, textureProperty, uvSnippet ) : super.generateTextureGrad( texture, textureProperty, uvSnippet, ...args );
 
 	}
 
@@ -259,8 +276,7 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 
 	}
 
-	// returns the body of a function returning "node", reading the hit from the globals and sampling textures from the
-	// atlas
+	// returns the body of a function returning "node", reading the hit from the globals
 	buildGraph( node, type ) {
 
 		const { kernelBuilder, material } = this;
@@ -311,16 +327,6 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 			// the ray direction, which is only toward the camera for camera rays
 			[ positionViewDirection, expression( 'graphView', 'vec3' ).transformDirection( viewMatrix ) ],
 		];
-
-		// texture nodes sample the atlas at their uvs, with the texture's transform
-		getTextureNodes( [ node ] ).forEach( textureNode => {
-
-			const uvNode = textureNode.uvNode ?? textureNode.getDefaultUV();
-			const uv = textureNode.updateMatrix ? textureNode.getTransformedUV( uvNode ) : vec2( uvNode );
-			const descriptor = shadingModel.getAtlasDescriptor( textureNode.value );
-			overrides.push( [ textureNode, shadingModel.fns.sampleTexel( uv, int( descriptor ), float( 0 ) ) ] );
-
-		} );
 
 		this.context = {
 			...kernelBuilder.getContext(),

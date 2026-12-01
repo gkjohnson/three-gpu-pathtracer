@@ -82,9 +82,6 @@ export class ShadingModel {
 		this.texturesMap = new Map();
 		this.materialGraphs = null;
 
-		// the atlas descriptors of the material graphs' textures, which are built into the kernels
-		this.materialGraphDescriptors = '';
-
 		// the graph outputs the surface record supports, e.g. { property: 'colorNode', field: 'color', type: 'vec3' }.
 		// An optional "transform" converts the graph before it's written. An optional "write" replaces the plain assignment,
 		// as WGSL writing the graph's "value" to the surface record "surf"
@@ -512,19 +509,20 @@ export class ShadingModel {
 
 		}
 
-		// collected first so the materials are written with their graph indices, and the graphs' textures are packed
-		// with the materials'
+		// collected first so the materials are written with their graph indices. The textures the graphs were built with
+		// are packed with the materials', and their atlas descriptors are uniforms, so a new descriptor doesn't rebuild
 		const { materialGraphs } = this;
 		let graphsChanged = false;
 		if ( materialGraphs ) {
 
 			graphsChanged = materialGraphs.update( materials, this.materialGraphOutputs );
+			materialGraphs.textureDescriptors.forEach( ( descriptor, texture ) => {
 
-			// a changed descriptor, like a new wrap mode, needs a rebuild too
-			materialGraphs.textures.forEach( texture => this.addTexture( texture ) );
-			const descriptors = materialGraphs.textures.map( texture => this.getAtlasDescriptor( texture ) ).join();
-			graphsChanged = graphsChanged || descriptors !== this.materialGraphDescriptors;
-			this.materialGraphDescriptors = descriptors;
+				this.addTexture( texture );
+				descriptor.value = this.getAtlasDescriptor( texture );
+
+			} );
+			materialGraphs.texturesChanged = false;
 
 		}
 

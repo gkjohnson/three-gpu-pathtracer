@@ -711,6 +711,7 @@ const getColor = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getColor' );
 // TODO: run the material's graphs here too. Traversal alpha tests the material's own opacity, while the surface record
 // alpha tests the graph's, so shadows ignore graph opacity and Discard, and a point the material's opacity cuts is cut
 // even when the graph's opacity is above the cutoff
+// TODO: detect which graphs Discard or write the opacity or color alpha while they build, so only those run here
 export const getHitOpacityFunc = wgslTagFn/* wgsl */ `
 
 	fn getHitOpacity( materialIndex: u32, objectAlpha: f32, indices: vec3u, attributesOffset: u32, barycoord: vec3f, side: f32 ) -> f32 {
