@@ -730,47 +730,50 @@ export const getHitOpacityFunc = wgslTagFn/* wgsl */ `
 
 		}
 
-		if ( material.transparent == 0 && material.alphaTest <= 0.0 ) {
+		// opaque materials that aren't alpha tested skip the vertex and texture reads
+		${ ifFeature( 'ALPHA_TEST' )/* wgsl */`
+			if ( material.transparent != 0 || material.alphaTest > 0.0 ) {
 
-			return 1.0;
+				let vertex = ${ sampleTrianglePoint }( barycoord, indices, attributesOffset );
+				var opacity = material.opacity * objectAlpha;
+				if ( material.vertexColors == 1 ) {
 
-		}
+					opacity *= ${ getColor }( vertex ).a;
 
-		let vertex = ${ sampleTrianglePoint }( barycoord, indices, attributesOffset );
-		var opacity = material.opacity * objectAlpha;
-		if ( material.vertexColors == 1 ) {
+				}
 
-			opacity *= ${ getColor }( vertex ).a;
+				if ( material.map != - 1 ) {
 
-		}
+					let uv = ${ getUvFromChannel }( vertex, material.map );
+					// TODO: the transform is read by index to work around a WebKit bug, which fails to compile a
+					// matrix read through a storage pointer times a vector. Use "material" once it's fixed.
+					let uvPrime = ${ materialsStorage }[ materialIndex ].mapTransform * vec3f( uv, 1 );
+					opacity *= ${ sampleTexel }( uvPrime.xy, material.map, 0 ).a;
 
-		if ( material.map != - 1 ) {
+				}
 
-			let uv = ${ getUvFromChannel }( vertex, material.map );
-			// TODO: the transform is read by index to work around a WebKit bug, which fails to compile a
-			// matrix read through a storage pointer times a vector. Use "material" once it's fixed.
-			let uvPrime = ${ materialsStorage }[ materialIndex ].mapTransform * vec3f( uv, 1 );
-			opacity *= ${ sampleTexel }( uvPrime.xy, material.map, 0 ).a;
+				if ( material.alphaMap != - 1 ) {
 
-		}
+					let uv = ${ getUvFromChannel }( vertex, material.alphaMap );
+					let uvPrime = ${ materialsStorage }[ materialIndex ].alphaMapTransform * vec3f( uv, 1 );
+					opacity *= ${ sampleTexel }( uvPrime.xy, material.alphaMap, 0 ).g;
 
-		if ( material.alphaMap != - 1 ) {
+				}
 
-			let uv = ${ getUvFromChannel }( vertex, material.alphaMap );
-			let uvPrime = ${ materialsStorage }[ materialIndex ].alphaMapTransform * vec3f( uv, 1 );
-			opacity *= ${ sampleTexel }( uvPrime.xy, material.alphaMap, 0 ).g;
+				// alpha tested surfaces below the cutoff and fully transparent ones are passed, and opaque alpha tested
+				// surfaces are fully opaque
+				if ( opacity < material.alphaTest || opacity <= 0.0 ) {
 
-		}
+					return 0.0;
 
-		// alpha tested surfaces below the cutoff and fully transparent ones are passed, and opaque alpha tested
-		// surfaces are fully opaque
-		if ( opacity < material.alphaTest || opacity <= 0.0 ) {
+				}
 
-			return 0.0;
+				return select( 1.0, opacity, material.transparent != 0 );
 
-		}
+			}
+		` }
 
-		return select( 1.0, opacity, material.transparent != 0 );
+		return 1.0;
 
 	}
 

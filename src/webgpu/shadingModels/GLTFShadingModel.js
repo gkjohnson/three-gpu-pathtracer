@@ -810,6 +810,12 @@ export class GLTFShadingModel extends ShadingModel {
 
 		}
 
+		if ( material.transparent || material.alphaTest > 0.0 ) {
+
+			features.setUsed( 'ALPHA_TEST' );
+
+		}
+
 	}
 
 	// the emissive color and intensity, ignoring the emissive map. Fog boundaries don't emit
