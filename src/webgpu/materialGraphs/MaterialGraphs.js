@@ -17,7 +17,6 @@ export class MaterialGraphs {
 		// is sampled with the atlas descriptor in its uniform, so only a change in the texture count rebuilds the kernels
 		/** @type {Map<Texture, UniformNode>} */
 		this.textureDescriptors = new Map();
-		this.texturesChanged = false;
 
 		// fn evaluateMaterialGraph( hit, vertexData, view, surf: ptr<function, SurfaceRecord>, discarded: ptr<function, bool> )
 		this.evaluateFn = null;
@@ -94,7 +93,6 @@ export class MaterialGraphs {
 		if ( ! textureDescriptors.has( texture ) ) {
 
 			textureDescriptors.set( texture, uniform( 0, 'int' ) );
-			this.texturesChanged = true;
 
 		}
 

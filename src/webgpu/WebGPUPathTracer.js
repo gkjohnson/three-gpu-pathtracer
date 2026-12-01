@@ -1682,13 +1682,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 			pathTracer.compileKernels();
 			this._setStage( pathTracer.compiling ? STAGE_COMPILING : STAGE_RENDERING );
 
-		}
+			// the textures the material graphs sampled while the kernels built join the atlas, which rebuilds the kernels if
+			// the number of textures changed
+			if ( this._shadingModel.updateTextures( renderer ) ) {
 
-		// the shading model packs the textures its material graphs found while the kernels built, which rebuilds the
-		// kernels if the number of textures changed
-		if ( this._shadingModel.updateGraphTextures( renderer ) ) {
+				pathTracer.rebuild();
 
-			pathTracer.rebuild();
+			}
 
 		}
 

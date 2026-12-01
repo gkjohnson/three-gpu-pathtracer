@@ -313,55 +313,32 @@ export class ShadingModel {
 	}
 
 	/**
-	 * Packs the materials' textures into the atlas "fns.sampleTexel" reads. Called by "updateMaterials".
-	 * Returns whether the number of textures changed, so the kernels need rebuilding.
+	 * Packs the materials' textures, and the textures their graphs sampled when the kernels built, into the atlas
+	 * "fns.sampleTexel" reads. The atlas only repacks when the set of textures changed. Called by "updateMaterials" and
+	 * after the kernels build. Returns whether the number of textures changed, so the kernels need rebuilding.
 	 *
 	 * @param {WebGPURenderer} renderer
 	 * @returns {boolean}
 	 */
 	updateTextures( renderer ) {
 
+		const { materialGraphs, textureAtlas } = this;
+		if ( materialGraphs ) {
+
+			materialGraphs.textureDescriptors.forEach( ( descriptor, texture ) => {
+
+				this.addTexture( texture );
+				descriptor.value = this.getAtlasDescriptor( texture );
+
+			} );
+
+		}
+
 		// the atlas refills its texture info array in place, but the kernels size it when they're built
-		const { textureAtlas } = this;
 		const { length } = textureAtlas.textureInfo;
 		textureAtlas.setTextures( renderer, this.textures );
 
 		return textureAtlas.textureInfo.length !== length;
-
-	}
-
-	/**
-	 * Packs the textures the material graphs sampled for the first time while the kernels built into the atlas. Call
-	 * after the kernels build. Returns whether the number of textures changed, so the kernels need rebuilding.
-	 *
-	 * @param {WebGPURenderer} renderer
-	 * @returns {boolean}
-	 */
-	updateGraphTextures( renderer ) {
-
-		const { materialGraphs } = this;
-		if ( ! materialGraphs || ! materialGraphs.texturesChanged ) {
-
-			return false;
-
-		}
-
-		this.addGraphTextures();
-		return this.updateTextures( renderer );
-
-	}
-
-	// adds the textures the material graphs sample to "textures", and writes their atlas descriptors to their uniforms
-	addGraphTextures() {
-
-		const { materialGraphs } = this;
-		materialGraphs.textureDescriptors.forEach( ( descriptor, texture ) => {
-
-			this.addTexture( texture );
-			descriptor.value = this.getAtlasDescriptor( texture );
-
-		} );
-		materialGraphs.texturesChanged = false;
 
 	}
 
@@ -536,16 +513,9 @@ export class ShadingModel {
 
 		}
 
-		// collected first so the materials are written with their graph indices, and the textures the graphs were built
-		// with are packed with the materials'
+		// collected first so the materials are written with their graph indices
 		const { materialGraphs } = this;
-		let graphsChanged = false;
-		if ( materialGraphs ) {
-
-			graphsChanged = materialGraphs.update( materials, this.materialGraphOutputs );
-			this.addGraphTextures();
-
-		}
+		const graphsChanged = materialGraphs ? materialGraphs.update( materials, this.materialGraphOutputs ) : false;
 
 		const { materialData } = this.writeMaterialsBuffer( materials );
 		const materialStruct = structs.material.proxyNode;
