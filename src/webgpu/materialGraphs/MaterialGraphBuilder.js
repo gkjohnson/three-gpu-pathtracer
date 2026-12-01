@@ -137,14 +137,15 @@ const getGraphTangent = wgslTagFn/* wgsl */`
 	}
 `;
 
-// Returns the WGSL function evaluating "node", one graph of "material", as "type"
-export function getMaterialGraphFn( name, material, node, type ) {
+// Returns the WGSL function evaluating "node", one graph of "material", as "type". The textures it samples are added to
+// "materialGraphs"
+export function getMaterialGraphFn( name, material, node, type, materialGraphs ) {
 
 	return wgslTagFn/* wgsl */`
 		fn ${ name }() -> ${ builder => builder.getType( type ) } {
 
 			${ [ graphGlobals ] }
-			${ new MaterialGraphBodyNode( material, node, type ) }
+			${ new MaterialGraphBodyNode( material, node, type, materialGraphs ) }
 
 		}
 	`;
@@ -168,11 +169,12 @@ function isSampledFromAtlas( texture ) {
 // The body of a graph's function, built with "MaterialGraphBuilder" when the kernel builds
 class MaterialGraphBodyNode extends Node {
 
-	constructor( material, node, type ) {
+	constructor( material, node, type, materialGraphs ) {
 
 		super();
 		this.material = material;
 		this.graphType = type;
+		this.materialGraphs = materialGraphs;
 
 		// private so the kernel doesn't build it as a child node
 		this._graphNode = node;
@@ -181,7 +183,7 @@ class MaterialGraphBodyNode extends Node {
 
 	build( builder ) {
 
-		return new MaterialGraphBuilder( builder, this.material ).buildGraph( this._graphNode, this.graphType );
+		return new MaterialGraphBuilder( builder, this.material, this.materialGraphs ).buildGraph( this._graphNode, this.graphType );
 
 	}
 
@@ -191,11 +193,12 @@ class MaterialGraphBodyNode extends Node {
 // kernel's builder
 class MaterialGraphBuilder extends WGSLNodeBuilder {
 
-	constructor( kernelBuilder, material ) {
+	constructor( kernelBuilder, material, materialGraphs ) {
 
 		super( kernelBuilder.object, kernelBuilder.renderer );
 		this.kernelBuilder = kernelBuilder;
 		this.material = material;
+		this.materialGraphs = materialGraphs;
 
 		// stand-ins three.js reads while building, with the attributes the hit provides
 		// TODO: build the geometry and the "getAttribute" hook from the bvh data's attributes struct, so they always
@@ -240,7 +243,7 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 		}
 
 		const { shadingModel } = this.kernelBuilder.getContext();
-		const descriptor = shadingModel.materialGraphs.getTextureDescriptor( texture );
+		const descriptor = this.materialGraphs.getTextureDescriptor( texture );
 		return shadingModel.fns.sampleTexel( expression( uvSnippet, 'vec2' ), descriptor, float( 0 ) ).build( this, 'vec4' );
 
 	}

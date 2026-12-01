@@ -8,9 +8,9 @@ const objectsStorage = /* @__PURE__ */ contextProxy( 'bvhData.storage.objects' )
 const materialsStorage = /* @__PURE__ */ contextProxy( 'shadingModel.storage.materials' );
 
 // Returns the function running the graphs of the hit's material, writing their outputs to "surf" and whether a graph
-// discarded the point to "discarded"
+// discarded the point to "discarded". The textures the graphs sample are added to "materialGraphs"
 // TODO: add the ray state, like the pixel and bounce, to the graph globals for the graphs that read them
-export function getEvaluateMaterialGraphFn( graphs ) {
+export function getEvaluateMaterialGraphFn( graphs, materialGraphs ) {
 
 	// a switch case per material, setting each field it has a graph for, in order, so later graphs read earlier ones
 	const cases = graphs.map( ( { material, outputs }, index ) => {
@@ -18,7 +18,7 @@ export function getEvaluateMaterialGraphFn( graphs ) {
 		const assignments = outputs.map( ( { field, type, node, transform, write } ) => {
 
 			const graphNode = transform ? transform( node ) : node;
-			const graphFn = getMaterialGraphFn( `materialGraph${ index }_${ field }`, material, graphNode, type );
+			const graphFn = getMaterialGraphFn( `materialGraph${ index }_${ field }`, material, graphNode, type, materialGraphs );
 			if ( write ) {
 
 				return wgslTagCode/* wgsl */`{ let value = ${ graphFn }(); ${ toGraphRecord( write ) } }`;

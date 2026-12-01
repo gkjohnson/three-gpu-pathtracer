@@ -61,7 +61,7 @@ export class MaterialGraphs {
 		this.graphs = graphs;
 		if ( changed ) {
 
-			this.evaluateFn = getEvaluateMaterialGraphFn( graphs );
+			this.evaluateFn = getEvaluateMaterialGraphFn( graphs, this );
 
 		}
 
