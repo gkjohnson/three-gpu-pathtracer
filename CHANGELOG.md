@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: "renderTo", which draws the render into a render target or the canvas, either as presented with the "beauty" output or as the "accumulated" samples alone.
 - WebGPUPathTracer: Support for render target textures as the scene's environment, copied on "updateEnvironment".
 - WebGPUPathTracer: "finished" in the sample counts, the share of pixels done sampling, which "complete" waits on.
+- WebGPUPathTracer: Node materials' TSL graphs, including MaterialX materials, are path traced, with their textures sampled from the texture atlas. See the "WebGPUPathTracer" docs for the limitations.
 
 ### Changed
 - WebGPUPathTracer: "setScene" returns a promise that resolves once the scene renders, since three-mesh-bvh writes the scene data asynchronously. Rendering pauses on the last frame until then. It builds the mesh BVHs in the workers set with "setBVHWorker", replacing "setSceneAsync".
@@ -32,7 +33,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: The megakernel indexes each pixel's random sequence by its own sample count, as the wavefront does.
 - WebGPUPathTracer: The megakernel measures its sample counts on the GPU, as the wavefront does.
 - WebGPUPathTracer: Random samples only compute the Sobol dimensions they use, so the megakernel renders up to 5% faster.
-- WebGPUPathTracer: The fog code is only compiled into the kernels when a material uses fog, so scenes without fog render faster.
+- WebGPUPathTracer: The fog, clearcoat, sheen, iridescence and anisotropy code is only compiled into the kernels when a material uses it, so scenes without them render faster.
+- WebGPUPathTracer: The wavefront path tracer sorts its paths by material graph before shading, so scenes with many graphs render up to 1.7x faster.
 - WebGPUPathTracer: Dispersion samples its wavelengths over 380 to 780 nm in proportion to their visible brightness, as Cycles does, reducing color noise.
 - WebGPUPathTracer: "dispose" no longer disposes the attached denoiser and upscaler.
 - WebGPUPathTracer: Adding or removing textures and IES profiles no longer recompiles the kernels in "updateMaterials" and "updateLights".
