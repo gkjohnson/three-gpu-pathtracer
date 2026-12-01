@@ -569,14 +569,15 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 					zeroDispatchKernel.target = materialSortStorage;
 					this.dispatch( zeroDispatchKernel, [ MATERIAL_SORT_INDICES ] );
 
-					for ( const kernel of [ countSortKeysKernel, writeSortedIndicesKernel ] ) {
+					countSortKeysKernel.rayDataStorage = rayDataStorage;
+					countSortKeysKernel.materialSortStorage = materialSortStorage;
+					countSortKeysKernel.rayCount = rayCount;
+					this.dispatch( countSortKeysKernel, countSortKeysKernel.getDispatchSize( rayCount, 1, 1 ) );
 
-						kernel.rayDataStorage = rayDataStorage;
-						kernel.materialSortStorage = materialSortStorage;
-						kernel.rayCount = rayCount;
-						this.dispatch( kernel, kernel.getDispatchSize( rayCount, 1, 1 ) );
-
-					}
+					writeSortedIndicesKernel.rayDataStorage = rayDataStorage;
+					writeSortedIndicesKernel.materialSortStorage = materialSortStorage;
+					writeSortedIndicesKernel.rayCount = rayCount;
+					this.dispatch( writeSortedIndicesKernel, writeSortedIndicesKernel.getDispatchSize( rayCount, 1, 1 ) );
 
 				}
 
