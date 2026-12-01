@@ -1,13 +1,13 @@
 /** @import { WebGPURenderer } from 'three/webgpu' */
 import { RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter, StorageBufferAttribute, StructTypeNode } from 'three/webgpu';
-import { storage, texture } from 'three/tsl';
+import { storage } from 'three/tsl';
 import { wgslTagFn, proxyFn, contextProxy } from 'three-mesh-bvh/webgpu';
 import { NodeProxyObject } from '../nodes/NodeProxyObject.js';
 import { AtlasTexture } from '../AtlasTexture.js';
 import { rand2, RNG_INDEX_SCATTER_DIRECTION } from '../nodes/random.wgsl.js';
 import { diffuseDirectionFunc } from '../nodes/sampling.wgsl.js';
 import { hitRecordStruct, scatterRecordStruct, materialMediumStruct } from '../nodes/structs.wgsl.js';
-import { sampleTexelFunc, getTextureSizeFunc, getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
+import { getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
 import { getTextureHash } from '../../core/utils/sceneUpdateUtils.js';
 import { MaterialFeatures } from '../../uniforms/MaterialsTexture.js';
 
@@ -138,10 +138,8 @@ export class ShadingModel {
 		structs.material = materialStruct;
 		structs.surfaceRecord = surfaceRecordStruct;
 
-		// the atlas updates its texture info in place, so this reads the latest placements
-		const textureInfo = texture( textureAtlas.textureInfo ).setName( 'shadingModel_textureInfo' );
-		fns.sampleTexel = sampleTexelFunc( textureInfo, texture( textureAtlas.texture ) );
-		fns.getTextureSize = getTextureSizeFunc( textureInfo );
+		fns.sampleTexel = textureAtlas.sampleTexel;
+		fns.getTextureSize = textureAtlas.getTextureSize;
 
 		fns.getSurfaceRecord = wgslTagFn/* wgsl */`
 

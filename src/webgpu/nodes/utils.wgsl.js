@@ -321,10 +321,10 @@ export const wrapTexelIndexFunc = wgslFn( /* wgsl */ `
 ` );
 
 // Builds getTextureSize, the size in texels of the texture a "*Map" descriptor refers to, from the same
-// textureInfo texture sampleTexel reads
-export const getTextureSizeFunc = textureInfo => wgslTagFn/* wgsl */ `
+// textureInfo texture sampleTexel reads. A distinct name must be given when a second atlas is read in the same pipeline
+export const getTextureSizeFunc = ( textureInfo, name = 'getTextureSize' ) => wgslTagFn/* wgsl */ `
 
-	fn getTextureSize( packed: i32 ) -> vec2f {
+	fn ${ name }( packed: i32 ) -> vec2f {
 
 		let info = textureLoad( ${ textureInfo }, vec2i( packed & 0x7FFFFF, 0 ), 0 );
 		return vec2f( vec2u( info.y & 0xFFFFu, info.y >> 16u ) );

@@ -10,6 +10,8 @@ import {
 	RGBAIntegerFormat,
 	UnsignedIntType,
 } from 'three/webgpu';
+import { texture } from 'three/tsl';
+import { sampleTexelFunc, getTextureSizeFunc } from './nodes/utils.wgsl.js';
 
 const _prevClearColor = new Color();
 const _prevMatrix = new Matrix3();
@@ -206,7 +208,8 @@ export class AtlasTexture {
 
 	}
 
-	constructor( options = {} ) {
+	// "name" names the functions reading the atlas, so two atlases can be read in one kernel
+	constructor( options = {}, name = '' ) {
 
 		// RenderTarget already defaults to RGBA8, linear filtering, clamp wrapping
 		// and no mipmaps, so we only specify the array-target-specific options here.
@@ -219,6 +222,11 @@ export class AtlasTexture {
 
 		// packed info for each texture, one texel each, see _buildTextureInfo
 		this.textureInfo = new DataTexture( new Uint32Array( 4 ), 1, 1, RGBAIntegerFormat, UnsignedIntType );
+
+		// "sampleTexel( uv, descriptor, lod )" and "getTextureSize( descriptor )", reading the atlas
+		const textureInfoNode = texture( this.textureInfo );
+		this.sampleTexel = sampleTexelFunc( textureInfoNode, texture( this.texture ), `sample${ name }Texel` );
+		this.getTextureSize = getTextureSizeFunc( textureInfoNode, `get${ name }TextureSize` );
 
 		this.hashes = [];
 		this.placements = [];

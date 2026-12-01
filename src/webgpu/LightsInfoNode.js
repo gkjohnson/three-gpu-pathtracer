@@ -1,4 +1,4 @@
-import { storage, uniform, texture } from 'three/tsl';
+import { storage, uniform } from 'three/tsl';
 import { StorageBufferAttribute, HalfFloatType } from 'three/webgpu';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { AtlasTexture } from './AtlasTexture.js';
@@ -6,7 +6,7 @@ import { EquirectHdrInfoNode } from './EquirectHdrInfoNode.js';
 import { EmissiveTrianglesInfo } from './EmissiveTrianglesInfo.js';
 import { LightsInfoUniformStruct } from '../uniforms/LightsInfoUniformStruct.js';
 import { lightStruct, lightRecordStruct } from './nodes/structs.wgsl.js';
-import { sampleTexelFunc, clampPathContributionFunc } from './nodes/utils.wgsl.js';
+import { clampPathContributionFunc } from './nodes/utils.wgsl.js';
 import { luminanceFn, misHeuristicFn } from './nodes/sampling.wgsl.js';
 import {
 	RECT_AREA_LIGHT_TYPE,
@@ -46,9 +46,7 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 		this.bufferNode = storage( this.buffer, lightStruct ).toReadOnly().setName( 'lights' );
 
 		// ies profiles packed into an atlas alongside their placement rects
-		this.iesAtlas = new AtlasTexture( { type: HalfFloatType } );
-		this.iesProfilesNode = texture( this.iesAtlas.texture );
-		this.iesInfoNode = texture( this.iesAtlas.textureInfo ).setName( 'iesInfo' );
+		this.iesAtlas = new AtlasTexture( { type: HalfFloatType }, 'Ies' );
 
 		this._initFns();
 
@@ -61,7 +59,6 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 		super.updateFrom( lights, iesTextures );
 
 		this.iesAtlas.setTextures( renderer, iesTextures );
-		this.iesProfilesNode.value = this.iesAtlas.texture;
 
 		const stride = lightStruct.getLength();
 		const count = this.count;
@@ -98,10 +95,7 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 
 	_initFns() {
 
-		const { bufferNode, countNode, iesProfilesNode, iesInfoNode, envInfo, emissiveTriangles } = this;
-
-		// profiles are sampled out of an atlas so filtering must resolve tile-relative wrapping
-		const sampleIesTexelFn = sampleTexelFunc( iesInfoNode, iesProfilesNode, 'sampleIesTexel' );
+		const { bufferNode, countNode, iesAtlas, envInfo, emissiveTriangles } = this;
 
 		this.isLightVisibleToCamera = wgslTagFn/* wgsl */`
 			fn isLightVisibleToCamera( index: u32 ) -> bool {
@@ -283,14 +277,13 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 					if ( light.iesProfile >= 0 ) {
 
 						// half a texel of the profile's tile in the atlas
-						let profileInfo = textureLoad( ${ iesInfoNode }, vec2i( light.iesProfile, 0 ), 0 );
-						let texelInset = 0.5 / vec2f( vec2u( profileInfo.y & 0xFFFFu, profileInfo.y >> 16u ) );
+						let texelInset = 0.5 / ${ iesAtlas.getTextureSize }( light.iesProfile );
 
 						// tilt spans [ 0, 180 ]deg inset to the texel centers, twist covers [ 0, 359 ]deg and wraps
 						let tiltAngle = mix( texelInset.x, 1.0 - texelInset.x, acos( cosTheta ) / PI );
 						let twistAngle = ( atan2( dot( result.direction, light.v ), dot( result.direction, light.u ) ) + PI ) / ( 2.0 * PI ) + texelInset.y;
 						let packedProfile = ( 1 << 26 ) | light.iesProfile;
-						spotAttenuation = ${ sampleIesTexelFn }( vec2f( tiltAngle, twistAngle ), packedProfile, 0.0 ).r;
+						spotAttenuation = ${ iesAtlas.sampleTexel }( vec2f( tiltAngle, twistAngle ), packedProfile, 0.0 ).r;
 
 					} else {
 
