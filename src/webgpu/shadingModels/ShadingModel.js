@@ -322,10 +322,10 @@ export class ShadingModel {
 		const { materialGraphs } = this;
 		if ( materialGraphs ) {
 
-			materialGraphs.textureDescriptors.forEach( ( descriptor, texture ) => {
+			materialGraphs.descriptorUniforms.forEach( ( descriptorUniform, texture ) => {
 
 				this.addTexture( texture );
-				descriptor.value = this.getAtlasDescriptor( texture );
+				descriptorUniform.value = this.getAtlasDescriptor( texture );
 
 			} );
 
