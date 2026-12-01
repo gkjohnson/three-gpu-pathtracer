@@ -224,9 +224,9 @@ export class AtlasTexture {
 		this.textureInfo = new DataTexture( new Uint32Array( 4 ), 1, 1, RGBAIntegerFormat, UnsignedIntType );
 
 		// the functions reading the atlas
-		const textureInfoNode = texture( this.textureInfo );
-		this.sampleTexel = sampleTexelFunc( textureInfoNode, texture( this.texture ), `sample${ name }Texel` );
-		this.getTextureSize = getTextureSizeFunc( textureInfoNode, `get${ name }TextureSize` );
+		this.textureInfoNode = texture( this.textureInfo );
+		this.sampleTexel = sampleTexelFunc( this.textureInfoNode, texture( this.texture ), `sample${ name }Texel` );
+		this.getTextureSize = getTextureSizeFunc( this.textureInfoNode, `get${ name }TextureSize` );
 
 		this.hashes = [];
 		this.placements = [];
@@ -393,17 +393,17 @@ export class AtlasTexture {
 
 	_buildTextureInfo( placements ) {
 
-		// at least one texel so the texture is never empty
-		const info = this.textureInfo;
+		// at least one texel so the texture is never empty. A new size needs a new texture
 		const width = Math.max( placements.length, 1 );
-		if ( info.image.width !== width ) {
+		if ( this.textureInfo.image.width !== width ) {
 
-			// three doesn't resize textures in place
-			info.dispose();
-			info.image = { data: new Uint32Array( width * 4 ), width, height: 1 };
+			this.textureInfo.dispose();
+			this.textureInfo = new DataTexture( new Uint32Array( width * 4 ), width, 1, RGBAIntegerFormat, UnsignedIntType );
+			this.textureInfoNode.value = this.textureInfo;
 
 		}
 
+		const info = this.textureInfo;
 		const { data } = info.image;
 		for ( let i = 0, l = placements.length; i < l; i ++ ) {
 
