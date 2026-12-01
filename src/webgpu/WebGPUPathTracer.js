@@ -242,10 +242,12 @@ class TextureCache {
  */
 
 /**
- * Fired as the render advances. `stage` is "building", "compiling", "rendering" or "denoising", and
- * `progress` is the fraction of it done, or null when unknown. "rendering" also gives the sample
- * counts as `samples`, reported a few times a second.
+ * Fired as the render advances. `progress` is the fraction of the stage done, or null when unknown.
+ * "rendering" also gives the sample counts as `samples`, reported a few times a second.
  * @event WebGPUPathTracer#progress
+ * @property {'building'|'compiling'|'rendering'|'denoising'} stage
+ * @property {number|null} progress
+ * @property {SampleCounts} [samples]
  */
 
 /**
