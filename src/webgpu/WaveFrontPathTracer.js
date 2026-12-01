@@ -148,7 +148,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.subsurfaceKernel.needsUpdate = true;
 		this.cameraRayKernel.needsUpdate = true;
 		this.cameraMediumKernel.needsUpdate = true;
-		this.materialKernel.context.shadingModel?.materialGraphs?.clearTextures();
 		this.reset();
 
 	}

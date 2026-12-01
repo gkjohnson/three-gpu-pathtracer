@@ -29,7 +29,6 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 		super.rebuild();
 		this.kernel.needsUpdate = true;
-		this.kernel.context.shadingModel?.materialGraphs?.clearTextures();
 		this.reset();
 
 	}

@@ -60,7 +60,9 @@ export class MaterialGraphs {
 		this.graphs = graphs;
 		if ( changed ) {
 
+			// new graphs can sample different textures, which their build finds again
 			this.evaluateFn = getEvaluateMaterialGraphFn( graphs, this );
+			this.textureDescriptors.clear();
 
 		}
 
@@ -97,15 +99,6 @@ export class MaterialGraphs {
 		}
 
 		return textureDescriptors.get( texture );
-
-	}
-
-	/**
-	 * Clears the textures the graphs sample, for the kernels' next build to find again. Called when they rebuild.
-	 */
-	clearTextures() {
-
-		this.textureDescriptors.clear();
 
 	}
 
