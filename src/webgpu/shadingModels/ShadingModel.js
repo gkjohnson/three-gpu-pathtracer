@@ -138,7 +138,7 @@ export class ShadingModel {
 		structs.material = materialStruct;
 		structs.surfaceRecord = surfaceRecordStruct;
 
-		// the atlas refills its texture info texture in place, so this reads the latest placements
+		// the atlas updates its texture info in place, so this reads the latest placements
 		const textureInfo = texture( textureAtlas.textureInfo ).setName( 'shadingModel_textureInfo' );
 		fns.sampleTexel = sampleTexelFunc( textureInfo, texture( textureAtlas.texture ) );
 		fns.getTextureSize = getTextureSizeFunc( textureInfo );

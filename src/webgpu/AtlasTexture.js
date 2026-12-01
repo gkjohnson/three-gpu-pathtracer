@@ -217,8 +217,7 @@ export class AtlasTexture {
 		} );
 		this.texture.isArrayTexture = true;
 
-		// per-texture packed info, one texel each, see _buildTextureInfo. It's a texture so a change in the number of
-		// textures only resizes it, rather than changing the kernels that read it
+		// packed info for each texture, one texel each, see _buildTextureInfo
 		this.textureInfo = new DataTexture( new Uint32Array( 4 ), 1, 1, RGBAIntegerFormat, UnsignedIntType );
 
 		this.hashes = [];
@@ -386,12 +385,12 @@ export class AtlasTexture {
 
 	_buildTextureInfo( placements ) {
 
-		// one texel per texture, and at least one so the texture is never empty
+		// at least one texel so the texture is never empty
 		const info = this.textureInfo;
 		const width = Math.max( placements.length, 1 );
 		if ( info.image.width !== width ) {
 
-			// three doesn't resize a texture's GPU texture in place, so it's disposed to be created again at the new size
+			// three doesn't resize textures in place
 			info.dispose();
 			info.image = { data: new Uint32Array( width * 4 ), width, height: 1 };
 

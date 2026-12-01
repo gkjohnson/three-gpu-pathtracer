@@ -332,10 +332,10 @@ export const getTextureSizeFunc = textureInfo => wgslTagFn/* wgsl */ `
 	}
 `;
 
-// Factory: builds sampleTexel bound to the given per-instance textureInfo texture node, one
-// texel of packed info per atlas texture. Called once per scene so a single sampleTexel /
-// textureInfo binding is shared by every caller in a pipeline. A distinct name must be given
-// when a second atlas binding is used in the same pipeline.
+// Factory: builds sampleTexel bound to the given per-instance textureInfo texture node.
+// Called once per scene so a single sampleTexel / textureInfo binding is shared by every
+// caller in a pipeline. A distinct name must be given when a second atlas binding is used
+// in the same pipeline.
 export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => wgslTagFn/* wgsl */ `
 
 	fn ${ name }( uv: vec2f, packed: i32, lod: f32 ) -> vec4f {
