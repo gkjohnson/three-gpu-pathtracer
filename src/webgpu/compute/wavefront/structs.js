@@ -152,13 +152,6 @@ export const RAY_QUEUE_LENGTH = 0;
 export const SHADOW_RAY_QUEUE_LENGTH = 1;
 export const QUEUE_COUNTER_COUNT = 2;
 
-// The material sort's buffer: a count and a write cursor per key, then the slots sorted by key. Keys past the last are
-// clamped to it.
-export const MATERIAL_SORT_KEYS = 16;
-export const MATERIAL_SORT_COUNTS = 0;
-export const MATERIAL_SORT_CURSORS = MATERIAL_SORT_COUNTS + MATERIAL_SORT_KEYS;
-export const MATERIAL_SORT_INDICES = MATERIAL_SORT_CURSORS + MATERIAL_SORT_KEYS;
-
 // The path slots walking through a medium this pass, for SubsurfaceKernel. Its length leads the same u32
 // array, ahead of the elements, as SubsurfaceKernel is at its storage buffer limit.
 export const MEDIUM_QUEUE_LENGTH = 0;

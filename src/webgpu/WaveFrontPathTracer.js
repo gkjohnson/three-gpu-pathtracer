@@ -18,7 +18,7 @@ import { CopyBufferKernel } from './compute/CopyBufferKernel.js';
 import {
 	rayDataStruct, traceQueuedRayStruct, intersectionResultStruct, shadowTraceResultStruct, pixelQueueInfoStruct,
 	RAY_QUEUE_LENGTH, SHADOW_RAY_QUEUE_LENGTH, QUEUE_COUNTER_COUNT,
-	MEDIUM_QUEUE_LENGTH, MEDIUM_QUEUE_HEADER, MATERIAL_SORT_INDICES,
+	MEDIUM_QUEUE_LENGTH, MEDIUM_QUEUE_HEADER,
 } from './compute/wavefront/structs.js';
 import { PathTracerBackend } from './PathTracerBackend.js';
 import { FILTER_GLOSSY_DISABLED } from './nodes/material.wgsl.js';
@@ -63,8 +63,9 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.queueCounters = new StorageBufferAttribute( new Uint32Array( QUEUE_COUNTER_COUNT ), 1 );
 		this.queueCounters.name = 'Queue Counters';
 
-		// the path slots sorted by material graph, with the sort's counters
-		this.materialSortStorage = null;
+		// the path slots sorted by material graph, and the sort's slot count, then first position, per graph
+		this.materialSortIndices = null;
+		this.materialSortOffsets = null;
 
 		// per-queue-slot trace results, indexed by the ray's position in its queue. The ray results also
 		// hold the hits of medium walks, filled from the back
@@ -83,8 +84,9 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.populatePixelIndicesKernel = new PopulatePixelIndicesKernel().setWorkgroupSize( 8, 8, 1 );
 		this.logicKernel = new LogicKernel().setWorkgroupSize( 64, 1, 1 );
 		this.materialKernel = new MaterialKernel().setWorkgroupSize( 64, 1, 1 );
-		this.countSortKeysKernel = new SortByMaterialKernel().setWorkgroupSize( 64, 1, 1 );
-		this.writeSortedIndicesKernel = new SortByMaterialKernel( { writeIndices: true } ).setWorkgroupSize( 64, 1, 1 );
+		this.countSortKeysKernel = new SortByMaterialKernel( { pass: 'count' } ).setWorkgroupSize( 64, 1, 1 );
+		this.sortKeyOffsetsKernel = new SortByMaterialKernel( { pass: 'offsets' } ).setWorkgroupSize( 1, 1, 1 );
+		this.writeSortedIndicesKernel = new SortByMaterialKernel( { pass: 'write' } ).setWorkgroupSize( 64, 1, 1 );
 		this.traceRayKernel = new TraceRayKernel().setWorkgroupSize( 64, 1, 1 );
 		this.traceShadowRayKernel = new TraceShadowRayKernel().setWorkgroupSize( 64, 1, 1 );
 		this.subsurfaceKernel = new SubsurfaceKernel().setWorkgroupSize( 64, 1, 1 );
@@ -236,7 +238,8 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.rayQueue?.dispose();
 		this.shadowRayQueue?.dispose();
 		this.queueCounters.dispose();
-		this.materialSortStorage?.dispose();
+		this.materialSortIndices?.dispose();
+		this.materialSortOffsets?.dispose();
 		this.rayIntersectionsStorage?.dispose();
 		this.shadowRayIntersectionsStorage?.dispose();
 		this.mediumQueue?.dispose();
@@ -253,6 +256,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.logicKernel.dispose();
 		this.materialKernel.dispose();
 		this.countSortKeysKernel.dispose();
+		this.sortKeyOffsetsKernel.dispose();
 		this.writeSortedIndicesKernel.dispose();
 		this.traceRayKernel.dispose();
 		this.traceShadowRayKernel.dispose();
@@ -332,9 +336,8 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		const shadowRayIntersectionsStorage = new StorageBufferAttribute( count, shadowTraceResultStruct.getLength() );
 		shadowRayIntersectionsStorage.name = 'Shadow Ray Intersections';
 
-		const materialSortSize = MATERIAL_SORT_INDICES + count;
-		const materialSortStorage = new StorageBufferAttribute( new Uint32Array( materialSortSize ), materialSortSize );
-		materialSortStorage.name = 'Material Sort';
+		const materialSortIndices = new StorageBufferAttribute( new Uint32Array( count ), count );
+		materialSortIndices.name = 'Material Sort Indices';
 
 		const mediumQueueSize = MEDIUM_QUEUE_HEADER + count;
 		const mediumQueue = new StorageBufferAttribute( new Uint32Array( mediumQueueSize ), mediumQueueSize );
@@ -353,7 +356,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.rayDataStorage?.dispose();
 		this.rayQueue?.dispose();
 		this.shadowRayQueue?.dispose();
-		this.materialSortStorage?.dispose();
+		this.materialSortIndices?.dispose();
 		this.rayIntersectionsStorage?.dispose();
 		this.shadowRayIntersectionsStorage?.dispose();
 		this.mediumQueue?.dispose();
@@ -361,7 +364,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.rayDataStorage = rayDataStorage;
 		this.rayQueue = rayQueue;
 		this.shadowRayQueue = shadowRayQueue;
-		this.materialSortStorage = materialSortStorage;
+		this.materialSortIndices = materialSortIndices;
 		this.rayIntersectionsStorage = rayIntersectionsStorage;
 		this.shadowRayIntersectionsStorage = shadowRayIntersectionsStorage;
 		this.mediumQueue = mediumQueue;
@@ -424,6 +427,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			this.logicKernel,
 			this.materialKernel,
 			this.countSortKeysKernel,
+			this.sortKeyOffsetsKernel,
 			this.writeSortedIndicesKernel,
 			this.traceRayKernel,
 			this.traceShadowRayKernel,
@@ -452,6 +456,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			logicKernel,
 			materialKernel,
 			countSortKeysKernel,
+			sortKeyOffsetsKernel,
 			writeSortedIndicesKernel,
 			traceRayKernel,
 			traceShadowRayKernel,
@@ -504,9 +509,18 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		subsurfaceKernel.globalSeed = this.globalSeed;
 		cameraMediumKernel.globalSeed = this.globalSeed;
 
-		// the slots are only sorted when material graphs run, as MaterialKernel only reads the sort then. A change in the
-		// features rebuilds the kernels and replaces this task
-		const sortByMaterial = materialKernel.context.shadingModel.features.isUsed( 'MATERIAL_GRAPHS' );
+		// the slots are only sorted when material graphs run, as MaterialKernel only reads the sort then, with a key per
+		// graph after the key for no graph. A change in the features or graphs rebuilds the kernels and replaces this task
+		const { shadingModel } = materialKernel.context;
+		const sortByMaterial = shadingModel.features.isUsed( 'MATERIAL_GRAPHS' );
+		const sortKeyCount = sortByMaterial ? shadingModel.materialGraphs.graphs.length + 1 : 0;
+		if ( sortByMaterial && this.materialSortOffsets?.count !== sortKeyCount ) {
+
+			this.materialSortOffsets?.dispose();
+			this.materialSortOffsets = new StorageBufferAttribute( new Uint32Array( sortKeyCount ), 1 );
+			this.materialSortOffsets.name = 'Material Sort Offsets';
+
+		}
 
 		// the pixels left to sample as of the last measurement, which limit the paths in flight. A reset or rebuild
 		// replaces this task, so measurements from before it can't change them
@@ -546,7 +560,8 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 					rayQueue,
 					shadowRayQueue,
 					queueCounters,
-					materialSortStorage,
+					materialSortIndices,
+					materialSortOffsets,
 					rayIntersectionsStorage,
 					shadowRayIntersectionsStorage,
 					mediumQueue,
@@ -566,16 +581,21 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				// slots are shaded in order
 				if ( sortByMaterial ) {
 
-					zeroDispatchKernel.target = materialSortStorage;
-					this.dispatch( zeroDispatchKernel, [ MATERIAL_SORT_INDICES ] );
+					zeroDispatchKernel.target = materialSortOffsets;
+					this.dispatch( zeroDispatchKernel, [ sortKeyCount ] );
 
 					countSortKeysKernel.rayDataStorage = rayDataStorage;
-					countSortKeysKernel.materialSortStorage = materialSortStorage;
+					countSortKeysKernel.materialSortOffsets = materialSortOffsets;
 					countSortKeysKernel.rayCount = rayCount;
 					this.dispatch( countSortKeysKernel, countSortKeysKernel.getDispatchSize( rayCount, 1, 1 ) );
 
+					sortKeyOffsetsKernel.materialSortOffsets = materialSortOffsets;
+					sortKeyOffsetsKernel.keyCount = sortKeyCount;
+					this.dispatch( sortKeyOffsetsKernel, [ 1, 1, 1 ] );
+
 					writeSortedIndicesKernel.rayDataStorage = rayDataStorage;
-					writeSortedIndicesKernel.materialSortStorage = materialSortStorage;
+					writeSortedIndicesKernel.materialSortOffsets = materialSortOffsets;
+					writeSortedIndicesKernel.materialSortIndices = materialSortIndices;
 					writeSortedIndicesKernel.rayCount = rayCount;
 					this.dispatch( writeSortedIndicesKernel, writeSortedIndicesKernel.getDispatchSize( rayCount, 1, 1 ) );
 
@@ -586,7 +606,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				materialKernel.rayQueue = rayQueue;
 				materialKernel.shadowRayQueue = shadowRayQueue;
 				materialKernel.queueCounters = queueCounters;
-				materialKernel.materialSortStorage = materialSortStorage;
+				materialKernel.materialSortIndices = materialSortIndices;
 				materialKernel.rayCount = rayCount;
 				materialKernel.maxTransparentBounces = maxTransparentBounces;
 				materialKernel.maxBounces = this.maxBounces;
