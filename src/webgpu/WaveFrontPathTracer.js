@@ -513,7 +513,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		const { shadingModel } = materialKernel.context;
 		const sortByMaterial = shadingModel.features.isUsed( 'MATERIAL_GRAPHS' );
 		const sortKeyCount = sortByMaterial ? shadingModel.materialGraphs.graphs.length + 1 : 0;
-		if ( sortByMaterial && this.materialSortOffsets?.count !== sortKeyCount ) {
+		if ( sortByMaterial && ( ! this.materialSortOffsets || this.materialSortOffsets.count !== sortKeyCount ) ) {
 
 			this.materialSortOffsets?.dispose();
 			this.materialSortOffsets = new StorageBufferAttribute( new Uint32Array( sortKeyCount ), 1 );
