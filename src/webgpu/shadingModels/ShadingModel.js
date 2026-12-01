@@ -279,7 +279,19 @@ export class ShadingModel {
 		const { features } = this;
 		const before = features.getUsedFeatures().sort().join();
 		features.reset();
-		this.materials.forEach( material => this.detectFeatures( material, features ) );
+		this.materials.forEach( material => {
+
+			this.detectFeatures( material, features );
+
+			// a superset of what the emissive triangle light sampling picks up, which also skips hidden objects. Like the
+			// other features, emission turning on or off in the scene recompiles the kernels
+			if ( this.getEmissiveLuminance( material ) > 0 ) {
+
+				features.setUsed( 'EMISSIVE_TRIANGLES' );
+
+			}
+
+		} );
 
 		if ( this.materialGraphs && this.materialGraphs.graphs.length > 0 ) {
 
@@ -301,7 +313,8 @@ export class ShadingModel {
 	/**
 	 * Returns the luminance a material emits per unit area, which the emissive triangle light sampling weighs the
 	 * triangles by. It only needs to estimate what "fns.getHitEmission" returns, and anything above zero is sampled.
-	 * The base model emits nothing.
+	 * Any material above zero also compiles the emissive triangle sampling into the kernels. The base model emits
+	 * nothing.
 	 *
 	 * @returns {number}
 	 */

@@ -8,6 +8,7 @@ import { LightsInfoUniformStruct } from '../uniforms/LightsInfoUniformStruct.js'
 import { lightStruct, lightRecordStruct } from './nodes/structs.wgsl.js';
 import { clampPathContributionFunc } from './nodes/utils.wgsl.js';
 import { luminanceFn, misHeuristicFn } from './nodes/sampling.wgsl.js';
+import { ifFeature } from './nodes/features.js';
 import {
 	RECT_AREA_LIGHT_TYPE,
 	CIRC_AREA_LIGHT_TYPE,
@@ -163,7 +164,8 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 		this.getLightsWeight = wgslTagFn/* wgsl */`
 			fn getLightsWeight( position: vec3f ) -> f32 {
 
-				var total = ${ envInfo.getWeight }() + ${ emissiveTriangles.getWeight }( position );
+				var total = ${ envInfo.getWeight }();
+				${ ifFeature( 'EMISSIVE_TRIANGLES' )/* wgsl */`total += ${ emissiveTriangles.getWeight }( position );` }
 				for ( var i = 0u; i < ${ countNode }; i ++ ) {
 
 					total += ${ this.getLightWeight }( i, position );
@@ -208,17 +210,22 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 
 				}
 
-				// choose the emissive triangles
 				let targetWeight = r * totalWeight;
-				let emissiveWeight = ${ emissiveTriangles.getWeight }( position );
-				if ( targetWeight < emissiveWeight ) {
+				var accumulated = 0.0;
 
-					*selectionPdf = emissiveWeight / totalWeight;
-					return count + 1u;
+				// choose the emissive triangles
+				${ ifFeature( 'EMISSIVE_TRIANGLES' )/* wgsl */`
+					let emissiveWeight = ${ emissiveTriangles.getWeight }( position );
+					if ( targetWeight < emissiveWeight ) {
 
-				}
+						*selectionPdf = emissiveWeight / totalWeight;
+						return count + 1u;
 
-				var accumulated = emissiveWeight;
+					}
+
+					accumulated = emissiveWeight;
+				` }
+
 				var lastWeighted = 0u;
 				var index = count;
 				for ( var i = 0u; i < count; i ++ ) {
@@ -348,12 +355,18 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 				}
 
 				let environmentIndex = ${ countNode };
-				let emissiveTrianglesIndex = ${ countNode } + 1u;
-				if ( lightIndex == emissiveTrianglesIndex ) {
+				${ ifFeature( 'EMISSIVE_TRIANGLES' )/* wgsl */`
+					let emissiveTrianglesIndex = ${ countNode } + 1u;
+					if ( lightIndex == emissiveTrianglesIndex ) {
 
-					lightRec = ${ emissiveTriangles.sample }( position, random.yzw );
+						lightRec = ${ emissiveTriangles.sample }( position, random.yzw );
+						lightRec.pdf *= selectionPdf;
+						return lightRec;
 
-				} else if ( lightIndex == environmentIndex ) {
+					}
+				` }
+
+				if ( lightIndex == environmentIndex ) {
 
 					// the environment, sampled from its CDF, as a light of kind ENVIRONMENT
 					let envSample = ${ envInfo.sampleDir }( random.zw );
@@ -499,15 +512,17 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 				origin: vec3f, position: vec3f, normal: vec3f, objectIndex: u32, triangleIndex: u32, scatterPdf: f32,
 			) -> f32 {
 
-				let trianglePdf = ${ emissiveTriangles.getPdf }( origin, position, normal, objectIndex, triangleIndex );
-				if ( trianglePdf <= 0.0 ) {
+				${ ifFeature( 'EMISSIVE_TRIANGLES' )/* wgsl */`
+					let trianglePdf = ${ emissiveTriangles.getPdf }( origin, position, normal, objectIndex, triangleIndex );
+					if ( trianglePdf > 0.0 ) {
 
-					return 1.0;
+						let selectionPdf = ${ emissiveTriangles.getWeight }( origin ) / ${ this.getLightsWeight }( origin );
+						return ${ misHeuristicFn }( scatterPdf, trianglePdf * selectionPdf );
 
-				}
+					}
+				` }
 
-				let selectionPdf = ${ emissiveTriangles.getWeight }( origin ) / ${ this.getLightsWeight }( origin );
-				return ${ misHeuristicFn }( scatterPdf, trianglePdf * selectionPdf );
+				return 1.0;
 
 			}
 		`;
