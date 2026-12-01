@@ -152,11 +152,11 @@ export function getMaterialGraphFn( name, material, node, type ) {
 }
 
 // whether a texture the graphs sample comes from the texture atlas, like the materials' maps. Others, like 3D, cube,
-// depth and render target textures, are sampled directly
-function isAtlasTexture( texture ) {
+// array and depth textures, are sampled directly
+function isSampledFromAtlas( texture ) {
 
 	return Boolean( texture && texture.isTexture ) && ! texture.isCubeTexture && ! texture.isData3DTexture &&
-		! texture.isDataArrayTexture && ! texture.isDepthTexture && ! texture.isStorageTexture && ! texture.isRenderTargetTexture;
+		! texture.isDataArrayTexture && ! texture.isArrayTexture && ! texture.isDepthTexture && ! texture.isStorageTexture;
 
 }
 
@@ -209,14 +209,16 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 
 	getUniformFromNode( node, type, shaderStage, name = null ) {
 
-		// atlas textures are sampled through their descriptor, so their bindings stay in this builder, unused
-		if ( node.isTextureNode && isAtlasTexture( node.value ) ) {
+		// the graphs' atlas textures are sampled through their descriptor, so their bindings stay in this builder, unused.
+		// The atlas the samples read is an internal texture, bound in the kernel
+		const { kernelBuilder } = this;
+		const { textureAtlas } = kernelBuilder.getContext().shadingModel;
+		if ( node.isTextureNode && node.value !== textureAtlas.texture && isSampledFromAtlas( node.value ) ) {
 
 			return super.getUniformFromNode( node, type, shaderStage, name );
 
 		}
 
-		const { kernelBuilder } = this;
 		return kernelBuilder.getUniformFromNode( node, type, kernelBuilder.shaderStage, name );
 
 	}
@@ -225,7 +227,7 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 	// descriptor in the texture's uniform. This also finds the textures TSL functions create while building
 	generateTexture( texture, textureProperty, uvSnippet, ...args ) {
 
-		if ( ! isAtlasTexture( texture ) ) {
+		if ( ! isSampledFromAtlas( texture ) ) {
 
 			return super.generateTexture( texture, textureProperty, uvSnippet, ...args );
 
@@ -239,19 +241,19 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 
 	generateTextureLevel( texture, textureProperty, uvSnippet, ...args ) {
 
-		return isAtlasTexture( texture ) ? this.generateTexture( texture, textureProperty, uvSnippet ) : super.generateTextureLevel( texture, textureProperty, uvSnippet, ...args );
+		return isSampledFromAtlas( texture ) ? this.generateTexture( texture, textureProperty, uvSnippet ) : super.generateTextureLevel( texture, textureProperty, uvSnippet, ...args );
 
 	}
 
 	generateTextureBias( texture, textureProperty, uvSnippet, ...args ) {
 
-		return isAtlasTexture( texture ) ? this.generateTexture( texture, textureProperty, uvSnippet ) : super.generateTextureBias( texture, textureProperty, uvSnippet, ...args );
+		return isSampledFromAtlas( texture ) ? this.generateTexture( texture, textureProperty, uvSnippet ) : super.generateTextureBias( texture, textureProperty, uvSnippet, ...args );
 
 	}
 
 	generateTextureGrad( texture, textureProperty, uvSnippet, ...args ) {
 
-		return isAtlasTexture( texture ) ? this.generateTexture( texture, textureProperty, uvSnippet ) : super.generateTextureGrad( texture, textureProperty, uvSnippet, ...args );
+		return isSampledFromAtlas( texture ) ? this.generateTexture( texture, textureProperty, uvSnippet ) : super.generateTextureGrad( texture, textureProperty, uvSnippet, ...args );
 
 	}
 
