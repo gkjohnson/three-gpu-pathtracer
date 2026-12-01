@@ -405,7 +405,7 @@ export const getSurfaceRecordFunc = ( {
 		// without anisotropy the strength stays zero and the frame follows the normal
 		${ ifFeature( 'ANISOTROPY' )/* wgsl */`
 			// extract the anisotropy magnitude vector in tangent space
-			var anisotropyDirVec = material.anisotropy * vec2f( cos( material.anisotropyRotation ), sin( material.anisotropyRotation ) );
+			surf.anisotropyVector = material.anisotropy * vec2f( cos( material.anisotropyRotation ), sin( material.anisotropyRotation ) );
 			if ( material.anisotropyMap != -1 ) {
 
 				let uvPrime = material.anisotropyMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.anisotropyMap ), 1.0 );
@@ -417,16 +417,14 @@ export const getSurfaceRecordFunc = ( {
 				let mapLen = length( mapDir );
 				if ( mapLen > EPSILON ) {
 
-					anisotropyDirVec = mat2x2f(
-						anisotropyDirVec.x, anisotropyDirVec.y,
-						- anisotropyDirVec.y, anisotropyDirVec.x
+					surf.anisotropyVector = mat2x2f(
+						surf.anisotropyVector.x, surf.anisotropyVector.y,
+						- surf.anisotropyVector.y, surf.anisotropyVector.x
 					) * mapStr * mapDir / mapLen;
 
 				}
 
 			}
-
-			surf.anisotropy = length( anisotropyDirVec );
 		` }
 
 		surf.volumeParticle = false;
@@ -460,10 +458,13 @@ export const getSurfaceRecordFunc = ( {
 
 		var surfaceBasis = ${ getBasisFromNormalFunc }( surf.normal );
 		${ ifFeature( 'ANISOTROPY' )/* wgsl */`
-			// adjust the surface basis to be oriented along the anisotropic vector, from the anisotropy block above
-			if ( surf.anisotropy > 0.0 && length( vertexData.tangent.xyz ) > 0.0 && vertexData.tangent.w != 0.0 ) {
+			// adjust the surface basis to be oriented along the anisotropic vector, after the graphs that may replace it.
+			// The strength is saturated as in three.js
+			let anisotropyLength = length( surf.anisotropyVector );
+			surf.anisotropy = saturate( anisotropyLength );
+			if ( anisotropyLength > 0.0 && length( vertexData.tangent.xyz ) > 0.0 && vertexData.tangent.w != 0.0 ) {
 
-				let anisotropyDir = anisotropyDirVec / surf.anisotropy;
+				let anisotropyDir = surf.anisotropyVector / anisotropyLength;
 
 				// re-orthonormalize the tangent against the shading normal so the frame stays orthonormal -
 				// normal map adjustments will cause the normal and tangent to become non-orthonormal.
