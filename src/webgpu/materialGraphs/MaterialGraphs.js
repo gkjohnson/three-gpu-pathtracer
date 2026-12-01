@@ -2,7 +2,8 @@
 import { getEvaluateMaterialGraphFn } from './materialGraph.wgsl.js';
 
 /**
- * Builds node materials' TSL graphs into the surface record. Set with `ShadingModel.setMaterialGraphs`.
+ * Builds node materials' TSL graphs into the surface record. "GLTFShadingModel" creates one by default, replaceable
+ * with `ShadingModel.setMaterialGraphs`.
  */
 export class MaterialGraphs {
 

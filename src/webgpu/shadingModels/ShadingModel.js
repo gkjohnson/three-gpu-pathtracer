@@ -311,7 +311,8 @@ export class ShadingModel {
 	}
 
 	/**
-	 * Sets the "MaterialGraphs" to use, or null. Call "WebGPUPathTracer.updateMaterials" after.
+	 * Sets the "MaterialGraphs" to use, or null to ignore node materials' graphs. Call "WebGPUPathTracer.updateMaterials"
+	 * after.
 	 *
 	 * @param {MaterialGraphs|null} materialGraphs
 	 */
