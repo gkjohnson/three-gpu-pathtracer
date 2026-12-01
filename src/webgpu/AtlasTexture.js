@@ -1,6 +1,6 @@
-/** @import { Texture } from 'three/webgpu' */
 import {
 	MeshBasicMaterial,
+	MeshBasicNodeMaterial,
 	RenderTarget,
 	NoToneMapping,
 	QuadMesh,
@@ -8,14 +8,13 @@ import {
 	Color,
 	Matrix3,
 	DataTexture,
+	Texture,
 	RGBAIntegerFormat,
 	UnsignedIntType,
 	SRGBColorSpace,
 	NoColorSpace,
-	UnsignedByteType,
-	RGBAFormat,
 } from 'three/webgpu';
-import { texture } from 'three/tsl';
+import { texture, vec4, sRGBTransferOETF } from 'three/tsl';
 import { sampleTexelFunc, getTextureSizeFunc } from './nodes/utils.wgsl.js';
 
 const _prevClearColor = new Color();
@@ -24,26 +23,6 @@ const _prevMatrix = new Matrix3();
 function getTextureHash( texture ) {
 
 	return `${ texture.source.uuid }:${ texture.source.version }`;
-
-}
-
-/**
- * Returns whether the atlas stores the texture's sRGB encoded values, for "sampleTexel" to decode when the texture's
- * descriptor flags it, rather than linear values, which lose the darkest levels in 8 bits. These are the textures
- * three.js decodes from sRGB in hardware.
- *
- * @param {Texture} texture
- * @returns {boolean}
- */
-export function isSRGBEncoded( texture ) {
-
-	if ( texture.isRenderTargetTexture || texture.colorSpace !== SRGBColorSpace ) {
-
-		return false;
-
-	}
-
-	return texture.isCompressedTexture || ( texture.type === UnsignedByteType && texture.format === RGBAFormat );
 
 }
 
@@ -258,6 +237,13 @@ export class AtlasTexture {
 		this.quadMesh = new QuadMesh( new MeshBasicMaterial() );
 		this.quadMesh.material.blending = NoBlending;
 
+		// sRGB textures are stored encoded for "sampleTexel" to decode, keeping the darkest levels in 8 bits. Render
+		// target textures can only be drawn as they are, decoded by their sRGB format, so this encodes them again
+		this.srgbMap = texture( new Texture() );
+		this.srgbQuadMesh = new QuadMesh( new MeshBasicNodeMaterial() );
+		this.srgbQuadMesh.material.blending = NoBlending;
+		this.srgbQuadMesh.material.colorNode = vec4( sRGBTransferOETF( this.srgbMap.rgb ), this.srgbMap.a );
+
 	}
 
 	setTextures( renderer, textures ) {
@@ -331,6 +317,7 @@ export class AtlasTexture {
 		this.renderTarget.dispose();
 		this.textureInfo.dispose();
 		this.quadMesh.material.dispose();
+		this.srgbQuadMesh.material.dispose();
 
 	}
 
@@ -449,7 +436,7 @@ export class AtlasTexture {
 
 	_renderTextures( renderer, textures, placements ) {
 
-		const { quadMesh, renderTarget, width, height } = this;
+		const { quadMesh, srgbQuadMesh, srgbMap, renderTarget, width, height } = this;
 
 		// Save previous renderer state
 		const prevRenderTarget = renderer.getRenderTarget();
@@ -493,8 +480,17 @@ export class AtlasTexture {
 				texture.matrix.identity();
 				texture.matrixAutoUpdate = false;
 
-				quadMesh.material.map = texture;
-				quadMesh.render( renderer );
+				if ( texture.colorSpace === SRGBColorSpace ) {
+
+					srgbMap.value = texture;
+					srgbQuadMesh.render( renderer );
+
+				} else {
+
+					quadMesh.material.map = texture;
+					quadMesh.render( renderer );
+
+				}
 
 				texture.matrixAutoUpdate = prevAutoUpdate;
 				texture.matrix.copy( _prevMatrix );
@@ -505,7 +501,7 @@ export class AtlasTexture {
 				const clone = texture.clone();
 				clone.matrixAutoUpdate = false;
 				clone.matrix.identity();
-				if ( isSRGBEncoded( texture ) ) {
+				if ( clone.colorSpace === SRGBColorSpace ) {
 
 					clone.colorSpace = NoColorSpace;
 
@@ -524,6 +520,7 @@ export class AtlasTexture {
 		renderTarget.viewport.set( 0, 0, width, height );
 		renderTarget.scissor.set( 0, 0, width, height );
 		quadMesh.material.map = null;
+		srgbMap.value = null;
 		renderer.setClearColor( _prevClearColor, prevClearAlpha );
 		renderer.setScissorTest( prevScissorTest );
 		renderer.autoClear = prevAutoClear;

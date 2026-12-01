@@ -1,9 +1,9 @@
 /** @import { WebGPURenderer } from 'three/webgpu' */
-import { RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter, StorageBufferAttribute, StructTypeNode } from 'three/webgpu';
+import { RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter, SRGBColorSpace, StorageBufferAttribute, StructTypeNode } from 'three/webgpu';
 import { storage } from 'three/tsl';
 import { wgslTagFn, proxyFn, contextProxy } from 'three-mesh-bvh/webgpu';
 import { NodeProxyObject } from '../nodes/NodeProxyObject.js';
-import { AtlasTexture, isSRGBEncoded } from '../AtlasTexture.js';
+import { AtlasTexture } from '../AtlasTexture.js';
 import { rand2, RNG_INDEX_SCATTER_DIRECTION } from '../nodes/random.wgsl.js';
 import { diffuseDirectionFunc } from '../nodes/sampling.wgsl.js';
 import { hitRecordStruct, scatterRecordStruct, materialMediumStruct } from '../nodes/structs.wgsl.js';
@@ -383,7 +383,7 @@ export class ShadingModel {
 		const wrapS = encodeTextureWrap( texture.wrapS );				// 2 bits
 		const wrapT = encodeTextureWrap( texture.wrapT );				// 2 bits
 		const nearest = texture.magFilter === NearestFilter ? 1 : 0;	// 1 bit
-		const srgb = isSRGBEncoded( texture ) ? 1 : 0;					// 1 bit
+		const srgb = texture.colorSpace === SRGBColorSpace ? 1 : 0;	// 1 bit
 		return ( srgb << 30 ) | ( nearest << 29 ) | ( wrapT << 27 ) | ( wrapS << 25 ) | ( channel << 22 ) | ( idx & 0x3fffff );
 
 	}
