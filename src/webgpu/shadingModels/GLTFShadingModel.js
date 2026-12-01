@@ -24,6 +24,7 @@ import {
 import { rand1, rand2, RNG_INDEX_SCATTER_DIRECTION, RNG_INDEX_SCATTER_TYPE } from '../nodes/random.wgsl.js';
 import { ifFeature } from '../nodes/features.js';
 import { TurquinTexture } from '../TurquinTexture.js';
+import { MaterialGraphs } from '../materialGraphs/MaterialGraphs.js';
 import { iorToF0Func, schlickFresnelFunc, schlickFresnelVecFunc, dielectricFresnelFunc } from '../nodes/utils.wgsl.js';
 
 const _emissive = /* @__PURE__ */ new Vector3();
@@ -57,6 +58,7 @@ export class GLTFShadingModel extends ShadingModel {
 		this.fresnelCoat = fresnelCoat;
 		this.iridescentFresnel = iridescentFresnel;
 		this.transmissionFresnel = transmissionFresnelFunc( iridescentFresnel );
+		this.materialGraphs = new MaterialGraphs();
 
 		// the node material outputs whose TSL graphs replace surface record fields, by property, field and type, in the
 		// order three.js' "NodeMaterial.setup" evaluates them, so later graphs read earlier ones. The opacity is written

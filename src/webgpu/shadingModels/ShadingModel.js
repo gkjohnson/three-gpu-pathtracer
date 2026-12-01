@@ -9,7 +9,6 @@ import { diffuseDirectionFunc } from '../nodes/sampling.wgsl.js';
 import { hitRecordStruct, scatterRecordStruct, materialMediumStruct } from '../nodes/structs.wgsl.js';
 import { sampleTexelFunc, getTextureSizeFunc, getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
 import { getTextureHash } from '../../core/utils/sceneUpdateUtils.js';
-import { MaterialGraphs } from '../materialGraphs/MaterialGraphs.js';
 import { MaterialFeatures } from '../../uniforms/MaterialsTexture.js';
 
 function encodeTextureWrap( wrap ) {
@@ -81,8 +80,9 @@ export class ShadingModel {
 		this.textures = [];
 		this.texturesMap = new Map();
 
-		// node materials' graphs for the outputs below, enabling the "MATERIAL_GRAPHS" feature when a material has any
-		this.materialGraphs = new MaterialGraphs();
+		// the "MaterialGraphs" building node materials' graphs for the outputs below, if the model supports them. The
+		// "MATERIAL_GRAPHS" feature is enabled when a material has any
+		this.materialGraphs = null;
 
 		// the graph outputs the surface record supports, e.g. { property: 'colorNode', field: 'color', type: 'vec3' }.
 		// An optional "transform" converts the graph before it's written. An optional "write" replaces the plain assignment,
@@ -282,7 +282,7 @@ export class ShadingModel {
 		features.reset();
 		this.materials.forEach( material => this.detectFeatures( material, features ) );
 
-		if ( this.materialGraphs.graphs.length > 0 ) {
+		if ( this.materialGraphs && this.materialGraphs.graphs.length > 0 ) {
 
 			features.setUsed( 'MATERIAL_GRAPHS' );
 
@@ -485,7 +485,8 @@ export class ShadingModel {
 		}
 
 		// collected first so the materials are written with their graph indices
-		const graphsChanged = this.materialGraphs.update( materials, this.materialGraphOutputs );
+		const { materialGraphs } = this;
+		const graphsChanged = materialGraphs ? materialGraphs.update( materials, this.materialGraphOutputs ) : false;
 
 		const { materialData } = this.writeMaterialsBuffer( materials );
 		const materialStruct = structs.material.proxyNode;
