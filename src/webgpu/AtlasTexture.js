@@ -397,7 +397,6 @@ export class AtlasTexture {
 		}
 
 		const { data } = info.image;
-		data.fill( 0 );
 		for ( let i = 0, l = placements.length; i < l; i ++ ) {
 
 			// offsetX and Y in pixels (16 bits + 16 bits)
