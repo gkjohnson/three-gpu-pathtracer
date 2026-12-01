@@ -152,10 +152,10 @@ export const RAY_QUEUE_LENGTH = 0;
 export const SHADOW_RAY_QUEUE_LENGTH = 1;
 export const QUEUE_COUNTER_COUNT = 2;
 
-// The material sort follows the queue lengths in the same buffer, since MaterialKernel is at its storage buffer limit:
-// a count and a write cursor per key, then the slots sorted by key. Keys past the last are clamped to it.
+// The material sort's buffer: a count and a write cursor per key, then the slots sorted by key. Keys past the last are
+// clamped to it.
 export const MATERIAL_SORT_KEYS = 16;
-export const MATERIAL_SORT_COUNTS = QUEUE_COUNTER_COUNT;
+export const MATERIAL_SORT_COUNTS = 0;
 export const MATERIAL_SORT_CURSORS = MATERIAL_SORT_COUNTS + MATERIAL_SORT_KEYS;
 export const MATERIAL_SORT_INDICES = MATERIAL_SORT_CURSORS + MATERIAL_SORT_KEYS;
 

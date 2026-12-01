@@ -34,6 +34,7 @@ export class MaterialKernel extends ComputeKernel {
 			rayQueue: storage( new StorageBufferAttribute( 1, 1 ), traceQueuedRayStruct ),
 			shadowRayQueue: storage( new StorageBufferAttribute( 1, 1 ), traceQueuedRayStruct ),
 			queueCounters: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toAtomic(),
+			materialSortStorage: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toReadOnly(),
 
 			globalId: globalId,
 		};
@@ -122,16 +123,16 @@ export class MaterialKernel extends ComputeKernel {
 
 				// bound by "rayCount" rather than the pool length. The dispatch rounds up to the
 				// workgroup size and those extra slots hold a zeroed pixel index
-				if ( globalId.x >= rayCount ) {
+				var index = globalId.x;
+				if ( index >= rayCount ) {
 
 					return;
 
 				}
 
-				// with material graphs, the slots in the order SortByMaterialKernel sorted them
-				var index = globalId.x;
 				${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
-					index = atomicLoad( &${ params.queueCounters }[ ${ MATERIAL_SORT_INDICES }u + globalId.x ] );
+					// with material graphs, the slots in the order SortByMaterialKernel sorted them
+					index = ${ params.materialSortStorage }[ ${ MATERIAL_SORT_INDICES }u + index ];
 				` }
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
