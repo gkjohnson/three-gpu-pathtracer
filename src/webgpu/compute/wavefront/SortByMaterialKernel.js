@@ -6,8 +6,7 @@ import { rayDataStruct, MATERIAL_SORT_KEYS, MATERIAL_SORT_COUNTS, MATERIAL_SORT_
 
 // Sorts the path slots by the material graph their hit runs, so MaterialKernel's neighboring threads run the same
 // graph. A counting sort in two passes, as in Cycles: "count" counts the slots per key, then "scatter" writes each
-// slot after the slots of the lower keys. The slots are sorted within partitions of "partitionSize", so a thread's
-// ray data stays near its neighbors'.
+// slot after the slots of the lower keys.
 export class SortByMaterialKernel extends ComputeKernel {
 
 	constructor( options = {} ) {
@@ -16,7 +15,6 @@ export class SortByMaterialKernel extends ComputeKernel {
 
 		const params = {
 			rayCount: uniform( 0, 'uint' ),
-			partitionSize: uniform( 65536, 'uint' ),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ).toReadOnly(),
 			queueCounters: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toAtomic(),
@@ -29,7 +27,7 @@ export class SortByMaterialKernel extends ComputeKernel {
 
 		const fn = wgslTagFn/* wgsl */`
 
-			fn compute( rayCount: u32, partitionSize: u32, globalId: vec3u ) -> void {
+			fn compute( rayCount: u32, globalId: vec3u ) -> void {
 
 				let rayDataStorage = &${ params.rayDataStorage };
 				let queueCounters = &${ params.queueCounters };
@@ -51,24 +49,21 @@ export class SortByMaterialKernel extends ComputeKernel {
 
 				}
 
-				let partitionIndex = index / partitionSize;
-				let counter = partitionIndex * ${ MATERIAL_SORT_KEYS }u + key;
 				${ scatter ? /* wgsl */`
 
-					// every slot is counted, so the partition starts at its first slot
-					var position = partitionIndex * partitionSize;
+					var position = 0u;
 					for ( var k = 0u; k < key; k ++ ) {
 
-						position += atomicLoad( &queueCounters[ ${ MATERIAL_SORT_COUNTS }u + partitionIndex * ${ MATERIAL_SORT_KEYS }u + k ] );
+						position += atomicLoad( &queueCounters[ ${ MATERIAL_SORT_COUNTS }u + k ] );
 
 					}
 
-					position += atomicAdd( &queueCounters[ ${ MATERIAL_SORT_CURSORS }u + counter ], 1u );
+					position += atomicAdd( &queueCounters[ ${ MATERIAL_SORT_CURSORS }u + key ], 1u );
 					atomicStore( &queueCounters[ ${ MATERIAL_SORT_INDICES }u + position ], index );
 
 				` : /* wgsl */`
 
-					atomicAdd( &queueCounters[ ${ MATERIAL_SORT_COUNTS }u + counter ], 1u );
+					atomicAdd( &queueCounters[ ${ MATERIAL_SORT_COUNTS }u + key ], 1u );
 
 				` }
 

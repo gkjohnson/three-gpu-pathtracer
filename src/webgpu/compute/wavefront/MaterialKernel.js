@@ -30,9 +30,6 @@ export class MaterialKernel extends ComputeKernel {
 			maxBounces: uniform( 5, 'uint' ),
 			maxFogBounces: uniform( 0, 'uint' ),
 
-			// whether SortByMaterialKernel sorted the slots, read through its indices, rather than in order
-			sortedByMaterial: uniform( 0, 'uint' ),
-
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
 			rayQueue: storage( new StorageBufferAttribute( 1, 1 ), traceQueuedRayStruct ),
 			shadowRayQueue: storage( new StorageBufferAttribute( 1, 1 ), traceQueuedRayStruct ),
@@ -117,7 +114,6 @@ export class MaterialKernel extends ComputeKernel {
 				maxTransparentBounces: u32,
 				maxBounces: u32,
 				maxFogBounces: u32,
-				sortedByMaterial: u32,
 
 				globalId: vec3u
 			) -> void {
@@ -132,13 +128,11 @@ export class MaterialKernel extends ComputeKernel {
 
 				}
 
-				// the slots in the order SortByMaterialKernel sorted them, or in order
+				// with material graphs, the slots in the order SortByMaterialKernel sorted them
 				var index = globalId.x;
-				if ( sortedByMaterial != 0u ) {
-
+				${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
 					index = atomicLoad( &${ params.queueCounters }[ ${ MATERIAL_SORT_INDICES }u + globalId.x ] );
-
-				}
+				` }
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
 				let input = ${ params.rayDataStorage }[ index ];
