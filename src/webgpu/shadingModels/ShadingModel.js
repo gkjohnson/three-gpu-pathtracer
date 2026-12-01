@@ -377,13 +377,14 @@ export class ShadingModel {
 	 */
 	getAtlasDescriptor( texture ) {
 
-		const idx = this.texturesMap.get( getTextureHash( texture ) );	// 23 bits
+		// the sign bit is left unused so descriptors are never negative, and only -1 means no texture
+		const idx = this.texturesMap.get( getTextureHash( texture ) );	// 22 bits
 		const channel = texture.channel & 7;							// 3 bits
 		const wrapS = encodeTextureWrap( texture.wrapS );				// 2 bits
 		const wrapT = encodeTextureWrap( texture.wrapT );				// 2 bits
 		const nearest = texture.magFilter === NearestFilter ? 1 : 0;	// 1 bit
 		const srgb = isSRGBEncoded( texture ) ? 1 : 0;					// 1 bit
-		return ( srgb << 31 ) | ( nearest << 30 ) | ( wrapT << 28 ) | ( wrapS << 26 ) | ( channel << 23 ) | ( idx & 0x7fffff );
+		return ( srgb << 30 ) | ( nearest << 29 ) | ( wrapT << 27 ) | ( wrapS << 25 ) | ( channel << 22 ) | ( idx & 0x3fffff );
 
 	}
 

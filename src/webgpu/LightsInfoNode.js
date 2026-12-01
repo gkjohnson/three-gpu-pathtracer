@@ -282,7 +282,7 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 						// tilt spans [ 0, 180 ]deg inset to the texel centers, twist covers [ 0, 359 ]deg and wraps
 						let tiltAngle = mix( texelInset.x, 1.0 - texelInset.x, acos( cosTheta ) / PI );
 						let twistAngle = ( atan2( dot( result.direction, light.v ), dot( result.direction, light.u ) ) + PI ) / ( 2.0 * PI ) + texelInset.y;
-						let packedProfile = ( 1 << 26 ) | light.iesProfile;
+						let packedProfile = ( 1 << 25 ) | light.iesProfile;
 						spotAttenuation = ${ iesAtlas.sampleTexel }( vec2f( tiltAngle, twistAngle ), packedProfile, 0.0 ).r;
 
 					} else {

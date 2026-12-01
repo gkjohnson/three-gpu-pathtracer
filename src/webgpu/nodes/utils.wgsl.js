@@ -325,7 +325,7 @@ export const getTextureSizeFunc = ( textureInfo, name = 'getTextureSize' ) => wg
 
 	fn ${ name }( packed: i32 ) -> vec2f {
 
-		let info = textureLoad( ${ textureInfo }, vec2i( packed & 0x7FFFFF, 0 ), 0 );
+		let info = textureLoad( ${ textureInfo }, vec2i( packed & 0x3FFFFF, 0 ), 0 );
 		return vec2f( vec2u( info.y & 0xFFFFu, info.y >> 16u ) );
 
 	}
@@ -336,11 +336,11 @@ export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => w
 
 	fn ${ name }( uv: vec2f, packed: i32, lod: f32 ) -> vec4f {
 
-		let texIndex = packed & 0x7FFFFF;
-		let wrapS    = ( packed >> 26 ) & 0x3;
-		let wrapT    = ( packed >> 28 ) & 0x3;
-		let nearest  = ( packed >> 30 ) & 0x1;
-		let srgb     = ( packed >> 31 ) & 0x1;
+		let texIndex = packed & 0x3FFFFF;
+		let wrapS    = ( packed >> 25 ) & 0x3;
+		let wrapT    = ( packed >> 27 ) & 0x3;
+		let nearest  = ( packed >> 29 ) & 0x1;
+		let srgb     = ( packed >> 30 ) & 0x1;
 
 		// look up the texture's rect and page within the atlas
 		let info   = textureLoad( ${ textureInfo }, vec2i( texIndex, 0 ), 0 );

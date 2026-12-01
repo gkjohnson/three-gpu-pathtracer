@@ -235,8 +235,8 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		fns.getUvFromChannel = wgslTagFn/* wgsl */`
 			fn getUvFromChannel( vertexData: ${ structs.attributes }, packed: i32 ) -> vec2f {
 
-				// the uv channel is packed into bits 23-25 of the "*Map" descriptor
-				let channel = u32( ( packed >> 23 ) & 0x7 );
+				// the uv channel is packed into bits 22-24 of the "*Map" descriptor
+				let channel = u32( ( packed >> 22 ) & 0x7 );
 				switch ( channel ) {
 
 					${ cases.join( '\n' ) }

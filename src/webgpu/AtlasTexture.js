@@ -10,8 +10,7 @@ import {
 	DataTexture,
 	RGBAIntegerFormat,
 	UnsignedIntType,
-	ColorManagement,
-	SRGBTransfer,
+	SRGBColorSpace,
 	NoColorSpace,
 	UnsignedByteType,
 	RGBAFormat,
@@ -38,7 +37,7 @@ function getTextureHash( texture ) {
  */
 export function isSRGBEncoded( texture ) {
 
-	if ( texture.isRenderTargetTexture || ColorManagement.getTransfer( texture.colorSpace ) !== SRGBTransfer ) {
+	if ( texture.isRenderTargetTexture || texture.colorSpace !== SRGBColorSpace ) {
 
 		return false;
 
