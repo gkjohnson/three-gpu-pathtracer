@@ -486,17 +486,14 @@ export class ShadingModel {
 
 		} );
 
-		materials
-			.sort( ( a, b ) => {
+		// kept in traversal order rather than sorted by the random uuid, so a scene builds the same kernels on every load and
+		// hits the driver's shader cache
+		// TODO: sort the materials by their graphs' structure, so any order or set of objects builds the same kernels
+		materials.forEach( ( m, i ) => {
 
-				return a.uuid < b.uuid ? 1 : - 1;
+			materialsMap.set( m, i );
 
-			} )
-			.forEach( ( m, i ) => {
-
-				materialsMap.set( m, i );
-
-			} );
+		} );
 
 		// the storage is created once so the kernels keep referencing it as it grows
 		if ( this.storage.materials.proxyNode === null ) {
