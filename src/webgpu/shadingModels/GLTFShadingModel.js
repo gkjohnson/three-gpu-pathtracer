@@ -24,6 +24,7 @@ import {
 import { rand1, rand2, RNG_INDEX_SCATTER_DIRECTION, RNG_INDEX_SCATTER_TYPE } from '../nodes/random.wgsl.js';
 import { ifFeature } from '../nodes/features.js';
 import { TurquinTexture } from '../TurquinTexture.js';
+import { MaterialGraphs } from '../materialGraphs/MaterialGraphs.js';
 import { iorToF0Func, schlickFresnelFunc, schlickFresnelVecFunc, dielectricFresnelFunc } from '../nodes/utils.wgsl.js';
 
 const _emissive = /* @__PURE__ */ new Vector3();
@@ -57,6 +58,7 @@ export class GLTFShadingModel extends ShadingModel {
 		this.fresnelCoat = fresnelCoat;
 		this.iridescentFresnel = iridescentFresnel;
 		this.transmissionFresnel = transmissionFresnelFunc( iridescentFresnel );
+		this.materialGraphs = new MaterialGraphs();
 
 		// the node material outputs whose TSL graphs replace surface record fields, by property, field and type, in the
 		// order three.js' "NodeMaterial.setup" evaluates them, so later graphs read earlier ones. The opacity is written
@@ -82,6 +84,7 @@ export class GLTFShadingModel extends ShadingModel {
 			{ property: 'iridescenceNode', field: 'iridescence', type: 'float' },
 			{ property: 'iridescenceIORNode', field: 'iridescenceIor', type: 'float' },
 			{ property: 'iridescenceThicknessNode', field: 'iridescenceThickness', type: 'float' },
+			{ property: 'anisotropyNode', field: 'anisotropyVector', type: 'vec2' },
 			{ property: 'transmissionNode', field: 'transmission', type: 'float' },
 			{ property: 'dispersionNode', field: 'dispersion', type: 'float' },
 			{ property: 'emissiveNode', field: 'emission', type: 'vec3' },
@@ -198,13 +201,15 @@ export class GLTFShadingModel extends ShadingModel {
 					}
 				` }
 
-				// sheen
-				if ( NdotL > 0.0 && surf.sheen > 0.0 ) {
+				${ ifFeature( 'SHEEN' )/* wgsl */`
+					// sheen
+					if ( NdotL > 0.0 && surf.sheen > 0.0 ) {
 
-					result += attenuation * surf.sheen * ${ sheenColorFunc }( ctx.V, ctx.L, ctx.H, surf );
-					attenuation *= mix( 1.0, ${ sheenAlbedoScalingFunc }( ctx.V, ctx.L, surf ), surf.sheen );
+						result += attenuation * surf.sheen * ${ sheenColorFunc }( ctx.V, ctx.L, ctx.H, surf );
+						attenuation *= mix( 1.0, ${ sheenAlbedoScalingFunc }( ctx.V, ctx.L, surf ), surf.sheen );
 
-				}
+					}
+				` }
 
 				// transmission
 				// handles specular reflection and transmission
@@ -317,21 +322,23 @@ export class GLTFShadingModel extends ShadingModel {
 
 					// iridescence
 					var filmFresnelMax = 0.0;
-					if ( surf.iridescence > 0.0 ) {
+					${ ifFeature( 'IRIDESCENCE' )/* wgsl */`
+						if ( surf.iridescence > 0.0 ) {
 
-						// the media on either side of the film - air outside and the volume interior
-						// as the base on front faces, swapped on back faces so TIR can take effect
-						let outsideIor = select( surf.ior, 1.0, surf.frontFace );
-						let filmBaseIor = select( 1.0, surf.ior, surf.frontFace );
+							// the media on either side of the film - air outside and the volume interior
+							// as the base on front faces, swapped on back faces so TIR can take effect
+							let outsideIor = select( surf.ior, 1.0, surf.frontFace );
+							let filmBaseIor = select( 1.0, surf.ior, surf.frontFace );
 
-						let metallicFilmFresnel = ${ this.iridescentFresnel }( ctx.VdotH, surf.color, surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
-						metallicReflectance = mix( metallicReflectance, metallicFilmFresnel, surf.iridescence );
+							let metallicFilmFresnel = ${ this.iridescentFresnel }( ctx.VdotH, surf.color, surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
+							metallicReflectance = mix( metallicReflectance, metallicFilmFresnel, surf.iridescence );
 
-						let dielectricFilmFresnel = ${ this.iridescentFresnel }( ctx.VdotH, vec3f( ${ iorToF0Func }( filmBaseIor ) ), surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
-						dielectricReflectance = mix( dielectricReflectance, dielectricFilmFresnel, surf.iridescence );
-						filmFresnelMax = max( max( dielectricFilmFresnel.r, dielectricFilmFresnel.g ), dielectricFilmFresnel.b );
+							let dielectricFilmFresnel = ${ this.iridescentFresnel }( ctx.VdotH, vec3f( ${ iorToF0Func }( filmBaseIor ) ), surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
+							dielectricReflectance = mix( dielectricReflectance, dielectricFilmFresnel, surf.iridescence );
+							filmFresnelMax = max( max( dielectricFilmFresnel.r, dielectricFilmFresnel.g ), dielectricFilmFresnel.b );
 
-					}
+						}
+					` }
 
 					let metallic = metallicSpecular * metallicReflectance;
 					let dielectric = dielectricSpecular * dielectricReflectance;
@@ -378,7 +385,12 @@ export class GLTFShadingModel extends ShadingModel {
 				result.pdf = 0.0;
 
 				let wo = normalize( surf.normalInvBasis * worldWo );
-				let woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
+
+				// the view direction in the clearcoat's frame, or the base frame's without clearcoat
+				var woClearcoat = wo;
+				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
+					woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
+				` }
 
 				// TODO: mirror bsdfEval's layer structure - the glass layer should own both its
 				// reflection and refraction halves
@@ -578,7 +590,6 @@ export class GLTFShadingModel extends ShadingModel {
 
 				let wo = normalize( surf.normalInvBasis * worldWo );
 				let wi = normalize( surf.normalInvBasis * worldWi );
-				let woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
 
 				let isTransmission = wi.z < 0.0;
 				if ( isTransmission && ${ isMatchedIorFunc }( surf.eta ) ) {
@@ -608,6 +619,12 @@ export class GLTFShadingModel extends ShadingModel {
 					wh *= sign( wh.z );
 
 				}
+
+				// the view direction in the clearcoat's frame, or the base frame's without clearcoat
+				var woClearcoat = wo;
+				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
+					woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
+				` }
 
 				let weights = ${ getLobeWeightsFunc }( wo, wo, woClearcoat, vec3( 0, 0, 1 ), ${ CLEARCOAT_IOR }, surf );
 
@@ -774,6 +791,24 @@ export class GLTFShadingModel extends ShadingModel {
 		if ( this.getField( material, 'clearcoat', 0.0 ) > 0.0 || material.clearcoatNode ) {
 
 			features.setUsed( 'CLEARCOAT' );
+
+		}
+
+		if ( this.getField( material, 'sheen', 0.0 ) > 0.0 || material.sheenNode ) {
+
+			features.setUsed( 'SHEEN' );
+
+		}
+
+		if ( this.getField( material, 'iridescence', 0.0 ) > 0.0 || material.iridescenceNode ) {
+
+			features.setUsed( 'IRIDESCENCE' );
+
+		}
+
+		if ( this.getField( material, 'anisotropy', 0.0 ) > 0.0 || material.anisotropyNode ) {
+
+			features.setUsed( 'ANISOTROPY' );
 
 		}
 
@@ -1100,7 +1135,7 @@ export class GLTFShadingModel extends ShadingModel {
 			floatArray[ index ++ ] = this.getField( m, 'scatterAnisotropy', 0.0 );
 
 			// graphIndex - offset 293
-			intArray[ index ++ ] = this.materialGraphs ? this.materialGraphs.getGraphIndex( m ) : - 1;
+			intArray[ index ++ ] = this.materialGraphs.getGraphIndex( m );
 
 			// padding to the struct's 16 byte alignment
 			index += 2;
