@@ -27,7 +27,7 @@ export class MaterialGraphs {
 	 * Collects the materials' graphs for the shading model's outputs. Returns true if the kernels need rebuilding.
 	 *
 	 * @param {Array<Material>} materials
-	 * @param {Array<{property:string,field:string,type:string,transform?:Function,write?:string}>} outputs
+	 * @param {Array<{property:string,field:string,type:string,transform:(Function|undefined),write:(string|undefined)}>} outputs
 	 * @returns {boolean}
 	 */
 	update( materials, outputs ) {
