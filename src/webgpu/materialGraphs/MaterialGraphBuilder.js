@@ -218,7 +218,8 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 		// The atlas the samples read is an internal texture, bound in the kernel
 		const { kernelBuilder } = this;
 		const { textureAtlas } = kernelBuilder.getContext().shadingModel;
-		if ( node.isTextureNode && node.value !== textureAtlas.texture && isSampledFromAtlas( node.value ) ) {
+		const isPathTracerAtlas = node.value === textureAtlas.texture;
+		if ( node.isTextureNode && ! isPathTracerAtlas && isSampledFromAtlas( node.value ) ) {
 
 			return super.getUniformFromNode( node, type, shaderStage, name );
 
