@@ -255,6 +255,21 @@ class TextureCache {
  * The scene is captured when `setScene` is called, so changes to geometry, materials, lights, or
  * the environment afterward require the matching `update*` function. Any change that invalidates
  * the accumulated image restarts it.
+ *
+ * @note Node materials' TSL graphs are path traced, with these limitations:
+ * - `thicknessNode`, `attenuationDistanceNode`, `attenuationColorNode`, `retroreflectivityNode`, `positionNode`,
+ *   `vertexNode`, `fragmentNode`, `outputNode`, `maskNode`, `alphaTestNode`, `aoNode`, `lightsNode`, `envNode` and
+ *   the shadow nodes are ignored.
+ * - `opacityNode`, the alpha of `colorNode` and `Discard` don't affect shadows, which use the material's own opacity,
+ *   so lighting through them is incorrect.
+ * - Emissive graphs aren't sampled as lights, so they converge slower than emissive materials.
+ * - Transmission graphs don't make a material a volume.
+ * - Screen space derivatives are zero, so nodes relying on them, like `mx_heighttonormal`, add no relief.
+ * - Custom attributes, uv channels past `uv1`, per instance data like `instanceIndex`, and vertex stage values aren't
+ *   available, and custom nodes reading the rendered object while building fail.
+ * - Texture bias, gradients and explicit levels are ignored. 3D, cube and array textures count against the kernels'
+ *   texture bindings.
+ * - Every unique graph is compiled into the kernels, so scenes with many graphs take longer to compile.
  */
 export class WebGPUPathTracer extends EventDispatcher {
 
