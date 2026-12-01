@@ -131,7 +131,7 @@ export class MaterialKernel extends ComputeKernel {
 				}
 
 				${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
-					// with material graphs, the slots in the order SortByMaterialKernel sorted them
+					// read the slots in their sorted order
 					index = ${ params.materialSortIndices }[ index ];
 				` }
 

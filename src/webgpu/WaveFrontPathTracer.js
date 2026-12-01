@@ -63,7 +63,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.queueCounters = new StorageBufferAttribute( new Uint32Array( QUEUE_COUNTER_COUNT ), 1 );
 		this.queueCounters.name = 'Queue Counters';
 
-		// the path slots sorted by material graph, and the sort's slot count, then first position, per graph
+		// the slot indices sorted by material graph, and the offset of each graph in them
 		this.materialSortIndices = null;
 		this.materialSortOffsets = null;
 
@@ -509,8 +509,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		subsurfaceKernel.globalSeed = this.globalSeed;
 		cameraMediumKernel.globalSeed = this.globalSeed;
 
-		// the slots are only sorted when material graphs run, as MaterialKernel only reads the sort then, with a key per
-		// graph after the key for no graph. A change in the features or graphs rebuilds the kernels and replaces this task
+		// only sort with material graphs, with a key per graph plus one for none. Changing the graphs replaces this task
 		const { shadingModel } = materialKernel.context;
 		const sortByMaterial = shadingModel.features.isUsed( 'MATERIAL_GRAPHS' );
 		const sortKeyCount = sortByMaterial ? shadingModel.materialGraphs.graphs.length + 1 : 0;
@@ -577,8 +576,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				zeroDispatchKernel.target = mediumQueue;
 				this.dispatch( zeroDispatchKernel, [ MEDIUM_QUEUE_HEADER ] );
 
-				// sort the slots by material graph for MaterialKernel. Without graphs every slot runs the same code, so the
-				// slots are shaded in order
+				// sort the slots by material graph for MaterialKernel
 				if ( sortByMaterial ) {
 
 					zeroDispatchKernel.target = materialSortOffsets;

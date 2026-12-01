@@ -4,10 +4,9 @@ import { ComputeKernel } from '../ComputeKernel.js';
 import { contextProxy, wgslTagFn, wgslTagCode } from 'three-mesh-bvh/webgpu';
 import { rayDataStruct } from './structs.js';
 
-// Sorts the path slots by the material graph their hit runs, so MaterialKernel's neighboring threads run the same
-// graph. A counting sort in three passes, as in Cycles, with a key per graph after key 0 for the slots that run none:
-// "count" counts the slots per key, "offsets" turns the counts into each key's first position in the sorted list on
-// a single thread, and "write" writes each slot's index at the next position of its key.
+// Sorts the path slots by material graph so neighboring MaterialKernel threads run the same graph. A counting sort, as
+// in Cycles: "count" counts the slots per graph, "offsets" turns the counts into offsets on one thread, and "write"
+// writes each slot's index at its graph's next offset.
 export class SortByMaterialKernel extends ComputeKernel {
 
 	constructor( options = {} ) {
