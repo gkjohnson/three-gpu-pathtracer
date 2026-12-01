@@ -1,4 +1,4 @@
-import { storage, uniform, uniformArray, texture } from 'three/tsl';
+import { storage, uniform, texture } from 'three/tsl';
 import { StorageBufferAttribute, HalfFloatType } from 'three/webgpu';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { AtlasTexture } from './AtlasTexture.js';
@@ -48,21 +48,18 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 		// ies profiles packed into an atlas alongside their placement rects
 		this.iesAtlas = new AtlasTexture( { type: HalfFloatType } );
 		this.iesProfilesNode = texture( this.iesAtlas.texture );
-		this.iesInfoNode = uniformArray( this.iesAtlas.textureInfo, 'uvec4' ).setName( 'iesInfo' );
+		this.iesInfoNode = texture( this.iesAtlas.textureInfo ).setName( 'iesInfo' );
 
 		this._initFns();
 
 	}
 
-	// Returns whether the number of ies profiles changed, so the kernels need rebuilding
 	updateFrom( renderer, lights ) {
 
 		// the unique set of ies textures referenced by the lights' "iesMap" fields
 		const iesTextures = Array.from( new Set( lights.map( l => l.iesMap ).filter( t => t ) ) );
 		super.updateFrom( lights, iesTextures );
 
-		// the atlas refills its texture info array in place, but the kernels size it when they're built
-		const { length } = this.iesAtlas.textureInfo;
 		this.iesAtlas.setTextures( renderer, iesTextures );
 		this.iesProfilesNode.value = this.iesAtlas.texture;
 
@@ -96,8 +93,6 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 
 		this.buffer.needsUpdate = true;
 		this.countNode.value = this.count;
-
-		return this.iesAtlas.textureInfo.length !== length;
 
 	}
 
@@ -288,7 +283,7 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 					if ( light.iesProfile >= 0 ) {
 
 						// half a texel of the profile's tile in the atlas
-						let profileInfo = ${ iesInfoNode }[ u32( light.iesProfile ) ];
+						let profileInfo = textureLoad( ${ iesInfoNode }, vec2i( light.iesProfile, 0 ), 0 );
 						let texelInset = 0.5 / vec2f( vec2u( profileInfo.y & 0xFFFFu, profileInfo.y >> 16u ) );
 
 						// tilt spans [ 0, 180 ]deg inset to the texel centers, twist covers [ 0, 359 ]deg and wraps

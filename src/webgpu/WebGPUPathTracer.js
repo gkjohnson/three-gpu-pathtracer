@@ -1308,11 +1308,10 @@ export class WebGPUPathTracer extends EventDispatcher {
 		_bvhData.updateMaterialIndices();
 		this._updateEmissiveTriangles();
 
-		// the kernels size the texture info and compile in the used features and material graphs, so a change needs a
-		// rebuild
+		// the kernels compile in the used features and material graphs, so a change needs a rebuild
 		const featuresChanged = _shadingModel.updateFeatures();
-		const texturesChanged = _shadingModel.updateTextures( _renderer );
-		if ( featuresChanged || texturesChanged || graphsChanged ) {
+		_shadingModel.updateTextures( _renderer );
+		if ( featuresChanged || graphsChanged ) {
 
 			this._pathTracer.rebuild();
 
@@ -1462,15 +1461,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	updateLights() {
 
-		const { _pathTracer, _lightsInfo, _renderer, scene } = this;
-
-		// a new number of ies profiles changes the kernels
-		if ( _lightsInfo.updateFrom( _renderer, getLights( scene ) ) ) {
-
-			_pathTracer.rebuild();
-
-		}
-
+		const { _lightsInfo, _renderer, scene } = this;
+		_lightsInfo.updateFrom( _renderer, getLights( scene ) );
 		this.reset();
 
 	}

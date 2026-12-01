@@ -1,6 +1,6 @@
 /** @import { WebGPURenderer } from 'three/webgpu' */
 import { RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter, StorageBufferAttribute, StructTypeNode } from 'three/webgpu';
-import { storage, texture, uniformArray } from 'three/tsl';
+import { storage, texture } from 'three/tsl';
 import { wgslTagFn, proxyFn, contextProxy } from 'three-mesh-bvh/webgpu';
 import { NodeProxyObject } from '../nodes/NodeProxyObject.js';
 import { AtlasTexture } from '../AtlasTexture.js';
@@ -138,8 +138,8 @@ export class ShadingModel {
 		structs.material = materialStruct;
 		structs.surfaceRecord = surfaceRecordStruct;
 
-		// the atlas refills its texture info array in place, so this reads the latest placements
-		const textureInfo = uniformArray( textureAtlas.textureInfo, 'uvec4' ).setName( 'shadingModel_textureInfo' );
+		// the atlas refills its texture info texture in place, so this reads the latest placements
+		const textureInfo = texture( textureAtlas.textureInfo ).setName( 'shadingModel_textureInfo' );
 		fns.sampleTexel = sampleTexelFunc( textureInfo, texture( textureAtlas.texture ) );
 		fns.getTextureSize = getTextureSizeFunc( textureInfo );
 
@@ -314,19 +314,12 @@ export class ShadingModel {
 
 	/**
 	 * Packs the materials' textures into the atlas "fns.sampleTexel" reads. Call after "updateMaterials".
-	 * Returns whether the number of textures changed, so the kernels need rebuilding.
 	 *
 	 * @param {WebGPURenderer} renderer
-	 * @returns {boolean}
 	 */
 	updateTextures( renderer ) {
 
-		// the atlas refills its texture info array in place, but the kernels size it when they're built
-		const { textureAtlas } = this;
-		const { length } = textureAtlas.textureInfo;
-		textureAtlas.setTextures( renderer, this.textures );
-
-		return textureAtlas.textureInfo.length !== length;
+		this.textureAtlas.setTextures( renderer, this.textures );
 
 	}
 

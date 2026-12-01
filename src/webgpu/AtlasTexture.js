@@ -5,8 +5,10 @@ import {
 	QuadMesh,
 	NoBlending,
 	Color,
-	Vector4,
 	Matrix3,
+	DataTexture,
+	RGBAIntegerFormat,
+	UnsignedIntType,
 } from 'three/webgpu';
 
 const _prevClearColor = new Color();
@@ -215,8 +217,9 @@ export class AtlasTexture {
 		} );
 		this.texture.isArrayTexture = true;
 
-		// per-texture packed info ( one Vector4 each ): see _buildTextureInfo
-		this.textureInfo = [ new Vector4() ];
+		// per-texture packed info, one texel each, see _buildTextureInfo. It's a texture so a change in the number of
+		// textures only resizes it, rather than changing the kernels that read it
+		this.textureInfo = new DataTexture( new Uint32Array( 4 ), 1, 1, RGBAIntegerFormat, UnsignedIntType );
 
 		this.hashes = [];
 		this.placements = [];
@@ -294,6 +297,7 @@ export class AtlasTexture {
 	dispose() {
 
 		this.renderTarget.dispose();
+		this.textureInfo.dispose();
 		this.quadMesh.material.dispose();
 
 	}
@@ -382,8 +386,19 @@ export class AtlasTexture {
 
 	_buildTextureInfo( placements ) {
 
+		// one texel per texture, and at least one so the texture is never empty
 		const info = this.textureInfo;
-		info.length = 0;
+		const width = Math.max( placements.length, 1 );
+		if ( info.image.width !== width ) {
+
+			// three doesn't resize a texture's GPU texture in place, so it's disposed to be created again at the new size
+			info.dispose();
+			info.image = { data: new Uint32Array( width * 4 ), width, height: 1 };
+
+		}
+
+		const { data } = info.image;
+		data.fill( 0 );
 		for ( let i = 0, l = placements.length; i < l; i ++ ) {
 
 			// offsetX and Y in pixels (16 bits + 16 bits)
@@ -391,20 +406,13 @@ export class AtlasTexture {
 			// page + reserved (16 bits)
 			// reserved
 			const { x, y, w, h, page } = placements[ i ];
-			const v = new Vector4();
-			v.x = ( x & 0xFFFF ) | ( ( y & 0xFFFF ) << 16 );
-			v.y = ( w & 0xFFFF ) | ( ( h & 0xFFFF ) << 16 );
-			v.z = page & 0xFFFF;
-			v.w = 0;
-			info.push( v );
+			data[ i * 4 + 0 ] = ( x & 0xFFFF ) | ( ( y & 0xFFFF ) << 16 );
+			data[ i * 4 + 1 ] = ( w & 0xFFFF ) | ( ( h & 0xFFFF ) << 16 );
+			data[ i * 4 + 2 ] = page & 0xFFFF;
 
 		}
 
-		if ( info.length === 0 ) {
-
-			info.push( new Vector4( 0, 0, 0, 0 ) );
-
-		}
+		info.needsUpdate = true;
 
 	}
 
