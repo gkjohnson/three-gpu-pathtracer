@@ -4,6 +4,7 @@ import { getEvaluateMaterialGraphFn } from './materialGraph.wgsl.js';
 
 /**
  * Builds node materials' TSL graphs into the surface record, as "ShadingModel.materialGraphs".
+ * @private
  */
 export class MaterialGraphs {
 

@@ -51,6 +51,7 @@ const surfaceRecordStruct = new StructTypeNode( {
  * "color", "emission" and "opacity", along with any its functions read.
  *
  * The kernels read the "structs", "storage" and "fns" members through the node context as "shadingModel".
+ * @private
  */
 export class ShadingModel {
 
