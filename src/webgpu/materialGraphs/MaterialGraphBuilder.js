@@ -155,8 +155,13 @@ export function getMaterialGraphFn( name, material, node, type ) {
 // array and depth textures, are sampled directly
 function isSampledFromAtlas( texture ) {
 
-	return Boolean( texture && texture.isTexture ) && ! texture.isCubeTexture && ! texture.isData3DTexture &&
-		! texture.isDataArrayTexture && ! texture.isArrayTexture && ! texture.isDepthTexture && ! texture.isStorageTexture;
+	return Boolean( texture && texture.isTexture ) &&
+		! texture.isCubeTexture &&
+		! texture.isData3DTexture &&
+		! texture.isDataArrayTexture &&
+		! texture.isArrayTexture &&
+		! texture.isDepthTexture &&
+		! texture.isStorageTexture;
 
 }
 
@@ -241,19 +246,25 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 
 	generateTextureLevel( texture, textureProperty, uvSnippet, ...args ) {
 
-		return isSampledFromAtlas( texture ) ? this.generateTexture( texture, textureProperty, uvSnippet ) : super.generateTextureLevel( texture, textureProperty, uvSnippet, ...args );
+		return isSampledFromAtlas( texture ) ?
+			this.generateTexture( texture, textureProperty, uvSnippet ) :
+			super.generateTextureLevel( texture, textureProperty, uvSnippet, ...args );
 
 	}
 
 	generateTextureBias( texture, textureProperty, uvSnippet, ...args ) {
 
-		return isSampledFromAtlas( texture ) ? this.generateTexture( texture, textureProperty, uvSnippet ) : super.generateTextureBias( texture, textureProperty, uvSnippet, ...args );
+		return isSampledFromAtlas( texture ) ?
+			this.generateTexture( texture, textureProperty, uvSnippet ) :
+			super.generateTextureBias( texture, textureProperty, uvSnippet, ...args );
 
 	}
 
 	generateTextureGrad( texture, textureProperty, uvSnippet, ...args ) {
 
-		return isSampledFromAtlas( texture ) ? this.generateTexture( texture, textureProperty, uvSnippet ) : super.generateTextureGrad( texture, textureProperty, uvSnippet, ...args );
+		return isSampledFromAtlas( texture ) ?
+			this.generateTexture( texture, textureProperty, uvSnippet ) :
+			super.generateTextureGrad( texture, textureProperty, uvSnippet, ...args );
 
 	}
 
