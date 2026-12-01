@@ -3,7 +3,7 @@ import { RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFil
 import { storage } from 'three/tsl';
 import { wgslTagFn, proxyFn, contextProxy } from 'three-mesh-bvh/webgpu';
 import { NodeProxyObject } from '../nodes/NodeProxyObject.js';
-import { AtlasTexture } from '../AtlasTexture.js';
+import { AtlasTexture, isSRGBEncoded } from '../AtlasTexture.js';
 import { rand2, RNG_INDEX_SCATTER_DIRECTION } from '../nodes/random.wgsl.js';
 import { diffuseDirectionFunc } from '../nodes/sampling.wgsl.js';
 import { hitRecordStruct, scatterRecordStruct, materialMediumStruct } from '../nodes/structs.wgsl.js';
@@ -382,7 +382,8 @@ export class ShadingModel {
 		const wrapS = encodeTextureWrap( texture.wrapS );				// 2 bits
 		const wrapT = encodeTextureWrap( texture.wrapT );				// 2 bits
 		const nearest = texture.magFilter === NearestFilter ? 1 : 0;	// 1 bit
-		return ( nearest << 30 ) | ( wrapT << 28 ) | ( wrapS << 26 ) | ( channel << 23 ) | ( idx & 0x7fffff );
+		const srgb = isSRGBEncoded( texture ) ? 1 : 0;					// 1 bit
+		return ( srgb << 31 ) | ( nearest << 30 ) | ( wrapT << 28 ) | ( wrapS << 26 ) | ( channel << 23 ) | ( idx & 0x7fffff );
 
 	}
 

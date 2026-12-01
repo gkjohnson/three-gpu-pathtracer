@@ -1,3 +1,4 @@
+/** @import { Texture } from 'three/webgpu' */
 import {
 	MeshBasicMaterial,
 	RenderTarget,
@@ -9,6 +10,11 @@ import {
 	DataTexture,
 	RGBAIntegerFormat,
 	UnsignedIntType,
+	ColorManagement,
+	SRGBTransfer,
+	NoColorSpace,
+	UnsignedByteType,
+	RGBAFormat,
 } from 'three/webgpu';
 import { texture } from 'three/tsl';
 import { sampleTexelFunc, getTextureSizeFunc } from './nodes/utils.wgsl.js';
@@ -19,6 +25,26 @@ const _prevMatrix = new Matrix3();
 function getTextureHash( texture ) {
 
 	return `${ texture.source.uuid }:${ texture.source.version }`;
+
+}
+
+/**
+ * Returns whether the atlas stores the texture's sRGB encoded values, for "sampleTexel" to decode when the texture's
+ * descriptor flags it, rather than linear values, which lose the darkest levels in 8 bits. These are the textures
+ * three.js decodes from sRGB in hardware.
+ *
+ * @param {Texture} texture
+ * @returns {boolean}
+ */
+export function isSRGBEncoded( texture ) {
+
+	if ( texture.isRenderTargetTexture || ColorManagement.getTransfer( texture.colorSpace ) !== SRGBTransfer ) {
+
+		return false;
+
+	}
+
+	return texture.isCompressedTexture || ( texture.type === UnsignedByteType && texture.format === RGBAFormat );
 
 }
 
@@ -476,10 +502,15 @@ export class AtlasTexture {
 
 			} else {
 
-				// Clone the source so we get an independent texture handle
+				// Clone the source so we get an independent texture handle, copying sRGB values without decoding them
 				const clone = texture.clone();
 				clone.matrixAutoUpdate = false;
 				clone.matrix.identity();
+				if ( isSRGBEncoded( texture ) ) {
+
+					clone.colorSpace = NoColorSpace;
+
+				}
 
 				quadMesh.material.map = clone;
 				quadMesh.render( renderer );

@@ -320,6 +320,19 @@ export const wrapTexelIndexFunc = wgslFn( /* wgsl */ `
 
 ` );
 
+// Decodes an sRGB encoded color to linear, leaving alpha as is
+export const sRGBToLinearFunc = wgslFn( /* wgsl */ `
+
+	fn sRGBToLinear( color: vec4f ) -> vec4f {
+
+		let low = color.rgb / 12.92;
+		let high = pow( ( color.rgb + 0.055 ) / 1.055, vec3f( 2.4 ) );
+		return vec4f( select( high, low, color.rgb <= vec3f( 0.04045 ) ), color.a );
+
+	}
+
+` );
+
 // Builds getTextureSize, the size in texels of the texture a "*Map" descriptor refers to
 export const getTextureSizeFunc = ( textureInfo, name = 'getTextureSize' ) => wgslTagFn/* wgsl */ `
 
@@ -341,6 +354,9 @@ export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => w
 		let wrapT    = ( packed >> 28 ) & 0x3;
 		let nearest  = ( packed >> 30 ) & 0x1;
 
+		// the atlas holds sRGB textures encoded, so each texel is decoded before filtering, like an sRGB format
+		let srgb     = ( packed >> 31 ) & 0x1;
+
 		// look up the texture's rect and page within the atlas
 		let info   = textureLoad( ${ textureInfo }, vec2i( texIndex, 0 ), 0 );
 		let offset = vec2f( vec2u( info.x & 0xFFFFu, info.x >> 16u ) );
@@ -356,7 +372,14 @@ export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => w
 		if ( nearest == 1 ) {
 
 			let tileTexel = clamp( vec2i( wrappedUv * size ), vec2i( 0 ), vec2i( size ) - vec2i( 1 ) );
-			return textureLoad( ${ atlas }, vec2i( offset ) + tileTexel, page, 0 );
+			let texel = textureLoad( ${ atlas }, vec2i( offset ) + tileTexel, page, 0 );
+			if ( srgb == 1 ) {
+
+				return ${ sRGBToLinearFunc }( texel );
+
+			}
+
+			return texel;
 
 		} else {
 
@@ -375,10 +398,18 @@ export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => w
 			let y1 = ${ wrapTexelIndexFunc }( base.y + 1, intSize.y, wrapT );
 
 			let tile = vec2i( offset );
-			let c00 = textureLoad( ${ atlas }, tile + vec2i( x0, y0 ), page, 0 );
-			let c10 = textureLoad( ${ atlas }, tile + vec2i( x1, y0 ), page, 0 );
-			let c01 = textureLoad( ${ atlas }, tile + vec2i( x0, y1 ), page, 0 );
-			let c11 = textureLoad( ${ atlas }, tile + vec2i( x1, y1 ), page, 0 );
+			var c00 = textureLoad( ${ atlas }, tile + vec2i( x0, y0 ), page, 0 );
+			var c10 = textureLoad( ${ atlas }, tile + vec2i( x1, y0 ), page, 0 );
+			var c01 = textureLoad( ${ atlas }, tile + vec2i( x0, y1 ), page, 0 );
+			var c11 = textureLoad( ${ atlas }, tile + vec2i( x1, y1 ), page, 0 );
+			if ( srgb == 1 ) {
+
+				c00 = ${ sRGBToLinearFunc }( c00 );
+				c10 = ${ sRGBToLinearFunc }( c10 );
+				c01 = ${ sRGBToLinearFunc }( c01 );
+				c11 = ${ sRGBToLinearFunc }( c11 );
+
+			}
 
 			return mix(
 				mix( c00, c10, f.x ),
