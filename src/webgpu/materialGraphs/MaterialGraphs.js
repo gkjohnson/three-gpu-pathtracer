@@ -102,6 +102,15 @@ export class MaterialGraphs {
 
 	}
 
+	/**
+	 * Clears the textures the graphs sample, for the kernels' next build to find again. Called when they rebuild.
+	 */
+	clearTextures() {
+
+		this.textureDescriptors.clear();
+
+	}
+
 }
 
 // whether the graphs have the same materials, each with the same nodes for the same fields
