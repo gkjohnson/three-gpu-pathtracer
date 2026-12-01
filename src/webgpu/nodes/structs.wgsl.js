@@ -221,6 +221,7 @@ export const surfaceRecordStruct = new StructTypeNode( {
 	diffuseRoughness: 'f32',
 	metalness: 'f32',
 	anisotropy: 'f32',
+	anisotropyVector: 'vec2f',
 	color: 'vec3f',
 	emission: 'vec3f',
 	opacity: 'f32',

@@ -82,6 +82,7 @@ export class GLTFShadingModel extends ShadingModel {
 			{ property: 'iridescenceNode', field: 'iridescence', type: 'float' },
 			{ property: 'iridescenceIORNode', field: 'iridescenceIor', type: 'float' },
 			{ property: 'iridescenceThicknessNode', field: 'iridescenceThickness', type: 'float' },
+			{ property: 'anisotropyNode', field: 'anisotropyVector', type: 'vec2' },
 			{ property: 'transmissionNode', field: 'transmission', type: 'float' },
 			{ property: 'dispersionNode', field: 'dispersion', type: 'float' },
 			{ property: 'emissiveNode', field: 'emission', type: 'vec3' },
@@ -803,7 +804,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 		}
 
-		if ( this.getField( material, 'anisotropy', 0.0 ) > 0.0 ) {
+		if ( this.getField( material, 'anisotropy', 0.0 ) > 0.0 || material.anisotropyNode ) {
 
 			features.setUsed( 'ANISOTROPY' );
 
