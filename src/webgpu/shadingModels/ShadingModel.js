@@ -1,5 +1,4 @@
 /** @import { WebGPURenderer } from 'three/webgpu' */
-/** @import { MaterialGraphs } from '../materialGraphs/MaterialGraphs.js' */
 import { RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter, StorageBufferAttribute, StructTypeNode } from 'three/webgpu';
 import { storage, texture, uniformArray } from 'three/tsl';
 import { wgslTagFn, proxyFn, contextProxy } from 'three-mesh-bvh/webgpu';
@@ -80,6 +79,9 @@ export class ShadingModel {
 		this.materialsMap = new Map();
 		this.textures = [];
 		this.texturesMap = new Map();
+
+		// the "MaterialGraphs" building node materials' graphs for the outputs below, if the model supports them. The
+		// "MATERIAL_GRAPHS" feature is enabled when a material has any
 		this.materialGraphs = null;
 
 		// the graph outputs the surface record supports, e.g. { property: 'colorNode', field: 'color', type: 'vec3' }.
@@ -307,17 +309,6 @@ export class ShadingModel {
 	getEmissiveLuminance( /* material */ ) {
 
 		return 0;
-
-	}
-
-	/**
-	 * Sets the "MaterialGraphs" to use, or null. Call "WebGPUPathTracer.updateMaterials" after.
-	 *
-	 * @param {MaterialGraphs|null} materialGraphs
-	 */
-	setMaterialGraphs( materialGraphs ) {
-
-		this.materialGraphs = materialGraphs;
 
 	}
 

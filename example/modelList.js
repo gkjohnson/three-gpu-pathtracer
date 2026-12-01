@@ -492,7 +492,6 @@ export const MODEL_LIST = {
 	'TSL Teapots': {
 		url: 'https://raw.githubusercontent.com/gkjohnson/3d-demo-data/main/models/renderman-teapot/renderman-teapot.glb',
 		credit: 'Model courtesy of <a href="https://renderman.pixar.com/official-swatch">Pixar\'s RenderMan</a>.',
-		materialGraphs: true,
 		postProcess: model => {
 
 			const { pot, trim, logoAngle } = getTeapot( model );
