@@ -269,7 +269,7 @@ export class ShadingModel {
 
 	/**
 	 * Detects the optional features the materials use, like "FOG", so the kernels only compile in the code
-	 * for those. Call after "updateMaterials". Returns whether the set changed, so the kernels need rebuilding.
+	 * for those. Called by "updateMaterials". Returns whether the set changed, so the kernels need rebuilding.
 	 *
 	 * @returns {boolean}
 	 */
@@ -311,11 +311,25 @@ export class ShadingModel {
 	}
 
 	/**
-	 * Packs the materials' textures into the atlas "fns.sampleTexel" reads. Call after "updateMaterials".
+	 * Packs the materials' textures, and the textures their graphs sampled when the kernels built, into the atlas
+	 * "fns.sampleTexel" reads. The atlas only repacks when the set of textures changed. Called by "updateMaterials" and
+	 * after the kernels build.
 	 *
 	 * @param {WebGPURenderer} renderer
 	 */
 	updateTextures( renderer ) {
+
+		const { materialGraphs } = this;
+		if ( materialGraphs ) {
+
+			materialGraphs.textureDescriptors.forEach( ( descriptor, texture ) => {
+
+				this.addTexture( texture );
+				descriptor.value = this.getAtlasDescriptor( texture );
+
+			} );
+
+		}
 
 		this.textureAtlas.setTextures( renderer, this.textures );
 
@@ -329,29 +343,45 @@ export class ShadingModel {
 
 		if ( key in material && material[ key ] ) {
 
-			const { textures, texturesMap } = this;
-			const texture = material[ key ];
-			const hash = getTextureHash( texture );
-
-			if ( ! texturesMap.has( hash ) ) {
-
-				texturesMap.set( hash, textures.length );
-				textures.push( texture );
-
-			}
-
-			const idx = texturesMap.get( hash );							// 23 bits
-			const channel = texture.channel & 7;							// 3 bits
-			const wrapS = encodeTextureWrap( texture.wrapS );				// 2 bits
-			const wrapT = encodeTextureWrap( texture.wrapT );				// 2 bits
-			const nearest = texture.magFilter === NearestFilter ? 1 : 0;	// 1 bit
-			return ( nearest << 30 ) | ( wrapT << 28 ) | ( wrapS << 26 ) | ( channel << 23 ) | ( idx & 0x7fffff );
+			this.addTexture( material[ key ] );
+			return this.getAtlasDescriptor( material[ key ] );
 
 		} else {
 
 			return - 1;
 
 		}
+
+	}
+
+	/**
+	 * Adds a texture to "textures" by its shareable source, if it isn't there yet.
+	 */
+	addTexture( texture ) {
+
+		const { textures, texturesMap } = this;
+		const hash = getTextureHash( texture );
+
+		if ( ! texturesMap.has( hash ) ) {
+
+			texturesMap.set( hash, textures.length );
+			textures.push( texture );
+
+		}
+
+	}
+
+	/**
+	 * Returns the descriptor "fns.sampleTexel" samples a texture in "textures" with.
+	 */
+	getAtlasDescriptor( texture ) {
+
+		const idx = this.texturesMap.get( getTextureHash( texture ) );	// 23 bits
+		const channel = texture.channel & 7;							// 3 bits
+		const wrapS = encodeTextureWrap( texture.wrapS );				// 2 bits
+		const wrapT = encodeTextureWrap( texture.wrapT );				// 2 bits
+		const nearest = texture.magFilter === NearestFilter ? 1 : 0;	// 1 bit
+		return ( nearest << 30 ) | ( wrapT << 28 ) | ( wrapS << 26 ) | ( channel << 23 ) | ( idx & 0x7fffff );
 
 	}
 
@@ -426,8 +456,9 @@ export class ShadingModel {
 
 	}
 
-	// collects and writes the materials under "root". Returns true if the material graphs changed
-	updateMaterials( root ) {
+	// collects and writes the materials under "root", their features and their textures. Returns true if the kernels need
+	// rebuilding
+	updateMaterials( root, renderer ) {
 
 		const { materials, materialsMap, textures, texturesMap, structs } = this;
 		materialsMap.clear();
@@ -493,7 +524,10 @@ export class ShadingModel {
 		materialsStorage.value.array.set( materialData );
 		materialsStorage.value.needsUpdate = true;
 
-		return graphsChanged;
+		// the features and material graphs are compiled into the kernels
+		const featuresChanged = this.updateFeatures();
+		this.updateTextures( renderer );
+		return graphsChanged || featuresChanged;
 
 		function add( mat ) {
 

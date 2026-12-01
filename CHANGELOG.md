@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: The fog code is only compiled into the kernels when a material uses fog, so scenes without fog render faster.
 - WebGPUPathTracer: Dispersion samples its wavelengths over 380 to 780 nm in proportion to their visible brightness, as Cycles does, reducing color noise.
 - WebGPUPathTracer: "dispose" no longer disposes the attached denoiser and upscaler.
+- WebGPUPathTracer: Adding or removing textures and IES profiles no longer recompiles the kernels in "updateMaterials" and "updateLights".
 
 ### Removed
 - WebGPUPathTracer: "setSceneAsync". Use "setScene", which uses the workers when they're set.

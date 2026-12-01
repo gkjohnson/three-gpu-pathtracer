@@ -1,4 +1,5 @@
-/** @import { Material } from 'three/webgpu' */
+/** @import { Material, Texture, UniformNode } from 'three/webgpu' */
+import { uniform } from 'three/tsl';
 import { getEvaluateMaterialGraphFn } from './materialGraph.wgsl.js';
 
 /**
@@ -11,6 +12,11 @@ export class MaterialGraphs {
 		// each material with graphs and its outputs: the surface record "field", its "type" and the graph "node"
 		this.graphs = [];
 		this.graphIndices = new Map();
+
+		// the textures the graphs sample, found as they build, which the shading model adds to its texture atlas. Each
+		// is sampled with the atlas descriptor in its uniform, so only a change in the texture count rebuilds the kernels
+		/** @type {Map<Texture, UniformNode>} */
+		this.textureDescriptors = new Map();
 
 		// fn evaluateMaterialGraph( hit, vertexData, view, surf: ptr<function, SurfaceRecord>, discarded: ptr<function, bool> )
 		this.evaluateFn = null;
@@ -54,7 +60,9 @@ export class MaterialGraphs {
 		this.graphs = graphs;
 		if ( changed ) {
 
-			this.evaluateFn = getEvaluateMaterialGraphFn( graphs );
+			// new graphs can sample different textures, which their build finds again
+			this.evaluateFn = getEvaluateMaterialGraphFn( graphs, this );
+			this.textureDescriptors.clear();
 
 		}
 
@@ -71,6 +79,26 @@ export class MaterialGraphs {
 	getGraphIndex( material ) {
 
 		return this.graphIndices.get( material ) ?? - 1;
+
+	}
+
+	/**
+	 * Returns the uniform holding a graph texture's atlas descriptor, adding the texture the first time the graphs
+	 * sample it.
+	 *
+	 * @param {Texture} texture
+	 * @returns {UniformNode}
+	 */
+	getTextureDescriptor( texture ) {
+
+		const { textureDescriptors } = this;
+		if ( ! textureDescriptors.has( texture ) ) {
+
+			textureDescriptors.set( texture, uniform( 0, 'int' ) );
+
+		}
+
+		return textureDescriptors.get( texture );
 
 	}
 
