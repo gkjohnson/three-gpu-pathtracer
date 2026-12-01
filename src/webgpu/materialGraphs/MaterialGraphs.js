@@ -13,10 +13,10 @@ export class MaterialGraphs {
 		this.graphs = [];
 		this.graphIndices = new Map();
 
-		// the textures the graphs sample, found as they build, which the shading model adds to its texture atlas. Each
-		// is sampled with the atlas descriptor in its uniform, so only a change in the texture count rebuilds the kernels
+		// the textures the graphs sample, found as they build, each with a uniform holding its atlas descriptor, so
+		// atlas changes don't rebuild the kernels
 		/** @type {Map<Texture, UniformNode>} */
-		this.textureDescriptors = new Map();
+		this.descriptorUniforms = new Map();
 
 		// fn evaluateMaterialGraph( hit, vertexData, view, surf: ptr<function, SurfaceRecord>, discarded: ptr<function, bool> )
 		this.evaluateFn = null;
@@ -62,7 +62,7 @@ export class MaterialGraphs {
 
 			// new graphs can sample different textures, which their build finds again
 			this.evaluateFn = getEvaluateMaterialGraphFn( graphs, this );
-			this.textureDescriptors.clear();
+			this.descriptorUniforms.clear();
 
 		}
 
@@ -89,16 +89,16 @@ export class MaterialGraphs {
 	 * @param {Texture} texture
 	 * @returns {UniformNode}
 	 */
-	getTextureDescriptor( texture ) {
+	getDescriptorUniform( texture ) {
 
-		const { textureDescriptors } = this;
-		if ( ! textureDescriptors.has( texture ) ) {
+		const { descriptorUniforms } = this;
+		if ( ! descriptorUniforms.has( texture ) ) {
 
-			textureDescriptors.set( texture, uniform( 0, 'int' ) );
+			descriptorUniforms.set( texture, uniform( 0, 'int' ) );
 
 		}
 
-		return textureDescriptors.get( texture );
+		return descriptorUniforms.get( texture );
 
 	}
 
