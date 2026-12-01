@@ -242,6 +242,8 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 
 		}
 
+		// TODO: the shading model's "sampleTexel" and atlas could be passed in with the material graphs rather than read
+		// from the kernel's context, here and in "getUniformFromNode"
 		const { shadingModel } = this.kernelBuilder.getContext();
 		const descriptor = this.materialGraphs.getTextureDescriptor( texture );
 		return shadingModel.fns.sampleTexel( expression( uvSnippet, 'vec2' ), descriptor, float( 0 ) ).build( this, 'vec4' );
