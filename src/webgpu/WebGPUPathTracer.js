@@ -1454,15 +1454,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	updateLights() {
 
-		const { _pathTracer, _lightsInfo, _renderer, scene } = this;
-
-		// a new number of ies profiles changes the kernels
-		if ( _lightsInfo.updateFrom( _renderer, getLights( scene ) ) ) {
-
-			_pathTracer.rebuild();
-
-		}
-
+		const { _lightsInfo, _renderer, scene } = this;
+		_lightsInfo.updateFrom( _renderer, getLights( scene ) );
 		this.reset();
 
 	}
@@ -1682,13 +1675,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 			pathTracer.compileKernels();
 			this._setStage( pathTracer.compiling ? STAGE_COMPILING : STAGE_RENDERING );
 
-			// the textures the material graphs sampled while the kernels built join the atlas, which rebuilds the kernels if
-			// the number of textures changed
-			if ( this._shadingModel.updateTextures( renderer ) ) {
-
-				pathTracer.rebuild();
-
-			}
+			// the textures the material graphs sampled while the kernels built join the atlas
+			this._shadingModel.updateTextures( renderer );
 
 		}
 

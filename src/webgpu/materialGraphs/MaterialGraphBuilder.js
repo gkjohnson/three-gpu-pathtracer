@@ -218,10 +218,10 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 	getUniformFromNode( node, type, shaderStage, name = null ) {
 
 		// the graphs' atlas textures are sampled through their descriptor, so their bindings stay in this builder, unused.
-		// The atlas the samples read is an internal texture, bound in the kernel
+		// The atlas and its texture info, which the samples read, are internal textures bound in the kernel
 		const { kernelBuilder } = this;
 		const { textureAtlas } = kernelBuilder.getContext().shadingModel;
-		const isPathTracerAtlas = node.value === textureAtlas.texture;
+		const isPathTracerAtlas = node.value === textureAtlas.texture || node.value === textureAtlas.textureInfo;
 		if ( node.isTextureNode && ! isPathTracerAtlas && isSampledFromAtlas( node.value ) ) {
 
 			return super.getUniformFromNode( node, type, shaderStage, name );

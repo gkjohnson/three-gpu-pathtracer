@@ -1,13 +1,13 @@
 /** @import { WebGPURenderer } from 'three/webgpu' */
 import { RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter, StorageBufferAttribute, StructTypeNode } from 'three/webgpu';
-import { storage, texture, uniformArray } from 'three/tsl';
+import { storage } from 'three/tsl';
 import { wgslTagFn, proxyFn, contextProxy } from 'three-mesh-bvh/webgpu';
 import { NodeProxyObject } from '../nodes/NodeProxyObject.js';
 import { AtlasTexture } from '../AtlasTexture.js';
 import { rand2, RNG_INDEX_SCATTER_DIRECTION } from '../nodes/random.wgsl.js';
 import { diffuseDirectionFunc } from '../nodes/sampling.wgsl.js';
 import { hitRecordStruct, scatterRecordStruct, materialMediumStruct } from '../nodes/structs.wgsl.js';
-import { sampleTexelFunc, getTextureSizeFunc, getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
+import { getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
 import { getTextureHash } from '../../core/utils/sceneUpdateUtils.js';
 import { MaterialFeatures } from '../../uniforms/MaterialsTexture.js';
 
@@ -138,10 +138,8 @@ export class ShadingModel {
 		structs.material = materialStruct;
 		structs.surfaceRecord = surfaceRecordStruct;
 
-		// the atlas refills its texture info array in place, so this reads the latest placements
-		const textureInfo = uniformArray( textureAtlas.textureInfo, 'uvec4' ).setName( 'shadingModel_textureInfo' );
-		fns.sampleTexel = sampleTexelFunc( textureInfo, texture( textureAtlas.texture ) );
-		fns.getTextureSize = getTextureSizeFunc( textureInfo );
+		fns.sampleTexel = textureAtlas.sampleTexel;
+		fns.getTextureSize = textureAtlas.getTextureSize;
 
 		fns.getSurfaceRecord = wgslTagFn/* wgsl */`
 
@@ -315,14 +313,13 @@ export class ShadingModel {
 	/**
 	 * Packs the materials' textures, and the textures their graphs sampled when the kernels built, into the atlas
 	 * "fns.sampleTexel" reads. The atlas only repacks when the set of textures changed. Called by "updateMaterials" and
-	 * after the kernels build. Returns whether the number of textures changed, so the kernels need rebuilding.
+	 * after the kernels build.
 	 *
 	 * @param {WebGPURenderer} renderer
-	 * @returns {boolean}
 	 */
 	updateTextures( renderer ) {
 
-		const { materialGraphs, textureAtlas } = this;
+		const { materialGraphs } = this;
 		if ( materialGraphs ) {
 
 			materialGraphs.textureDescriptors.forEach( ( descriptor, texture ) => {
@@ -334,11 +331,7 @@ export class ShadingModel {
 
 		}
 
-		// the atlas refills its texture info array in place, but the kernels size it when they're built
-		const { length } = textureAtlas.textureInfo;
-		textureAtlas.setTextures( renderer, this.textures );
-
-		return textureAtlas.textureInfo.length !== length;
+		this.textureAtlas.setTextures( renderer, this.textures );
 
 	}
 
@@ -531,10 +524,10 @@ export class ShadingModel {
 		materialsStorage.value.array.set( materialData );
 		materialsStorage.value.needsUpdate = true;
 
-		// the kernels compile in the graphs and the used features, and size the texture info, so a change needs a rebuild
+		// the features and material graphs are compiled into the kernels
 		const featuresChanged = this.updateFeatures();
-		const texturesChanged = this.updateTextures( renderer );
-		return graphsChanged || featuresChanged || texturesChanged;
+		this.updateTextures( renderer );
+		return graphsChanged || featuresChanged;
 
 		function add( mat ) {
 
