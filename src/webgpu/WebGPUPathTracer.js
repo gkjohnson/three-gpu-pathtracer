@@ -257,20 +257,17 @@ class TextureCache {
  * the accumulated image restarts it.
  *
  * @note Node materials' TSL graphs are path traced, with these limitations:
- * - Only the surface outputs are used: `colorNode`, `opacityNode`, `normalNode`, `emissiveNode`, `metalnessNode`,
- *   `roughnessNode`, and the `MeshPhysicalNodeMaterial` ones except `thicknessNode`, `attenuationDistanceNode`,
- *   `attenuationColorNode` and `retroreflectivityNode`. Raster nodes like `positionNode`, `vertexNode`,
- *   `fragmentNode`, `outputNode`, `maskNode`, `alphaTestNode`, `aoNode`, `lightsNode`, `envNode` and the shadow
- *   nodes are ignored.
+ * - `thicknessNode`, `attenuationDistanceNode`, `attenuationColorNode`, `retroreflectivityNode`, `positionNode`,
+ *   `vertexNode`, `fragmentNode`, `outputNode`, `maskNode`, `alphaTestNode`, `aoNode`, `lightsNode`, `envNode` and
+ *   the shadow nodes are ignored.
  * - `opacityNode`, the alpha of `colorNode` and `Discard` don't affect shadows, which use the material's own opacity.
  * - Emissive graphs aren't sampled as lights, so they converge slower than emissive materials.
  * - Transmission graphs don't make a material a volume.
  * - Screen space derivatives are zero, so nodes relying on them, like `mx_heighttonormal`, add no relief.
- * - Only the position, normal, tangent, `uv`, `uv1` and color attributes are available. Custom attributes, per
- *   instance data like `instanceIndex`, and vertex stage values aren't, and custom nodes reading the rendered object
- *   while building fail.
- * - 2D textures are sampled from the texture atlas at their base level, ignoring bias, gradients and explicit levels.
- *   3D, cube and array textures are sampled directly, and count against the kernels' texture bindings.
+ * - Custom attributes, uv channels past `uv1`, per instance data like `instanceIndex`, and vertex stage values aren't
+ *   available, and custom nodes reading the rendered object while building fail.
+ * - Texture bias, gradients and explicit levels are ignored. 3D, cube and array textures count against the kernels'
+ *   texture bindings.
  * - Every unique graph is compiled into the kernels, so scenes with many graphs take longer to compile.
  */
 export class WebGPUPathTracer extends EventDispatcher {
