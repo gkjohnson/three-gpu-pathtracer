@@ -320,23 +320,19 @@ export const wrapTexelIndexFunc = wgslFn( /* wgsl */ `
 
 ` );
 
-// Builds getTextureSize, the size in texels of the texture a "*Map" descriptor refers to, from the same
-// textureInfo uniform sampleTexel reads
-export const getTextureSizeFunc = textureInfoUniform => wgslTagFn/* wgsl */ `
+// Builds getTextureSize, the size in texels of the texture a "*Map" descriptor refers to
+export const getTextureSizeFunc = ( textureInfo, name = 'getTextureSize' ) => wgslTagFn/* wgsl */ `
 
-	fn getTextureSize( packed: i32 ) -> vec2f {
+	fn ${ name }( packed: i32 ) -> vec2f {
 
-		let info = ${ textureInfoUniform }[ u32( packed & 0x7FFFFF ) ];
+		let info = textureLoad( ${ textureInfo }, vec2i( packed & 0x7FFFFF, 0 ), 0 );
 		return vec2f( vec2u( info.y & 0xFFFFu, info.y >> 16u ) );
 
 	}
 `;
 
-// Factory: builds sampleTexel bound to the given per-instance textureInfo uniform
-// array node ( must be named "textureInfo" ). Called once per scene so a single
-// sampleTexel / textureInfo binding is shared by every caller in a pipeline. A distinct
-// name must be given when a second atlas binding is used in the same pipeline.
-export const sampleTexelFunc = ( textureInfoUniform, atlas, name = 'sampleTexel' ) => wgslTagFn/* wgsl */ `
+// Builds sampleTexel, sampling a texture from the atlas with its "*Map" descriptor
+export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => wgslTagFn/* wgsl */ `
 
 	fn ${ name }( uv: vec2f, packed: i32, lod: f32 ) -> vec4f {
 
@@ -345,9 +341,8 @@ export const sampleTexelFunc = ( textureInfoUniform, atlas, name = 'sampleTexel'
 		let wrapT    = ( packed >> 28 ) & 0x3;
 		let nearest  = ( packed >> 30 ) & 0x1;
 
-		// look up the texture's rect and page within the atlas. three wraps a
-		// uniformArray in a struct ( textureInfoStruct ) with a "value" array member.
-		let info   = ${ textureInfoUniform }[ u32( texIndex ) ];
+		// look up the texture's rect and page within the atlas
+		let info   = textureLoad( ${ textureInfo }, vec2i( texIndex, 0 ), 0 );
 		let offset = vec2f( vec2u( info.x & 0xFFFFu, info.x >> 16u ) );
 		let size   = vec2f( vec2u( info.y & 0xFFFFu, info.y >> 16u ) );
 		let page   = i32( info.z & 0xFFFFu );
