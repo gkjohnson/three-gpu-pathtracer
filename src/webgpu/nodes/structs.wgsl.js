@@ -105,15 +105,12 @@ export const materialStruct = new StructTypeNode( {
 
 	// offset 48 floats
 	alphaMap: 'int',
-
-	castShadow: 'int', // actually a boolean
 	opacity: 'float',
 	alphaTest: 'float',
+	side: 'float',
 
 	// offset 52 floats
-	side: 'float',
 	matte: 'int', // actually a boolean
-
 	sheen: 'float',
 	// offset 56 floats
 	sheenColor: 'vec3',

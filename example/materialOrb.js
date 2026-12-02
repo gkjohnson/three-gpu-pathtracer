@@ -62,7 +62,6 @@ function getDefaultMaterialProperties() {
 		matte: false,
 		flatShading: false,
 		vertexColors: false,
-		castShadow: true,
 	};
 
 }
@@ -254,7 +253,6 @@ async function init() {
 	matFolder1.add( params.materialProperties, 'matte' ).onChange( onParamsChange );
 	matFolder1.add( params.materialProperties, 'flatShading' ).onChange( onParamsChange );
 	matFolder1.add( params.materialProperties, 'vertexColors' ).onChange( onParamsChange );
-	matFolder1.add( params.materialProperties, 'castShadow' ).onChange( onParamsChange );
 	matFolder1.close();
 
 	animate();
@@ -463,7 +461,6 @@ function onParamsChange() {
 	// note: custom properties
 	material.diffuseRoughness = materialProperties.diffuseRoughness;
 	material.matte = materialProperties.matte;
-	material.castShadow = materialProperties.castShadow;
 
 	// volume scattering, following the "KHR_materials_scatter" proposal
 	material.scatterStrength = materialProperties.scatterStrength;

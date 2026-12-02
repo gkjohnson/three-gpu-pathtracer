@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: "target". Use "renderTo" to draw the render into a render target.
 - WebGLPathTracer, along with "PathTracingRenderer", "QuiltPathTracingRenderer", "PathTracingSceneGenerator", "PhysicalPathTracingMaterial", "BlurredEnvMapGenerator", "DenoiseMaterial" and "AmbientOcclusionMaterial" from "three-gpu-pathtracer". Use "WebGPUPathTracer" and "BlurredEnvMapGenerator" from "three-gpu-pathtracer/webgpu".
 - The "xatlas-web" peer dependency.
+- WebGPUPathTracer: The material "castShadow" field, which had no effect. Use "visibleToShadowRays" on the object.
 
 ### Fixed
 - WebGPUPathTracer: Setting an ArrayCamera throwing an error.

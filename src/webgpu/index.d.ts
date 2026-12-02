@@ -9,7 +9,6 @@ declare module 'three' {
 	export interface Material {
 
 		matte?: boolean;
-		castShadow?: boolean;
 
 	}
 
@@ -37,7 +36,6 @@ declare module 'three' {
 	export interface SpotLight {
 
 		radius?: number;
-		iesMap?: Texture | null;
 
 	}
 
