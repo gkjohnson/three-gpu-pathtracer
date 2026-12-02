@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: Dispersion samples its wavelengths over 380 to 780 nm in proportion to their visible brightness, as Cycles does, reducing color noise.
 - WebGPUPathTracer: "dispose" no longer disposes the attached denoiser and upscaler.
 - WebGPUPathTracer: Adding or removing textures and IES profiles no longer recompiles the kernels in "updateMaterials" and "updateLights".
+- WebGPUPathTracer: Materials are kept in scene order, so a scene builds the same kernels on every load and the browser's shader cache skips recompiling them.
 
 ### Removed
 - WebGPUPathTracer: "setSceneAsync". Use "setScene", which uses the workers when they're set.
@@ -66,6 +67,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: Never rendering with "dynamicLowRes" off and a "renderDelay".
 - WebGPUPathTracer: Anisotropic materials losing energy and rendering darker as "anisotropy" increases.
 - WebGPUPathTracer: An error thrown when it's disposed right after being created, such as in React's StrictMode.
+- WebGPUPathTracer: Dark colors in sRGB textures banding, since the texture atlas stored them decoded to linear in 8 bits.
 
 ## [0.0.28] - 2026.11.02
 ### Added
