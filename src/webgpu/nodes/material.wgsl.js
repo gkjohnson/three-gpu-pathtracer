@@ -282,14 +282,19 @@ export const getSurfaceRecordFunc = ( {
 
 		}
 
-		var transmission = material.transmission;
-		if ( material.transmissionMap != -1 ) {
+		${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+			surf.transmission = material.transmission;
+			if ( material.transmissionMap != -1 ) {
 
-			let uvPrime = material.transmissionMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.transmissionMap ), 1 );
-			let texColor = ${ sampleTexel }( uvPrime.xy,material.transmissionMap, 0 );
-			transmission *= texColor.r;
+				let uvPrime = material.transmissionMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.transmissionMap ), 1 );
+				let texColor = ${ sampleTexel }( uvPrime.xy,material.transmissionMap, 0 );
+				surf.transmission *= texColor.r;
 
-		}
+			}
+
+			surf.thinWall = material.thinWall == 1;
+			surf.dispersion = material.dispersion;
+		` }
 
 		${ ifFeature( 'CLEARCOAT' )/* wgsl */`
 			surf.clearcoat = material.clearcoat;
@@ -439,9 +444,6 @@ export const getSurfaceRecordFunc = ( {
 		surf.roughness = roughness;
 
 		surf.ior = material.ior;
-		surf.transmission = transmission;
-		surf.thinWall = material.thinWall == 1;
-		surf.dispersion = material.dispersion;
 
 		surf.specularColor = specularColor;
 		surf.specularIntensity = specularIntensity;

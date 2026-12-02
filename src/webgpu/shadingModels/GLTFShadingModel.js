@@ -211,83 +211,85 @@ export class GLTFShadingModel extends ShadingModel {
 					}
 				` }
 
-				// transmission
-				// handles specular reflection and transmission
-				if ( surf.transmission > 0.0 ) {
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					// transmission
+					// handles specular reflection and transmission
+					if ( surf.transmission > 0.0 ) {
 
-					let matchedIor = ${ isMatchedIorFunc }( surf.eta );
+						let matchedIor = ${ isMatchedIorFunc }( surf.eta );
 
-					// anisotropic roughness along tangent, bitangent
-					let alphaB = surf.roughness * surf.roughness;
-					let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
-					let alpha = vec2( alphaT, alphaB );
+						// anisotropic roughness along tangent, bitangent
+						let alphaB = surf.roughness * surf.roughness;
+						let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
+						let alpha = vec2( alphaT, alphaB );
 
-					// multiscatter compensation, looked up at the RMS alpha as in the specular lobe below
-					let compensationRoughness = sqrt( sqrt( 0.5 * dot( alpha, alpha ) ) );
-					var glassBoost = 0.0;
-					if ( matchedIor ) {
+						// multiscatter compensation, looked up at the RMS alpha as in the specular lobe below
+						let compensationRoughness = sqrt( sqrt( 0.5 * dot( alpha, alpha ) ) );
+						var glassBoost = 0.0;
+						if ( matchedIor ) {
 
-						glassBoost = 1.0;
+							glassBoost = 1.0;
 
-					} else if ( surf.thinWall ) {
+						} else if ( surf.thinWall ) {
 
-						// thin wall halves are reflection-shaped so each is compensated with the conductor albedo at its own roughness.
-						glassBoost = 1.0 / max( ${ this.turquinTexture.sampleConductorFn }( NdotV, compensationRoughness ), 1e-5 );
+							// thin wall halves are reflection-shaped so each is compensated with the conductor albedo at its own roughness.
+							glassBoost = 1.0 / max( ${ this.turquinTexture.sampleConductorFn }( NdotV, compensationRoughness ), 1e-5 );
 
-					} else {
+						} else {
 
-						// volumetric bsdf is scaled by its total reflected + refracted energy
-						glassBoost = 1.0 / max( ${ this.turquinTexture.sampleTransmissiveFn }( NdotV, compensationRoughness, surf.ior, surf.frontFace ), 1e-5 );
-
-					}
-
-					let fresnelCosine = select( ctx.VdotH, NdotV, surf.thinWall );
-					let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
-
-					if ( NdotL < 0.0 ) {
-
-						var refraction = vec3f( 0.0 );
-						if ( surf.thinWall && ! matchedIor ) {
-
-							// evaluate the flipped reflection, compensated at the remapped roughness
-							let wiMirror = vec3f( ctx.L.xy, - ctx.L.z );
-							let thinWallAlpha = vec2f( ${ thinWallTransmissionRoughnessFunc }( alphaB, surf.ior ) );
-							let thinWallEnergySS = max( ${ this.turquinTexture.sampleConductorFn }( NdotV, sqrt( thinWallAlpha.x ) ), 1e-5 );
-							refraction = fresnel.transmittance * ${ this.specularBrdf }( ctx.V, wiMirror, ctx.H, thinWallAlpha ) / thinWallEnergySS;
-
-						} else if ( ! matchedIor ) {
-
-							// The default BTDF contains the plain dielectric Fresnel complement. Replace it
-							// with the colored thin-film-aware coefficient shared by sampling and the PDF.
-							let dielectricTransmittance = 1.0 - ${ dielectricFresnelFunc }( abs( ctx.VdotH ), surf.eta );
-							if ( dielectricTransmittance > EPSILON ) {
-
-								refraction = ${ this.specularBtdf }( ctx.V, ctx.L, ctx.H, alpha, surf.eta ) *
-									fresnel.transmittance / dielectricTransmittance * glassBoost;
-
-							}
+							// volumetric bsdf is scaled by its total reflected + refracted energy
+							glassBoost = 1.0 / max( ${ this.turquinTexture.sampleTransmissiveFn }( NdotV, compensationRoughness, surf.ior, surf.frontFace ), 1e-5 );
 
 						}
 
-						// the refracted half is not attenuated by the layers above. A volume is entered and exited,
-						// so each crossing takes the square root of the color, as in Cycles
-						let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
-						result += ( 1.0 - surf.metalness ) * surf.transmission * refraction * transmissionTint;
+						let fresnelCosine = select( ctx.VdotH, NdotV, surf.thinWall );
+						let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
 
-					} else {
+						if ( NdotL < 0.0 ) {
 
-						// the raw single scatter lobe scaled by the glass compensation boost rather
-						// than the opaque dielectric boost
-						let specular = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.H, alpha );
-						let dielectricSpecular = specular * glassBoost;
+							var refraction = vec3f( 0.0 );
+							if ( surf.thinWall && ! matchedIor ) {
 
-						let reflection = dielectricSpecular * fresnel.reflectance;
+								// evaluate the flipped reflection, compensated at the remapped roughness
+								let wiMirror = vec3f( ctx.L.xy, - ctx.L.z );
+								let thinWallAlpha = vec2f( ${ thinWallTransmissionRoughnessFunc }( alphaB, surf.ior ) );
+								let thinWallEnergySS = max( ${ this.turquinTexture.sampleConductorFn }( NdotV, sqrt( thinWallAlpha.x ) ), 1e-5 );
+								refraction = fresnel.transmittance * ${ this.specularBrdf }( ctx.V, wiMirror, ctx.H, thinWallAlpha ) / thinWallEnergySS;
 
-						result += attenuation * ( 1.0 - surf.metalness ) * surf.transmission * reflection;
+							} else if ( ! matchedIor ) {
+
+								// The default BTDF contains the plain dielectric Fresnel complement. Replace it
+								// with the colored thin-film-aware coefficient shared by sampling and the PDF.
+								let dielectricTransmittance = 1.0 - ${ dielectricFresnelFunc }( abs( ctx.VdotH ), surf.eta );
+								if ( dielectricTransmittance > EPSILON ) {
+
+									refraction = ${ this.specularBtdf }( ctx.V, ctx.L, ctx.H, alpha, surf.eta ) *
+										fresnel.transmittance / dielectricTransmittance * glassBoost;
+
+								}
+
+							}
+
+							// the refracted half is not attenuated by the layers above. A volume is entered and exited,
+							// so each crossing takes the square root of the color, as in Cycles
+							let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
+							result += ( 1.0 - surf.metalness ) * surf.transmission * refraction * transmissionTint;
+
+						} else {
+
+							// the raw single scatter lobe scaled by the glass compensation boost rather
+							// than the opaque dielectric boost
+							let specular = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.H, alpha );
+							let dielectricSpecular = specular * glassBoost;
+
+							let reflection = dielectricSpecular * fresnel.reflectance;
+
+							result += attenuation * ( 1.0 - surf.metalness ) * surf.transmission * reflection;
+
+						}
 
 					}
-
-				}
+				` }
 
 				// specular
 				// metallic + dielectric + iridescence
@@ -412,10 +414,12 @@ export class GLTFShadingModel extends ShadingModel {
 
 				// TODO: see if we can clean up these flags so they're not necessary
 				var isTransmissionLobe = false;
-				var isDeltaTransmission = false;
-				var deltaTransmittance = vec3f( 1.0 );
-				var deltaProbability = 1.0;
 				var isDead = false;
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					var isDeltaTransmission = false;
+					var deltaTransmittance = vec3f( 1.0 );
+					var deltaProbability = 1.0;
+				` }
 
 				// without clearcoat the lobe chain starts at the specular lobe, so the gated "else" chains onto its "if"
 				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
@@ -463,68 +467,72 @@ export class GLTFShadingModel extends ShadingModel {
 
 					}
 
-				} else if ( lobeSample <= cdfTransmission ) {
+				} else
+				// without transmission the specular "else" chains onto the diffuse "if"
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					if ( lobeSample <= cdfTransmission ) {
 
-					// transmission
-					isTransmissionLobe = true;
+						// transmission
+						isTransmissionLobe = true;
 
-					// anisotropic roughness along tangent, bitangent
-					let alphaB = surf.roughness * surf.roughness;
-					let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
-					let alpha = vec2( alphaT, alphaB );
+						// anisotropic roughness along tangent, bitangent
+						let alphaB = surf.roughness * surf.roughness;
+						let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
+						let alpha = vec2( alphaT, alphaB );
 
-					// sample the half vector first and select reflection or refraction by the
-					// facet fresnel, matching Cycles - total internal reflection drives the
-					// fresnel to 1 so TIR facets always reflect with a matching pdf
-					wh = ${ ggxDirectionFunc }( wo, alpha, directionUV );
+						// sample the half vector first and select reflection or refraction by the
+						// facet fresnel, matching Cycles - total internal reflection drives the
+						// fresnel to 1 so TIR facets always reflect with a matching pdf
+						wh = ${ ggxDirectionFunc }( wo, alpha, directionUV );
 
-					let fresnelCosine = select( dot( wo, wh ), wo.z, surf.thinWall );
-					let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
+						let fresnelCosine = select( dot( wo, wh ), wo.z, surf.thinWall );
+						let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
 
-					let fresnelSample = ( lobeSample - cdfSpecular ) / ( cdfTransmission - cdfSpecular );
-					let doReflect = fresnelSample < fresnel.reflectProbability;
-					if ( doReflect ) {
-
-						wi = - normalize( reflect( wo, wh ) );
-
-					} else if ( ${ isMatchedIorFunc }( surf.eta ) ) {
-
-						// With no IOR boundary, rough transmission collapses to straight-through
-						// delta transmission independent of the sampled microfacet.
-						wi = - wo;
-						wh = vec3f( 0.0, 0.0, 1.0 );
-						isDeltaTransmission = true;
-						deltaTransmittance = fresnel.transmittance;
-						deltaProbability = 1.0 - fresnel.reflectProbability;
-
-					} else if ( surf.thinWall ) {
-
-						// model the double refraction as a single reflection flipped through the
-						// surface at the remapped thin wall roughness
-						let thinWallAlpha = vec2f( ${ thinWallTransmissionRoughnessFunc }( alphaB, surf.ior ) );
-						wh = ${ ggxDirectionFunc }( wo, thinWallAlpha, directionUV );
-						wi = - normalize( reflect( wo, wh ) );
-						wi = vec3f( wi.xy, - wi.z );
-
-					} else {
-
-						wi = refract( - wo, wh, surf.eta );
-
-						// "refract" returns zero on total internal reflection, so reflect instead and let "isDead" drop it
-						if ( dot( wi, wi ) == 0.0 ) {
+						let fresnelSample = ( lobeSample - cdfSpecular ) / ( cdfTransmission - cdfSpecular );
+						let doReflect = fresnelSample < fresnel.reflectProbability;
+						if ( doReflect ) {
 
 							wi = - normalize( reflect( wo, wh ) );
 
+						} else if ( ${ isMatchedIorFunc }( surf.eta ) ) {
+
+							// With no IOR boundary, rough transmission collapses to straight-through
+							// delta transmission independent of the sampled microfacet.
+							wi = - wo;
+							wh = vec3f( 0.0, 0.0, 1.0 );
+							isDeltaTransmission = true;
+							deltaTransmittance = fresnel.transmittance;
+							deltaProbability = 1.0 - fresnel.reflectProbability;
+
+						} else if ( surf.thinWall ) {
+
+							// model the double refraction as a single reflection flipped through the
+							// surface at the remapped thin wall roughness
+							let thinWallAlpha = vec2f( ${ thinWallTransmissionRoughnessFunc }( alphaB, surf.ior ) );
+							wh = ${ ggxDirectionFunc }( wo, thinWallAlpha, directionUV );
+							wi = - normalize( reflect( wo, wh ) );
+							wi = vec3f( wi.xy, - wi.z );
+
+						} else {
+
+							wi = refract( - wo, wh, surf.eta );
+
+							// "refract" returns zero on total internal reflection, so reflect instead and let "isDead" drop it
+							if ( dot( wi, wi ) == 0.0 ) {
+
+								wi = - normalize( reflect( wo, wh ) );
+
+							}
+
 						}
 
-					}
+						// the facet choice must agree with the resulting hemisphere - reflection above,
+						// transmission below. Mismatched samples are dropped since their loss is
+						// refunded by the energy compensation tables
+						isDead = doReflect != ( wi.z > 0.0 );
 
-					// the facet choice must agree with the resulting hemisphere - reflection above,
-					// transmission below. Mismatched samples are dropped since their loss is
-					// refunded by the energy compensation tables
-					isDead = doReflect != ( wi.z > 0.0 );
-
-				} else if ( lobeSample <= cdfTotal ) {
+					} else
+				` } if ( lobeSample <= cdfTotal ) {
 
 					// diffuse
 					// all diffuse BRDF variants share the EON sampling proposal
@@ -545,18 +553,20 @@ export class GLTFShadingModel extends ShadingModel {
 				}
 
 				let worldWi = normalize( surf.normalBasis * wi );
-				if ( isDeltaTransmission ) {
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					if ( isDeltaTransmission ) {
 
-					// Cycles represents a singular event with a large matching BSDF and PDF. Their
-					// ratio preserves throughput while forward MIS correctly gives the event full weight.
-					let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
-					result.color = ( 1.0 - surf.metalness ) * surf.transmission * transmissionTint *
-						deltaTransmittance * ${ SINGULAR_EVENT_SCALE };
-					result.direction = worldWi;
-					result.pdf = weights.transmission * deltaProbability * ${ SINGULAR_EVENT_SCALE };
-					result.isTransmissive = dot( worldWi, surf.faceNormal ) < 0.0;
+						// Cycles represents a singular event with a large matching BSDF and PDF. Their
+						// ratio preserves throughput while forward MIS correctly gives the event full weight.
+						let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
+						result.color = ( 1.0 - surf.metalness ) * surf.transmission * transmissionTint *
+							deltaTransmittance * ${ SINGULAR_EVENT_SCALE };
+						result.direction = worldWi;
+						result.pdf = weights.transmission * deltaProbability * ${ SINGULAR_EVENT_SCALE };
+						result.isTransmissive = dot( worldWi, surf.faceNormal ) < 0.0;
 
-				} else {
+					} else
+				` } {
 
 					// evaluate the shared eval / pdf function for the sampled direction so the sample
 					// and light-sampling paths can never disagree on color or pdf
@@ -608,12 +618,14 @@ export class GLTFShadingModel extends ShadingModel {
 
 					wh = normalize( wo + wi );
 
-				} else if ( surf.thinWall ) {
+				} else ${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					if ( surf.thinWall ) {
 
-					// thin wall transmission is modeled as a reflection flipped through the surface
-					wh = normalize( wo + vec3f( wi.xy, - wi.z ) );
+						// thin wall transmission is modeled as a reflection flipped through the surface
+						wh = normalize( wo + vec3f( wi.xy, - wi.z ) );
 
-				} else {
+					} else
+				` } {
 
 					wh = normalize( wi + wo * surf.eta );
 					wh *= sign( wh.z );
@@ -663,36 +675,38 @@ export class GLTFShadingModel extends ShadingModel {
 
 				}
 
-				// transmission
-				if ( weights.transmission > 0.0 ) {
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					// transmission
+					if ( weights.transmission > 0.0 ) {
 
-					// anisotropic roughness along tangent, bitangent
-					let alphaB = surf.roughness * surf.roughness;
-					let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
-					let alpha = vec2( alphaT, alphaB );
+						// anisotropic roughness along tangent, bitangent
+						let alphaB = surf.roughness * surf.roughness;
+						let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
+						let alpha = vec2( alphaT, alphaB );
 
-					// the glass lobe selects reflection or refraction by the facet fresnel so
-					// each side carries the corresponding share of the transmission pdf
-					let fresnelCosine = select( dot( wo, wh ), wo.z, surf.thinWall );
-					let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
+						// the glass lobe selects reflection or refraction by the facet fresnel so
+						// each side carries the corresponding share of the transmission pdf
+						let fresnelCosine = select( dot( wo, wh ), wo.z, surf.thinWall );
+						let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
 
-					if ( wi.z > 0.0 ) {
+						if ( wi.z > 0.0 ) {
 
-						result.pdf += weights.transmission * fresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
+							result.pdf += weights.transmission * fresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
 
-					} else if ( surf.thinWall ) {
+						} else if ( surf.thinWall ) {
 
-						// the flipped reflection shares the reflection pdf at the remapped roughness
-						let thinWallAlpha = vec2f( ${ thinWallTransmissionRoughnessFunc }( alphaB, surf.ior ) );
-						result.pdf += weights.transmission * ( 1.0 - fresnel.reflectProbability ) * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, thinWallAlpha );
+							// the flipped reflection shares the reflection pdf at the remapped roughness
+							let thinWallAlpha = vec2f( ${ thinWallTransmissionRoughnessFunc }( alphaB, surf.ior ) );
+							result.pdf += weights.transmission * ( 1.0 - fresnel.reflectProbability ) * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, thinWallAlpha );
 
-					} else {
+						} else {
 
-						result.pdf += weights.transmission * ( 1.0 - fresnel.reflectProbability ) * ${ ggxRefractionAdjustedPDFFunc }( wo, wi, wh, alpha, surf.eta );
+							result.pdf += weights.transmission * ( 1.0 - fresnel.reflectProbability ) * ${ ggxRefractionAdjustedPDFFunc }( wo, wi, wh, alpha, surf.eta );
+
+						}
 
 					}
-
-				}
+				` }
 
 				// diffuse
 				if ( weights.diffuse > 0.0 ) {
@@ -809,6 +823,12 @@ export class GLTFShadingModel extends ShadingModel {
 		if ( this.getField( material, 'anisotropy', 0.0 ) > 0.0 || material.anisotropyNode ) {
 
 			features.setUsed( 'ANISOTROPY' );
+
+		}
+
+		if ( this.getField( material, 'transmission', 0.0 ) > 0.0 || material.transmissionNode ) {
+
+			features.setUsed( 'TRANSMISSION' );
 
 		}
 
