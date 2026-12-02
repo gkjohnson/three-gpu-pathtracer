@@ -1,10 +1,10 @@
-import { StrictMode, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { StrictMode, Suspense, useEffect, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Canvas } from '@react-three/fiber';
 import { Backdrop, Center, Environment, OrbitControls, Resize, useGLTF } from '@react-three/drei';
 import { WebGPURenderer } from 'three/webgpu';
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
-import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
+import { useControls, folder } from 'leva';
 import { initUNetFromURL } from 'oidn-webgpu';
 import { Upscaler as UpscalerImpl } from '@pmndrs/upscaler';
 import { OIDNDenoiser, FSRUpscaler } from 'three-gpu-pathtracer/webgpu';
@@ -21,6 +21,24 @@ const denoiser = new OIDNDenoiser( {
 	auxWeightsUrl: new URL( './src/denoise/rt_hdr_alb_nrm.tza', import.meta.url ).toString(),
 } );
 const upscaler = new FSRUpscaler( { Upscaler: UpscalerImpl } );
+
+const { renderScale, frameBudget } = getScaledSettings();
+const levaParams = {
+	'Path Tracer': folder( {
+		enabled: true,
+		renderScale: { value: renderScale, min: 0.1, max: 1, step: 0.01 },
+		maxSamples: { value: 16, min: 1, max: 100, step: 1 },
+		dynamicLowRes: true,
+	} ),
+	'Denoise / Upscale': folder( {
+		denoise: true,
+		upscale: true,
+		sharpness: { value: 1, min: 0, max: 1, step: 0.01 },
+	} ),
+	'Backdrop': folder( {
+		color: '#3366aa',
+	} ),
+};
 
 // sets the worker class the path tracer from context builds the scene's BVHs with, so loading doesn't block
 // the page. React runs a child's layout effects before its parent's, so this is set before the first "setScene"
@@ -52,11 +70,13 @@ function BVHWorker( { worker } ) {
 function Headphones() {
 
 	const { scene } = useGLTF( MODEL_URL );
-	return <Center top>
-		<Resize scale={ 2 }>
-			<primitive object={ scene } />
-		</Resize>
-	</Center>;
+	return <group rotation-y={ 25 * Math.PI / 180 }>
+		<Center top>
+			<Resize scale={ 2 }>
+				<primitive object={ scene } />
+			</Resize>
+		</Center>
+	</group>;
 
 }
 
@@ -65,57 +85,26 @@ function Headphones() {
 function StudioBackdrop( { color } ) {
 
 	const pathTracer = usePathTracer();
-	const material = useRef();
 
 	useEffect( () => {
 
-		material.current.color.set( color );
 		pathTracer?.updateMaterials();
 
 	}, [ pathTracer, color ] );
 
-	return <Backdrop floor={ 1.5 } segments={ 32 } scale={ [ 12, 5, 4 ] } position={ [ 0, 0, - 1.5 ] }>
-		<meshPhysicalMaterial ref={ material } roughness={ 0.6 } />
+	return <Backdrop floor={ 1.5 } segments={ 32 } scale={ [ 12, 5, 4 ] } position={ [ 0, 0, - 2.5 ] }>
+		<meshPhysicalMaterial color={ color } roughness={ 0.6 } />
 	</Backdrop>;
 
 }
 
 function App() {
 
-	const [ params, setParams ] = useState( {
-		enabled: true,
-		maxSamples: 16,
-		denoise: true,
-		upscale: true,
-		sharpness: 1,
-		color: '#3366aa',
-		...getScaledSettings(),
-	} );
-
-	useEffect( () => {
-
-		const gui = new GUI();
-		const state = { ...params };
-		const update = () => setParams( { ...state } );
-		const pathTracingFolder = gui.addFolder( 'Path Tracer' );
-		pathTracingFolder.add( state, 'enabled' ).onChange( update );
-		pathTracingFolder.add( state, 'renderScale', 0.1, 1, 0.01 ).onChange( update );
-		pathTracingFolder.add( state, 'maxSamples', 1, 100, 1 ).onChange( update );
-
-		const postFolder = gui.addFolder( 'Denoise / Upscale' );
-		postFolder.add( state, 'denoise' ).onChange( update );
-		postFolder.add( state, 'upscale' ).onChange( update );
-		postFolder.add( state, 'sharpness', 0, 1, 0.01 ).onChange( update );
-
-		const backdropFolder = gui.addFolder( 'Backdrop' );
-		backdropFolder.addColor( state, 'color' ).onChange( update );
-		return () => gui.destroy();
-
-	}, [] ); // eslint-disable-line
+	const params = useControls( levaParams );
 
 	return (
 		<Canvas
-			camera={ { position: [ 3, 2.5, 5 ], fov: 40 } }
+			camera={ { position: [ 0, 1.4, 6 ], fov: 40 } }
 			gl={ async props => {
 
 				const renderer = new WebGPURenderer( { ...props, trackTimestamp: true } );
@@ -128,15 +117,17 @@ function App() {
 				<WebGPUPathTracer
 					enabled={ params.enabled }
 					maxSamples={ params.maxSamples }
+					dynamicLowRes={ params.dynamicLowRes }
 					renderScale={ params.renderScale }
-					frameBudget={ params.frameBudget }
+					frameBudget={ frameBudget }
 				>
 					<BVHWorker worker={ GenerateMeshBVHWorker } />
 					{ params.denoise && <Denoiser denoiser={ denoiser } /> }
 					{ params.upscale && <Upscaler upscaler={ upscaler } sharpness={ params.sharpness } /> }
 					<Headphones />
 					<StudioBackdrop color={ params.color } />
-					<Environment files={ ENV_URL } background={ true } />
+					<Environment files={ ENV_URL } environmentRotation={ [ 0, Math.PI / 4, 0 ] } />
+					<color attach="background" args={ [ '#111111' ] } />
 					<OrbitControls makeDefault enableDamping={ false } target={ [ 0, 0.8, 0 ] } />
 				</WebGPUPathTracer>
 			</Suspense>

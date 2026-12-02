@@ -58,6 +58,7 @@
     "eslint-plugin-import": "^2.32.0",
     "eslint-plugin-jsdoc": "^50.8.0",
     "jsdoc": "^4.0.5",
+    "leva": "^0.10.1",
     "mediabunny": "^1.50.9",
     "node-fetch": "^3.2.9",
     "oidn-webgpu": "^0.6.0",
