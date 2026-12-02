@@ -414,10 +414,12 @@ export class GLTFShadingModel extends ShadingModel {
 
 				// TODO: see if we can clean up these flags so they're not necessary
 				var isTransmissionLobe = false;
-				var isDeltaTransmission = false;
-				var deltaTransmittance = vec3f( 1.0 );
-				var deltaProbability = 1.0;
 				var isDead = false;
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					var isDeltaTransmission = false;
+					var deltaTransmittance = vec3f( 1.0 );
+					var deltaProbability = 1.0;
+				` }
 
 				// without clearcoat the lobe chain starts at the specular lobe, so the gated "else" chains onto its "if"
 				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
@@ -551,18 +553,20 @@ export class GLTFShadingModel extends ShadingModel {
 				}
 
 				let worldWi = normalize( surf.normalBasis * wi );
-				if ( isDeltaTransmission ) {
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					if ( isDeltaTransmission ) {
 
-					// Cycles represents a singular event with a large matching BSDF and PDF. Their
-					// ratio preserves throughput while forward MIS correctly gives the event full weight.
-					let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
-					result.color = ( 1.0 - surf.metalness ) * surf.transmission * transmissionTint *
-						deltaTransmittance * ${ SINGULAR_EVENT_SCALE };
-					result.direction = worldWi;
-					result.pdf = weights.transmission * deltaProbability * ${ SINGULAR_EVENT_SCALE };
-					result.isTransmissive = dot( worldWi, surf.faceNormal ) < 0.0;
+						// Cycles represents a singular event with a large matching BSDF and PDF. Their
+						// ratio preserves throughput while forward MIS correctly gives the event full weight.
+						let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
+						result.color = ( 1.0 - surf.metalness ) * surf.transmission * transmissionTint *
+							deltaTransmittance * ${ SINGULAR_EVENT_SCALE };
+						result.direction = worldWi;
+						result.pdf = weights.transmission * deltaProbability * ${ SINGULAR_EVENT_SCALE };
+						result.isTransmissive = dot( worldWi, surf.faceNormal ) < 0.0;
 
-				} else {
+					} else
+				` } {
 
 					// evaluate the shared eval / pdf function for the sampled direction so the sample
 					// and light-sampling paths can never disagree on color or pdf
@@ -614,12 +618,14 @@ export class GLTFShadingModel extends ShadingModel {
 
 					wh = normalize( wo + wi );
 
-				} else if ( surf.thinWall ) {
+				} else ${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					if ( surf.thinWall ) {
 
-					// thin wall transmission is modeled as a reflection flipped through the surface
-					wh = normalize( wo + vec3f( wi.xy, - wi.z ) );
+						// thin wall transmission is modeled as a reflection flipped through the surface
+						wh = normalize( wo + vec3f( wi.xy, - wi.z ) );
 
-				} else {
+					} else
+				` } {
 
 					wh = normalize( wi + wo * surf.eta );
 					wh *= sign( wh.z );

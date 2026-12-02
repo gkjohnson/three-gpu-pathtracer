@@ -289,14 +289,16 @@ export class MaterialKernel extends ComputeKernel {
 
 						// apply the hero wavelength to dispersive surfaces, folding the spectral weight
 						// into the throughput at the path's first dispersive interaction
-						let wavelength = abs( input.dispersionWavelength );
-						if ( ${ applyDispersionFn }( &surface, wavelength ) && input.dispersionWavelength < 0.0 ) {
+						${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+							let wavelength = abs( input.dispersionWavelength );
+							if ( ${ applyDispersionFn }( &surface, wavelength ) && input.dispersionWavelength < 0.0 ) {
 
-							rayDataStorage[ index ].dispersionWavelength = wavelength;
-							throughputColor *= ${ dispersionColorWeightFunc }( wavelength );
-							rayDataStorage[ index ].throughputColor = throughputColor;
+								rayDataStorage[ index ].dispersionWavelength = wavelength;
+								throughputColor *= ${ dispersionColorWeightFunc }( wavelength );
+								rayDataStorage[ index ].throughputColor = throughputColor;
 
-						}
+							}
+						` }
 
 						// emission, resolved by LogicKernel
 						emission = surface.emission * input.emissionWeight;

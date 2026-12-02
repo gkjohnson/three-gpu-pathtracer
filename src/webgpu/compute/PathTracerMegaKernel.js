@@ -215,7 +215,9 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				var traceOrigin = ray.origin;
 
 				// negative until the first dispersive hit applies its weight
-				var dispersionWavelength = - ${ sampleDispersionWavelengthFunc }( ${ rand1 }( ${ RNG_INDEX_DISPERSION_WAVELENGTH } ) );
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					var dispersionWavelength = - ${ sampleDispersionWavelengthFunc }( ${ rand1 }( ${ RNG_INDEX_DISPERSION_WAVELENGTH } ) );
+				` }
 
 				// scatter events in subsurface walks and fog, counted apart from bounces
 				var subsurfaceBounces = 0u;
@@ -551,13 +553,15 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						}
 
 						// dispersion, with the hero wavelength's weight applied at the first dispersive hit
-						let wavelength = abs( dispersionWavelength );
-						if ( ${ applyDispersionFn }( &surface, wavelength ) && dispersionWavelength < 0.0 ) {
+						${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+							let wavelength = abs( dispersionWavelength );
+							if ( ${ applyDispersionFn }( &surface, wavelength ) && dispersionWavelength < 0.0 ) {
 
-							dispersionWavelength = wavelength;
-							throughputColor *= ${ dispersionColorWeightFunc }( wavelength );
+								dispersionWavelength = wavelength;
+								throughputColor *= ${ dispersionColorWeightFunc }( wavelength );
 
-						}
+							}
+						` }
 
 						// emission, gathered below
 						emission = surface.emission * emissionWeight;

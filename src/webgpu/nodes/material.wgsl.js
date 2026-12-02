@@ -291,6 +291,9 @@ export const getSurfaceRecordFunc = ( {
 				surf.transmission *= texColor.r;
 
 			}
+
+			surf.thinWall = material.thinWall == 1;
+			surf.dispersion = material.dispersion;
 		` }
 
 		${ ifFeature( 'CLEARCOAT' )/* wgsl */`
@@ -441,8 +444,6 @@ export const getSurfaceRecordFunc = ( {
 		surf.roughness = roughness;
 
 		surf.ior = material.ior;
-		surf.thinWall = material.thinWall == 1;
-		surf.dispersion = material.dispersion;
 
 		surf.specularColor = specularColor;
 		surf.specularIntensity = specularIntensity;
