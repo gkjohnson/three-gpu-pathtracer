@@ -1,3 +1,5 @@
+// Copied from 3DTilesRendererJS:
+// https://github.com/NASA-AMMOS/3DTilesRendererJS/blob/master/src/r3f/utilities/useApplyRefs.js
 import { useEffect } from 'react';
 
 // assign a give target to the set of refs

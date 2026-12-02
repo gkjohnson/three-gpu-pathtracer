@@ -1,3 +1,5 @@
+// Copied from 3DTilesRendererJS:
+// https://github.com/NASA-AMMOS/3DTilesRendererJS/blob/master/src/r3f/utilities/useObjectDep.js
 import { useRef } from 'react';
 
 // checks if the first level of object key-values are equal
