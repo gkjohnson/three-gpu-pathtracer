@@ -36,7 +36,6 @@ declare module 'three' {
 	export interface SpotLight {
 
 		radius?: number;
-		iesMap?: Texture | null;
 
 	}
 
