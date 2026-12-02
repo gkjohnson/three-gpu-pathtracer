@@ -9,7 +9,6 @@ declare module 'three' {
 	export interface Material {
 
 		matte?: boolean;
-		castShadow?: boolean;
 
 	}
 

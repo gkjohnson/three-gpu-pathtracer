@@ -26,12 +26,6 @@ declare module 'three/src/materials/MeshStandardMaterial' {
 		 * Used by `WebGPUPathTracer` from `three-gpu-pathtracer/webgpu`.
 		 */
 		matte: boolean;
-		/**
-		 * Whether the object should cast a shadow.
-		 *
-		 * Used by `WebGPUPathTracer` from `three-gpu-pathtracer/webgpu`.
-		 */
-		castShadow: boolean;
 
 	}
 

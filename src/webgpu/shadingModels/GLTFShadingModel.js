@@ -1023,11 +1023,10 @@ export class GLTFShadingModel extends ShadingModel {
 
 			// alphaMap - offset 48
 			intArray[ index ++ ] = this.getTextureDescriptor( m, 'alphaMap' );
-			intArray[ index ++ ] = Number( this.getField( m, 'castShadow', true ) ); // shadow
 			floatArray[ index ++ ] = m.opacity;
 			floatArray[ index ++ ] = m.alphaTest;
 
-			// side & matte - offset 52. Volumes are entered and left through both faces
+			// side - offset 51. Volumes are entered and left through both faces
 			if ( this.isVolumeMaterial( m ) ) {
 
 				floatArray[ index ++ ] = 0;
@@ -1050,9 +1049,10 @@ export class GLTFShadingModel extends ShadingModel {
 
 			}
 
+			// matte - offset 52
 			intArray[ index ++ ] = Number( this.getField( m, 'matte', false ) ); // matte
 			floatArray[ index ++ ] = this.getField( m, 'sheen', 0.0 );
-			index ++; // vec3 alignment requirements
+			index += 2; // vec3 alignment requirements
 
 			// sheenColor - offset 56
 			if ( 'sheenColor' in m ) {
