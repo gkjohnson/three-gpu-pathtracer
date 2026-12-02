@@ -6,11 +6,11 @@ function uuidSort( a, b ) {
 
 }
 
-// we must hash the texture to determine uniqueness using the encoding, as well, because the
-// when rendering each texture to the texture array they must have a consistent color space.
+// textures are unique by their image, its version and their color space, since each color space can be written to the
+// texture atlas differently
 export function getTextureHash( t ) {
 
-	return `${ t.source.uuid }:${ t.colorSpace }`;
+	return `${ t.source.uuid }:${ t.source.version }:${ t.colorSpace }`;
 
 }
 

@@ -16,15 +16,10 @@ import {
 } from 'three/webgpu';
 import { texture, vec4, sRGBTransferOETF } from 'three/tsl';
 import { sampleTexelFunc, getTextureSizeFunc } from './nodes/utils.wgsl.js';
+import { getTextureHash } from '../core/utils/sceneUpdateUtils.js';
 
 const _prevClearColor = new Color();
 const _prevMatrix = new Matrix3();
-
-function getTextureHash( texture ) {
-
-	return `${ texture.source.uuid }:${ texture.source.version }`;
-
-}
 
 // TODO: consider adding a "waste map"
 // TODO: consider using "best fit"
