@@ -14,7 +14,7 @@ export const DenoiserContext = createContext( null );
  * @component
  * @param {Object} props
  * @param {OIDNDenoiser} props.denoiser - The denoiser instance to attach.
- * @param {ReactNode} [props.children]
+ * @param {ReactNode} [props.children] - Children rendered with access to the denoiser context.
  */
 export function Denoiser( props ) {
 

@@ -10,7 +10,8 @@ import { useApplyRefs } from '../utilities/useApplyRefs.js';
 export const WebGPUPathTracerContext = createContext( null );
 
 /**
- * Returns the nearest parent WebGPUPathTracer instance, or null if there is none. Use it to
+ * Returns the path tracer of the nearest parent WebGPUPathTracer component, an instance of the
+ * WebGPUPathTracer class from "three-gpu-pathtracer/webgpu", or null if there is none. Use it to
  * notify the path tracer of scene changes with `setScene`, `updateMaterials`, `updateTransforms`,
  * `updateLights`, `updateEnvironment`, or `reset`.
  * @returns {WebGPUPathTracerImpl|null}

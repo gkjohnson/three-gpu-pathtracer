@@ -14,7 +14,7 @@ export const UpscalerContext = createContext( null );
  * @component
  * @param {Object} props
  * @param {FSRUpscaler} props.upscaler - The upscaler instance to attach.
- * @param {ReactNode} [props.children]
+ * @param {ReactNode} [props.children] - Children rendered with access to the upscaler context.
  */
 export function Upscaler( props ) {
 
