@@ -272,6 +272,16 @@ class TextureCache {
  * - Texture bias, gradients and explicit levels are ignored. 3D, cube and array textures count against the kernels'
  *   texture bindings.
  * - Every unique graph is compiled into the kernels, so scenes with many graphs take longer to compile.
+ *
+ * @note These fields on three.js objects are read in addition to their own:
+ * - `Object3D.visibleToShadowRays`: set to false so the object casts no shadows from sampled lights.
+ * - `Material.matte`: renders the object transparent against the rest of the scene, for compositing.
+ * - `MeshPhysicalMaterial.scatterStrength`, `multiscatterColor` and `scatterAnisotropy`: volume scattering inside
+ *   transmissive materials, following the proposed "KHR_materials_scatter" glTF extension.
+ * - `Light.visibleToCameraRays`: whether camera rays see the light's surface.
+ * - `SpotLight.radius`: the size of the light, for soft shadows.
+ * - `SpotLight.iesMap`: an IES profile shaping the light.
+ * - `RectAreaLight.isCircular`: makes the light a disk inscribed in its rectangle.
  */
 export class WebGPUPathTracer extends EventDispatcher {
 
