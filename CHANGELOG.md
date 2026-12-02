@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: Support for render target textures as the scene's environment, copied on "updateEnvironment".
 - WebGPUPathTracer: "finished" in the sample counts, the share of pixels done sampling, which "complete" waits on.
 - WebGPUPathTracer: Node materials' TSL graphs, including MaterialX materials, are path traced, with their textures sampled from the texture atlas. See the "WebGPUPathTracer" docs for the limitations.
+- React Three Fiber components from "three-gpu-pathtracer/r3f": "WebGPUPathTracer", which renders the fiber scene and takes the path tracer's settings and events as props, "Denoiser" and "Upscaler", which attach a denoiser or upscaler instance the app owns, and the "usePathTracer" hook.
 
 ### Changed
 - WebGPUPathTracer: "setScene" returns a promise that resolves once the scene renders, since three-mesh-bvh writes the scene data asynchronously. Rendering pauses on the last frame until then. It builds the mesh BVHs in the workers set with "setBVHWorker", replacing "setSceneAsync".
@@ -68,6 +69,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: Anisotropic materials losing energy and rendering darker as "anisotropy" increases.
 - WebGPUPathTracer: An error thrown when it's disposed right after being created, such as in React's StrictMode.
 - WebGPUPathTracer: Dark colors in sRGB textures banding, since the texture atlas stored them decoded to linear in 8 bits.
+- WebGPUPathTracer: Calling "updateMaterials" while "setScene" is building hiding every object in the new scene.
 
 ## [0.0.28] - 2026.11.02
 ### Added
