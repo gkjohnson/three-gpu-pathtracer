@@ -1,4 +1,4 @@
-import { wgslFn } from 'three/tsl';
+import { wgslFn, sRGBTransferEOTF, expression } from 'three/tsl';
 import { scatterRecordStruct } from './structs.wgsl.js';
 import { wgslTagFn, contextProxy } from 'three-mesh-bvh/webgpu';
 
@@ -325,21 +325,24 @@ export const getTextureSizeFunc = ( textureInfo, name = 'getTextureSize' ) => wg
 
 	fn ${ name }( packed: i32 ) -> vec2f {
 
-		let info = textureLoad( ${ textureInfo }, vec2i( packed & 0x7FFFFF, 0 ), 0 );
+		let info = textureLoad( ${ textureInfo }, vec2i( packed & 0x3FFFFF, 0 ), 0 );
 		return vec2f( vec2u( info.y & 0xFFFFu, info.y >> 16u ) );
 
 	}
 `;
 
 // Builds sampleTexel, sampling a texture from the atlas with its "*Map" descriptor
+// TODO: reference "sRGBTransferEOTF" by name once three-mesh-bvh supports layout TSL functions in templates
+// (gkjohnson/three-mesh-bvh#1031)
 export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => wgslTagFn/* wgsl */ `
 
 	fn ${ name }( uv: vec2f, packed: i32, lod: f32 ) -> vec4f {
 
-		let texIndex = packed & 0x7FFFFF;
-		let wrapS    = ( packed >> 26 ) & 0x3;
-		let wrapT    = ( packed >> 28 ) & 0x3;
-		let nearest  = ( packed >> 30 ) & 0x1;
+		let texIndex = packed & 0x3FFFFF;
+		let wrapS    = ( packed >> 25 ) & 0x3;
+		let wrapT    = ( packed >> 27 ) & 0x3;
+		let nearest  = ( packed >> 29 ) & 0x1;
+		let srgb     = ( packed >> 30 ) & 0x1;
 
 		// look up the texture's rect and page within the atlas
 		let info   = textureLoad( ${ textureInfo }, vec2i( texIndex, 0 ), 0 );
@@ -356,7 +359,14 @@ export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => w
 		if ( nearest == 1 ) {
 
 			let tileTexel = clamp( vec2i( wrappedUv * size ), vec2i( 0 ), vec2i( size ) - vec2i( 1 ) );
-			return textureLoad( ${ atlas }, vec2i( offset ) + tileTexel, page, 0 );
+			var texel = textureLoad( ${ atlas }, vec2i( offset ) + tileTexel, page, 0 );
+			if ( srgb == 1 ) {
+
+				texel = vec4f( ${ sRGBTransferEOTF( expression( 'texel.rgb', 'vec3' ) ) }, texel.a );
+
+			}
+
+			return texel;
 
 		} else {
 
@@ -375,10 +385,18 @@ export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => w
 			let y1 = ${ wrapTexelIndexFunc }( base.y + 1, intSize.y, wrapT );
 
 			let tile = vec2i( offset );
-			let c00 = textureLoad( ${ atlas }, tile + vec2i( x0, y0 ), page, 0 );
-			let c10 = textureLoad( ${ atlas }, tile + vec2i( x1, y0 ), page, 0 );
-			let c01 = textureLoad( ${ atlas }, tile + vec2i( x0, y1 ), page, 0 );
-			let c11 = textureLoad( ${ atlas }, tile + vec2i( x1, y1 ), page, 0 );
+			var c00 = textureLoad( ${ atlas }, tile + vec2i( x0, y0 ), page, 0 );
+			var c10 = textureLoad( ${ atlas }, tile + vec2i( x1, y0 ), page, 0 );
+			var c01 = textureLoad( ${ atlas }, tile + vec2i( x0, y1 ), page, 0 );
+			var c11 = textureLoad( ${ atlas }, tile + vec2i( x1, y1 ), page, 0 );
+			if ( srgb == 1 ) {
+
+				c00 = vec4f( ${ sRGBTransferEOTF( expression( 'c00.rgb', 'vec3' ) ) }, c00.a );
+				c10 = vec4f( ${ sRGBTransferEOTF( expression( 'c10.rgb', 'vec3' ) ) }, c10.a );
+				c01 = vec4f( ${ sRGBTransferEOTF( expression( 'c01.rgb', 'vec3' ) ) }, c01.a );
+				c11 = vec4f( ${ sRGBTransferEOTF( expression( 'c11.rgb', 'vec3' ) ) }, c11.a );
+
+			}
 
 			return mix(
 				mix( c00, c10, f.x ),

@@ -87,7 +87,7 @@ const getGraphUv1 = wgslTagFn/* wgsl */`
 	fn getGraphUv1() -> vec2f {
 
 		${ [ graphGlobals ] }
-		return ${ getUvFromChannel }( graphVertexData, 1 << 23 );
+		return ${ getUvFromChannel }( graphVertexData, 1 << 22 );
 
 	}
 `;

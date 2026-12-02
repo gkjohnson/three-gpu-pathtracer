@@ -1,5 +1,6 @@
 import {
 	MeshBasicMaterial,
+	MeshBasicNodeMaterial,
 	RenderTarget,
 	NoToneMapping,
 	QuadMesh,
@@ -7,20 +8,18 @@ import {
 	Color,
 	Matrix3,
 	DataTexture,
+	Texture,
 	RGBAIntegerFormat,
 	UnsignedIntType,
+	SRGBColorSpace,
+	NoColorSpace,
 } from 'three/webgpu';
-import { texture } from 'three/tsl';
+import { texture, vec4, sRGBTransferOETF } from 'three/tsl';
 import { sampleTexelFunc, getTextureSizeFunc } from './nodes/utils.wgsl.js';
+import { getTextureHash } from '../core/utils/sceneUpdateUtils.js';
 
 const _prevClearColor = new Color();
 const _prevMatrix = new Matrix3();
-
-function getTextureHash( texture ) {
-
-	return `${ texture.source.uuid }:${ texture.source.version }`;
-
-}
 
 // TODO: consider adding a "waste map"
 // TODO: consider using "best fit"
@@ -233,6 +232,12 @@ export class AtlasTexture {
 		this.quadMesh = new QuadMesh( new MeshBasicMaterial() );
 		this.quadMesh.material.blending = NoBlending;
 
+		// draws sRGB render target textures, which their format decodes, encoded back to sRGB
+		this.srgbMap = texture( new Texture() );
+		this.srgbQuadMesh = new QuadMesh( new MeshBasicNodeMaterial() );
+		this.srgbQuadMesh.material.blending = NoBlending;
+		this.srgbQuadMesh.material.colorNode = vec4( sRGBTransferOETF( this.srgbMap.rgb ), this.srgbMap.a );
+
 	}
 
 	setTextures( renderer, textures ) {
@@ -306,6 +311,7 @@ export class AtlasTexture {
 		this.renderTarget.dispose();
 		this.textureInfo.dispose();
 		this.quadMesh.material.dispose();
+		this.srgbQuadMesh.material.dispose();
 
 	}
 
@@ -424,7 +430,7 @@ export class AtlasTexture {
 
 	_renderTextures( renderer, textures, placements ) {
 
-		const { quadMesh, renderTarget, width, height } = this;
+		const { quadMesh, srgbQuadMesh, srgbMap, renderTarget, width, height } = this;
 
 		// Save previous renderer state
 		const prevRenderTarget = renderer.getRenderTarget();
@@ -468,8 +474,17 @@ export class AtlasTexture {
 				texture.matrix.identity();
 				texture.matrixAutoUpdate = false;
 
-				quadMesh.material.map = texture;
-				quadMesh.render( renderer );
+				if ( texture.colorSpace === SRGBColorSpace ) {
+
+					srgbMap.value = texture;
+					srgbQuadMesh.render( renderer );
+
+				} else {
+
+					quadMesh.material.map = texture;
+					quadMesh.render( renderer );
+
+				}
 
 				texture.matrixAutoUpdate = prevAutoUpdate;
 				texture.matrix.copy( _prevMatrix );
@@ -480,6 +495,11 @@ export class AtlasTexture {
 				const clone = texture.clone();
 				clone.matrixAutoUpdate = false;
 				clone.matrix.identity();
+				if ( clone.colorSpace === SRGBColorSpace ) {
+
+					clone.colorSpace = NoColorSpace;
+
+				}
 
 				quadMesh.material.map = clone;
 				quadMesh.render( renderer );
@@ -494,6 +514,7 @@ export class AtlasTexture {
 		renderTarget.viewport.set( 0, 0, width, height );
 		renderTarget.scissor.set( 0, 0, width, height );
 		quadMesh.material.map = null;
+		srgbMap.value = null;
 		renderer.setClearColor( _prevClearColor, prevClearAlpha );
 		renderer.setScissorTest( prevScissorTest );
 		renderer.autoClear = prevAutoClear;
