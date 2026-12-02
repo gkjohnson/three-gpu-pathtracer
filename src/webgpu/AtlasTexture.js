@@ -237,8 +237,7 @@ export class AtlasTexture {
 		this.quadMesh = new QuadMesh( new MeshBasicMaterial() );
 		this.quadMesh.material.blending = NoBlending;
 
-		// sRGB textures are stored encoded for "sampleTexel" to decode, keeping the darkest levels in 8 bits. Render
-		// target textures can only be drawn as they are, decoded by their sRGB format, so this encodes them again
+		// draws sRGB render target textures, which their format decodes, encoded back to sRGB
 		this.srgbMap = texture( new Texture() );
 		this.srgbQuadMesh = new QuadMesh( new MeshBasicNodeMaterial() );
 		this.srgbQuadMesh.material.blending = NoBlending;
@@ -497,7 +496,7 @@ export class AtlasTexture {
 
 			} else {
 
-				// Clone the source so we get an independent texture handle, copying sRGB values without decoding them
+				// Clone the source so we get an independent texture handle
 				const clone = texture.clone();
 				clone.matrixAutoUpdate = false;
 				clone.matrix.identity();

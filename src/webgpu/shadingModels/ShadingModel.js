@@ -377,7 +377,6 @@ export class ShadingModel {
 	 */
 	getAtlasDescriptor( texture ) {
 
-		// the sign bit is left unused so descriptors are never negative, and only -1 means no texture
 		const idx = this.texturesMap.get( getTextureHash( texture ) );	// 22 bits
 		const channel = texture.channel & 7;							// 3 bits
 		const wrapS = encodeTextureWrap( texture.wrapS );				// 2 bits

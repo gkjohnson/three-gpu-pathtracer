@@ -332,6 +332,8 @@ export const getTextureSizeFunc = ( textureInfo, name = 'getTextureSize' ) => wg
 `;
 
 // Builds sampleTexel, sampling a texture from the atlas with its "*Map" descriptor
+// TODO: reference "sRGBTransferEOTF" by name once three-mesh-bvh supports layout TSL functions in templates
+// (gkjohnson/three-mesh-bvh#1031)
 export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => wgslTagFn/* wgsl */ `
 
 	fn ${ name }( uv: vec2f, packed: i32, lod: f32 ) -> vec4f {

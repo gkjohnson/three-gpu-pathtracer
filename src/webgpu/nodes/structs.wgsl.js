@@ -43,7 +43,7 @@ export const transmissionFresnelStruct = new StructTypeNode( {
 // bits 27-28: wrapT setting
 // bit 29: filter setting
 // bit 30: sRGB encoded
-// bit 31: unused, so only -1 is negative, meaning no texture
+// bit 31: unused
 export const materialStruct = new StructTypeNode( {
 	// offset 0
 	color: 'vec3',
