@@ -832,6 +832,13 @@ export class GLTFShadingModel extends ShadingModel {
 
 		}
 
+		// a superset of "isSubsurfaceMaterial", which also needs a scattering color and extinction
+		if ( this.getField( material, 'scatterStrength', 0.0 ) > 0.0 ) {
+
+			features.setUsed( 'SUBSURFACE' );
+
+		}
+
 	}
 
 	// the emissive color and intensity, ignoring the emissive map. Fog boundaries don't emit
