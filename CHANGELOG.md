@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: The megakernel indexes each pixel's random sequence by its own sample count, as the wavefront does.
 - WebGPUPathTracer: The megakernel measures its sample counts on the GPU, as the wavefront does.
 - WebGPUPathTracer: Random samples only compute the Sobol dimensions they use, so the megakernel renders up to 5% faster.
-- WebGPUPathTracer: The fog, clearcoat, sheen, iridescence and anisotropy code is only compiled into the kernels when a material uses it, so scenes without them render faster.
+- WebGPUPathTracer: The fog, clearcoat, sheen, iridescence, anisotropy and transmission code, including thin walls and dispersion, is only compiled into the kernels when a material uses it, so scenes without them render faster.
 - WebGPUPathTracer: The wavefront path tracer sorts its paths by material graph before shading, so scenes with many graphs render up to 1.7x faster.
 - WebGPUPathTracer: Dispersion samples its wavelengths over 380 to 780 nm in proportion to their visible brightness, as Cycles does, reducing color noise.
 - WebGPUPathTracer: "dispose" no longer disposes the attached denoiser and upscaler.
