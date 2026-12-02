@@ -26,7 +26,9 @@ export function usePathTracer() {
  * properties of the path tracer instance, such as `maxBounces`, `maxSamples` or `renderScale`, can
  * be set as props, and its events registered with `onComplete` and `onProgress`. Camera changes
  * restart the render automatically. Scene changes are not tracked: call the update functions on
- * the instance from `usePathTracer` after adding, moving, or restyling objects.
+ * the instance from `usePathTracer` after adding, moving, or restyling objects. The scene is
+ * rasterized while the kernels compile, and with `dynamicLowRes` set to false the render fades in
+ * over the rasterized scene.
  * @component
  * @param {Object} props
  * @param {boolean} [props.enabled=true] - If false, the scene is rasterized normally instead.
@@ -83,6 +85,14 @@ export const WebGPUPathTracer = forwardRef( function WebGPUPathTracer( props, re
 				pathTracer.updateCamera();
 				cameraState.matrixWorld.copy( camera.matrixWorld );
 				cameraState.projectionMatrix.copy( camera.projectionMatrix );
+
+			}
+
+			// rasterize the scene underneath until the render covers it: while the kernels compile, and while the
+			// render fades in without the low resolution preview
+			if ( pathTracer.fadeState < 1 && ( ! pathTracer.dynamicLowRes || pathTracer.compiling ) ) {
+
+				state.gl.render( state.scene, state.camera );
 
 			}
 
