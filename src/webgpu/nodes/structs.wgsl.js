@@ -37,12 +37,13 @@ export const transmissionFresnelStruct = new StructTypeNode( {
 }, 'TransmissionFresnel' );
 
 // NOTE: all "*Map" fields are bit-packed integers of texture index & settings:
-// bits 0-22: texture index
-// bits 23-25: uv channel
-// bits 26-27: wrapS setting
-// bits 28-29: wrapT setting
-// bit 30: filter setting
-// bit 31: negative bit used for indicating unused texture
+// bits 0-21: texture index
+// bits 22-24: uv channel
+// bits 25-26: wrapS setting
+// bits 27-28: wrapT setting
+// bit 29: filter setting
+// bit 30: sRGB encoded
+// bit 31: unused
 export const materialStruct = new StructTypeNode( {
 	// offset 0
 	color: 'vec3',
@@ -221,6 +222,7 @@ export const surfaceRecordStruct = new StructTypeNode( {
 	diffuseRoughness: 'f32',
 	metalness: 'f32',
 	anisotropy: 'f32',
+	anisotropyVector: 'vec2f',
 	color: 'vec3f',
 	emission: 'vec3f',
 	opacity: 'f32',

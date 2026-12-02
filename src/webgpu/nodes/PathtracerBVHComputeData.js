@@ -1,10 +1,10 @@
+/** @import { Box3, Mesh } from 'three/webgpu' */
 import { BufferAttribute, BufferGeometry, StructTypeNode, Vector4, SkinnedMesh, Matrix3, Matrix4, Raycaster, Triangle, Vector3, MeshBasicMaterial, DoubleSide } from 'three/webgpu';
 import { BVHComputeData, intersectRayTriangle, bvhNodeBoundsStruct, bvhNodeStruct, rayStruct, wgslTagFn, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { float, uint } from 'three/tsl';
 import { SkinnedMeshBVH, MeshBVH, SAH, NOT_INTERSECTED, INTERSECTED, STOP_TRAVERSAL, OrientedBox } from 'three-mesh-bvh';
 import { getFogShadowDistanceFn } from './medium.wgsl.js';
 import { ifFeature } from './features.js';
-/** @import { Box3, Mesh } from 'three/webgpu' */
 
 const _colorVec = new Vector4();
 const _instanceMatrix = /* @__PURE__ */ new Matrix4();
@@ -260,8 +260,8 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		fns.getUvFromChannel = wgslTagFn/* wgsl */`
 			fn getUvFromChannel( vertexData: ${ structs.attributes }, packed: i32 ) -> vec2f {
 
-				// the uv channel is packed into bits 23-25 of the "*Map" descriptor
-				let channel = u32( ( packed >> 23 ) & 0x7 );
+				// the uv channel is packed into bits 22-24 of the "*Map" descriptor
+				let channel = u32( ( packed >> 22 ) & 0x7 );
 				switch ( channel ) {
 
 					${ cases.join( '\n' ) }

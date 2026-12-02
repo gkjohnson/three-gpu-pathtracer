@@ -161,6 +161,8 @@ export const getSurfaceRecordFunc = ( {
 		let side = hit.side;
 		let faceNormal = hit.normal;
 
+		var surf: ${ surfaceRecordStruct };
+
 		// "faceNormal" is provided on the hit side so flip it back to the geometric side
 		var normal = faceNormal * side;
 		if ( material.flatShading == 0 ) {
@@ -230,10 +232,6 @@ export const getSurfaceRecordFunc = ( {
 
 		normal *= side;
 
-		normal = ${ ensureValidViewNormal }( normal, faceNormal, view );
-
-		normal = ${ ensureValidReflectionNormal }( normal, faceNormal, view );
-
 		// the object and vertex colors tint the material's color, applied after the material graphs
 		var albedo = vec4( material.color, material.opacity );
 		var tint = objectColor;
@@ -293,93 +291,98 @@ export const getSurfaceRecordFunc = ( {
 
 		}
 
-		var clearcoat = material.clearcoat;
-		if ( material.clearcoatMap != -1 ) {
+		${ ifFeature( 'CLEARCOAT' )/* wgsl */`
+			surf.clearcoat = material.clearcoat;
+			if ( material.clearcoatMap != -1 ) {
 
-			let uvPrime = material.clearcoatMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.clearcoatMap ), 1 );
-			let texColor = ${ sampleTexel }( uvPrime.xy,material.clearcoatMap, 0 );
-			clearcoat *= texColor.r;
-
-		}
-
-		var clearcoatRoughness = material.clearcoatRoughness;
-		if ( material.clearcoatRoughnessMap != -1 ) {
-
-			let uvPrime = material.clearcoatRoughnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.clearcoatRoughnessMap ), 1 );
-			let texColor = ${ sampleTexel }( uvPrime.xy,material.clearcoatRoughnessMap, 0 );
-			clearcoatRoughness *= texColor.g;
-
-		}
-
-		var clearcoatNormal = baseNormal;
-		if ( material.clearcoatNormalMap != -1 ) {
-
-			// some provided tangents can be malformed (0, 0, 0) causing the normal to be degenerate
-			// resulting in NaNs and slow path tracing.
-			if ( length( vertexData.tangent.xyz ) > 0.0 && vertexData.tangent.w != 0.0 ) {
-
-				// TODO: consider re-orthonormalizing against the normal here since attribute
-				// interpolation could result in drift.
-				let tangent = normalize( vertexData.tangent.xyz );
-				let bitangent = normalize( cross( baseNormal, tangent ) * vertexData.tangent.w );
-				let vTBN = mat3x3f( tangent, bitangent, baseNormal );
-
-				let uvPrime = material.clearcoatNormalMapTransform * vec3( ${ getUvFromChannel }( vertexData,material.clearcoatNormalMap ), 1.0 );
-				var texNormal = ${ sampleTexel }( uvPrime.xy,material.clearcoatNormalMap, 0 ).xyz;
-				texNormal = texNormal * 2.0 - 1.0;
-				texNormal = texNormal * vec3f( material.clearcoatNormalScale, 1.0 );
-				clearcoatNormal = normalize( vTBN * texNormal );
+				let uvPrime = material.clearcoatMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.clearcoatMap ), 1 );
+				let texColor = ${ sampleTexel }( uvPrime.xy,material.clearcoatMap, 0 );
+				surf.clearcoat *= texColor.r;
 
 			}
 
-		}
+			surf.clearcoatRoughness = material.clearcoatRoughness;
+			if ( material.clearcoatRoughnessMap != -1 ) {
 
-		clearcoatNormal *= side;
+				let uvPrime = material.clearcoatRoughnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.clearcoatRoughnessMap ), 1 );
+				let texColor = ${ sampleTexel }( uvPrime.xy,material.clearcoatRoughnessMap, 0 );
+				surf.clearcoatRoughness *= texColor.g;
 
-		clearcoatNormal = ${ ensureValidViewNormal }( clearcoatNormal, faceNormal, view );
+			}
 
-		clearcoatNormal = ${ ensureValidReflectionNormal }( clearcoatNormal, faceNormal, view );
+			var clearcoatNormal = baseNormal;
+			if ( material.clearcoatNormalMap != -1 ) {
 
-		var sheenColor = material.sheenColor;
-		if ( material.sheenColorMap != -1 ) {
+				// some provided tangents can be malformed (0, 0, 0) causing the normal to be degenerate
+				// resulting in NaNs and slow path tracing.
+				if ( length( vertexData.tangent.xyz ) > 0.0 && vertexData.tangent.w != 0.0 ) {
 
-			let uvPrime = material.sheenColorMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.sheenColorMap ), 1 );
-			let texColor = ${ sampleTexel }( uvPrime.xy,material.sheenColorMap, 0 );
-			sheenColor *= texColor.rgb;
+					// TODO: consider re-orthonormalizing against the normal here since attribute
+					// interpolation could result in drift.
+					let tangent = normalize( vertexData.tangent.xyz );
+					let bitangent = normalize( cross( baseNormal, tangent ) * vertexData.tangent.w );
+					let vTBN = mat3x3f( tangent, bitangent, baseNormal );
 
-		}
+					let uvPrime = material.clearcoatNormalMapTransform * vec3( ${ getUvFromChannel }( vertexData,material.clearcoatNormalMap ), 1.0 );
+					var texNormal = ${ sampleTexel }( uvPrime.xy,material.clearcoatNormalMap, 0 ).xyz;
+					texNormal = texNormal * 2.0 - 1.0;
+					texNormal = texNormal * vec3f( material.clearcoatNormalScale, 1.0 );
+					clearcoatNormal = normalize( vTBN * texNormal );
 
-		var sheenRoughness = material.sheenRoughness;
-		if ( material.sheenRoughnessMap != -1 ) {
+				}
 
-			let uvPrime = material.sheenRoughnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.sheenRoughnessMap ), 1 );
-			let texColor = ${ sampleTexel }( uvPrime.xy,material.sheenRoughnessMap, 0 );
-			sheenRoughness *= texColor.a;
+			}
 
-		}
+			surf.clearcoatNormal = clearcoatNormal * side;
+		` }
 
-		var iridescence = material.iridescence;
-		if ( material.iridescenceMap != -1 ) {
+		${ ifFeature( 'SHEEN' )/* wgsl */`
+			surf.sheen = material.sheen;
+			surf.sheenColor = material.sheenColor;
+			if ( material.sheenColorMap != -1 ) {
 
-			let uvPrime = material.iridescenceMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.iridescenceMap ), 1 );
-			let texColor = ${ sampleTexel }( uvPrime.xy,material.iridescenceMap, 0 );
-			iridescence *= texColor.r;
+				let uvPrime = material.sheenColorMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.sheenColorMap ), 1 );
+				let texColor = ${ sampleTexel }( uvPrime.xy,material.sheenColorMap, 0 );
+				surf.sheenColor *= texColor.rgb;
 
-		}
+			}
 
-		var iridescenceThickness = material.iridescenceThicknessMaximum;
-		if ( material.iridescenceThicknessMap != -1 ) {
+			surf.sheenRoughness = material.sheenRoughness;
+			if ( material.sheenRoughnessMap != -1 ) {
 
-			let uvPrime = material.iridescenceThicknessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.iridescenceThicknessMap ), 1 );
-			let texColor = ${ sampleTexel }( uvPrime.xy,material.iridescenceThicknessMap, 0 );
+				let uvPrime = material.sheenRoughnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.sheenRoughnessMap ), 1 );
+				let texColor = ${ sampleTexel }( uvPrime.xy,material.sheenRoughnessMap, 0 );
+				surf.sheenRoughness *= texColor.a;
 
-			iridescenceThickness = mix(
-				material.iridescenceThicknessMinimum,
-				material.iridescenceThicknessMaximum,
-				texColor.g,
-			);
+			}
+		` }
 
-		}
+		// without iridescence these stay zero, so the film mix in the specular lobe drops out
+		${ ifFeature( 'IRIDESCENCE' )/* wgsl */`
+			surf.iridescence = material.iridescence;
+			if ( material.iridescenceMap != -1 ) {
+
+				let uvPrime = material.iridescenceMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.iridescenceMap ), 1 );
+				let texColor = ${ sampleTexel }( uvPrime.xy,material.iridescenceMap, 0 );
+				surf.iridescence *= texColor.r;
+
+			}
+
+			surf.iridescenceIor = material.iridescenceIor;
+			surf.iridescenceThickness = material.iridescenceThicknessMaximum;
+			if ( material.iridescenceThicknessMap != -1 ) {
+
+				let uvPrime = material.iridescenceThicknessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.iridescenceThicknessMap ), 1 );
+				let texColor = ${ sampleTexel }( uvPrime.xy,material.iridescenceThicknessMap, 0 );
+
+				surf.iridescenceThickness = mix(
+					material.iridescenceThicknessMinimum,
+					material.iridescenceThicknessMaximum,
+					texColor.g,
+				);
+
+			}
+		` }
 
 		var specularColor = material.specularColor;
 		if ( material.specularColorMap != -1 ) {
@@ -399,49 +402,30 @@ export const getSurfaceRecordFunc = ( {
 
 		}
 
-		// extract the anisotropy magnitude vector in tangent space
-		var anisotropyDirVec = material.anisotropy * vec2f( cos( material.anisotropyRotation ), sin( material.anisotropyRotation ) );
-		if ( material.anisotropyMap != -1 ) {
+		// without anisotropy the strength stays zero and the frame follows the normal
+		${ ifFeature( 'ANISOTROPY' )/* wgsl */`
+			// extract the anisotropy magnitude vector in tangent space
+			surf.anisotropyVector = material.anisotropy * vec2f( cos( material.anisotropyRotation ), sin( material.anisotropyRotation ) );
+			if ( material.anisotropyMap != -1 ) {
 
-			let uvPrime = material.anisotropyMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.anisotropyMap ), 1.0 );
-			let aniTex = ${ sampleTexel }( uvPrime.xy,material.anisotropyMap, 0 );
+				let uvPrime = material.anisotropyMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.anisotropyMap ), 1.0 );
+				let aniTex = ${ sampleTexel }( uvPrime.xy,material.anisotropyMap, 0 );
 
-			// map rg encode the direction ([-1,1]), b the strength; rotate + scale by the material anisotropy.
-			let mapDir = aniTex.rg * 2.0 - vec2f( 1.0 );
-			let mapStr = aniTex.b;
-			let mapLen = length( mapDir );
-			if ( mapLen > EPSILON ) {
+				// map rg encode the direction ([-1,1]), b the strength; rotate + scale by the material anisotropy.
+				let mapDir = aniTex.rg * 2.0 - vec2f( 1.0 );
+				let mapStr = aniTex.b;
+				let mapLen = length( mapDir );
+				if ( mapLen > EPSILON ) {
 
-				anisotropyDirVec = mat2x2f(
-					anisotropyDirVec.x, anisotropyDirVec.y,
-					- anisotropyDirVec.y, anisotropyDirVec.x
-				) * mapStr * mapDir / mapLen;
+					surf.anisotropyVector = mat2x2f(
+						surf.anisotropyVector.x, surf.anisotropyVector.y,
+						- surf.anisotropyVector.y, surf.anisotropyVector.x
+					) * mapStr * mapDir / mapLen;
+
+				}
 
 			}
-
-		}
-
-		// adjust the surface basis to be oriented along the anisotropic vector
-		let anisotropyStrength = length( anisotropyDirVec );
-		var surfaceBasis = ${ getBasisFromNormalFunc }( normal );
-		if ( anisotropyStrength > 0.0 && length( vertexData.tangent.xyz ) > 0.0 && vertexData.tangent.w != 0.0 ) {
-
-			let anisotropyDir = anisotropyDirVec / anisotropyStrength;
-
-			// re-orthonormalize the tangent against the shading normal so the frame stays orthonormal -
-			// normal map adjustments will cause the normal and tangent to become non-orthonormal.
-			let tangent = normalize( vertexData.tangent.xyz - normal * dot( normal, vertexData.tangent.xyz ) );
-			let bitangent = cross( normal, tangent ) * vertexData.tangent.w;
-
-			surfaceBasis = mat3x3f(
-				tangent * anisotropyDir.x + bitangent * anisotropyDir.y,
-				bitangent * anisotropyDir.x - tangent * anisotropyDir.y,
-				normal
-			);
-
-		}
-
-		var surf: ${ surfaceRecordStruct };
+		` }
 
 		surf.volumeParticle = false;
 		surf.faceNormal = faceNormal;
@@ -454,6 +438,14 @@ export const getSurfaceRecordFunc = ( {
 		surf.opacity = albedo.a;
 		surf.roughness = roughness;
 
+		surf.ior = material.ior;
+		surf.transmission = transmission;
+		surf.thinWall = material.thinWall == 1;
+		surf.dispersion = material.dispersion;
+
+		surf.specularColor = specularColor;
+		surf.specularIntensity = specularIntensity;
+
 		// node material graphs replace the surface values. A point a graph discards passes through
 		// TODO: build three.js' "setupDiffuseColor" in the graphs now that they can discard, so its color cascade applies
 		var discarded = false;
@@ -461,44 +453,56 @@ export const getSurfaceRecordFunc = ( {
 			${ evaluateMaterialGraph }( hit, vertexData, view, &surf, &discarded );
 		` }
 
+		surf.normal = ${ ensureValidViewNormal }( surf.normal, faceNormal, view );
+		surf.normal = ${ ensureValidReflectionNormal }( surf.normal, faceNormal, view );
+
+		var surfaceBasis = ${ getBasisFromNormalFunc }( surf.normal );
+		${ ifFeature( 'ANISOTROPY' )/* wgsl */`
+			// adjust the surface basis to be oriented along the anisotropic vector, after the graphs that may replace it.
+			// The strength is saturated as in three.js
+			let anisotropyLength = length( surf.anisotropyVector );
+			surf.anisotropy = saturate( anisotropyLength );
+			if ( anisotropyLength > 0.0 && length( vertexData.tangent.xyz ) > 0.0 && vertexData.tangent.w != 0.0 ) {
+
+				let anisotropyDir = surf.anisotropyVector / anisotropyLength;
+
+				// re-orthonormalize the tangent against the shading normal so the frame stays orthonormal -
+				// normal map adjustments will cause the normal and tangent to become non-orthonormal.
+				let tangent = normalize( vertexData.tangent.xyz - surf.normal * dot( surf.normal, vertexData.tangent.xyz ) );
+				let bitangent = cross( surf.normal, tangent ) * vertexData.tangent.w;
+
+				surfaceBasis = mat3x3f(
+					tangent * anisotropyDir.x + bitangent * anisotropyDir.y,
+					bitangent * anisotropyDir.x - tangent * anisotropyDir.y,
+					surf.normal
+				);
+
+			}
+		` }
+
+		// discarded and alpha tested surfaces below the cutoff are passed, like in "getHitOpacity"
 		surf.color *= tint.rgb;
-		surf.opacity = select( 1.0, surf.opacity * tint.a, material.transparent != 0 ) * f32( ! discarded );
+		let opacity = surf.opacity * tint.a;
+		let alphaTested = discarded || opacity < material.alphaTest || opacity <= 0.0;
+		surf.opacity = select( select( 1.0, opacity, material.transparent != 0 ), 0.0, alphaTested );
 		surf.matte = material.matte != 0;
-
-		surf.ior = material.ior;
-		surf.transmission = transmission;
-		surf.thinWall = material.thinWall == 1;
-		surf.dispersion = material.dispersion;
-
-		surf.clearcoatNormal = clearcoatNormal;
-		surf.clearcoat = clearcoat;
-
-		surf.iridescence = iridescence;
-		surf.iridescenceIor = material.iridescenceIor;
-		surf.iridescenceThickness = iridescenceThickness;
-
-		surf.specularColor = specularColor;
-		surf.specularIntensity = specularIntensity;
-
-		surf.sheen = material.sheen;
-		surf.sheenColor = sheenColor;
 
 		let minRoughness = max( MIN_ROUGHNESS, blurRoughness );
 		surf.roughness = clamp( surf.roughness, minRoughness, 1.0 );
-		surf.clearcoatRoughness = clamp( clearcoatRoughness, minRoughness, 1.0 );
-		surf.sheenRoughness = clamp( sheenRoughness, minRoughness, 1.0 );
-		surf.anisotropy = anisotropyStrength;
+		${ ifFeature( 'SHEEN' )/* wgsl */`
+			surf.sheenRoughness = clamp( surf.sheenRoughness, minRoughness, 1.0 );
+		` }
 
 		// frontFace is used to determine transmissive properties and PDF. If no transmission is used
 		// then we can just always assume this is a front face.
-		surf.frontFace = side == 1.0 || transmission == 0.0;
-		if ( material.thinWall == 1 || surf.frontFace ) {
+		surf.frontFace = side == 1.0 || surf.transmission == 0.0;
+		if ( surf.thinWall || surf.frontFace ) {
 
-			surf.eta = 1.0 / material.ior;
+			surf.eta = 1.0 / surf.ior;
 
 		} else {
 
-			surf.eta = material.ior;
+			surf.eta = surf.ior;
 
 		}
 		surf.f0 = ${ iorToF0Func }( surf.eta );
@@ -507,8 +511,14 @@ export const getSurfaceRecordFunc = ( {
 		surf.normalBasis = surfaceBasis;
 		surf.normalInvBasis = ${ inverseMat3x3Func }( surf.normalBasis );
 
-		surf.clearcoatBasis = ${ getBasisFromNormalFunc }( surf.clearcoatNormal );
-		surf.clearcoatInvBasis = ${ inverseMat3x3Func }( surf.clearcoatBasis );
+		// the clearcoat's normal checks, roughness clamp and frame, after the graphs as for the base surface
+		${ ifFeature( 'CLEARCOAT' )/* wgsl */`
+			surf.clearcoatNormal = ${ ensureValidViewNormal }( surf.clearcoatNormal, faceNormal, view );
+			surf.clearcoatNormal = ${ ensureValidReflectionNormal }( surf.clearcoatNormal, faceNormal, view );
+			surf.clearcoatRoughness = clamp( surf.clearcoatRoughness, minRoughness, 1.0 );
+			surf.clearcoatBasis = ${ getBasisFromNormalFunc }( surf.clearcoatNormal );
+			surf.clearcoatInvBasis = ${ inverseMat3x3Func }( surf.clearcoatBasis );
+		` }
 
 		return surf;
 	}
@@ -706,7 +716,10 @@ const sampleTexel = /* @__PURE__ */ contextProxyFn( 'shadingModel.fns.sampleTexe
 const getUvFromChannel = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getUvFromChannel' );
 const getColor = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getColor' );
 
-// TODO: run the material's graphs here too, so points they discard don't cast shadows
+// TODO: run the material's graphs here too. Traversal alpha tests the material's own opacity, while the surface record
+// alpha tests the graph's, so shadows ignore graph opacity and Discard, and a point the material's opacity cuts is cut
+// even when the graph's opacity is above the cutoff
+// TODO: detect which graphs Discard or write the opacity or color alpha while they build, so only those run here
 export const getHitOpacityFunc = wgslTagFn/* wgsl */ `
 
 	fn getHitOpacity( materialIndex: u32, objectAlpha: f32, indices: vec3u, attributesOffset: u32, barycoord: vec3f, side: f32 ) -> f32 {
@@ -1018,24 +1031,26 @@ export const transmissionFresnelFunc = ( iridescentFresnel = iridescentFresnelFu
 		reflectance = clamp( reflectance, vec3f( 0.0 ), vec3f( 1.0 ) );
 		var transmittance = vec3f( 1.0 ) - reflectance;
 
-		if ( surf.iridescence > 0.0 ) {
+		${ ifFeature( 'IRIDESCENCE' )/* wgsl */`
+			if ( surf.iridescence > 0.0 ) {
 
-			// The media on either side of the film are air outside and the volume interior as
-			// the base. Swap them on interior hits so film-interface TIR remains possible.
-			let outsideIor = select( surf.ior, 1.0, airIncident );
-			let filmBaseIor = select( 1.0, surf.ior, airIncident );
-			let filmReflectance = clamp( ${ iridescentFresnel }(
-				cosine,
-				vec3f( ${ iorToF0Func }( filmBaseIor ) ),
-				surf.iridescenceIor,
-				outsideIor,
-				surf.iridescenceThickness,
-			), vec3f( 0.0 ), vec3f( 1.0 ) );
+				// The media on either side of the film are air outside and the volume interior as
+				// the base. Swap them on interior hits so film-interface TIR remains possible.
+				let outsideIor = select( surf.ior, 1.0, airIncident );
+				let filmBaseIor = select( 1.0, surf.ior, airIncident );
+				let filmReflectance = clamp( ${ iridescentFresnel }(
+					cosine,
+					vec3f( ${ iorToF0Func }( filmBaseIor ) ),
+					surf.iridescenceIor,
+					outsideIor,
+					surf.iridescenceThickness,
+				), vec3f( 0.0 ), vec3f( 1.0 ) );
 
-			reflectance = mix( reflectance, filmReflectance, surf.iridescence );
-			transmittance = mix( transmittance, vec3f( 1.0 ) - filmReflectance, surf.iridescence );
+				reflectance = mix( reflectance, filmReflectance, surf.iridescence );
+				transmittance = mix( transmittance, vec3f( 1.0 ) - filmReflectance, surf.iridescence );
 
-		}
+			}
+		` }
 
 		result.reflectance = reflectance;
 		result.transmittance = transmittance;

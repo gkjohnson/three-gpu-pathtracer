@@ -1,14 +1,13 @@
 /** @import { WebGPURenderer } from 'three/webgpu' */
-/** @import { MaterialGraphs } from '../materialGraphs/MaterialGraphs.js' */
-import { RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter, StorageBufferAttribute, StructTypeNode } from 'three/webgpu';
-import { storage, texture, uniformArray } from 'three/tsl';
+import { RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter, SRGBColorSpace, StorageBufferAttribute, StructTypeNode } from 'three/webgpu';
+import { storage } from 'three/tsl';
 import { wgslTagFn, proxyFn, contextProxy } from 'three-mesh-bvh/webgpu';
 import { NodeProxyObject } from '../nodes/NodeProxyObject.js';
 import { AtlasTexture } from '../AtlasTexture.js';
 import { rand2, RNG_INDEX_SCATTER_DIRECTION } from '../nodes/random.wgsl.js';
 import { diffuseDirectionFunc } from '../nodes/sampling.wgsl.js';
 import { hitRecordStruct, scatterRecordStruct, materialMediumStruct } from '../nodes/structs.wgsl.js';
-import { sampleTexelFunc, getTextureSizeFunc, getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
+import { getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
 import { getTextureHash } from '../../core/utils/sceneUpdateUtils.js';
 import { MaterialFeatures } from '../../uniforms/MaterialsTexture.js';
 
@@ -52,6 +51,7 @@ const surfaceRecordStruct = new StructTypeNode( {
  * "color", "emission" and "opacity", along with any its functions read.
  *
  * The kernels read the "structs", "storage" and "fns" members through the node context as "shadingModel".
+ * @private
  */
 export class ShadingModel {
 
@@ -80,10 +80,21 @@ export class ShadingModel {
 		this.materialsMap = new Map();
 		this.textures = [];
 		this.texturesMap = new Map();
+
+		// the "MaterialGraphs" building node materials' graphs for the outputs below, if the model supports them. The
+		// "MATERIAL_GRAPHS" feature is enabled when a material has any
 		this.materialGraphs = null;
 
-		// the graph outputs the surface record supports, e.g. { property: 'colorNode', field: 'color', type: 'vec3' }
+		// the graph outputs the surface record supports, e.g. { property: 'colorNode', field: 'color', type: 'vec3' }.
+		// An optional "transform" converts the graph before it's written. An optional "write" replaces the plain assignment,
+		// as WGSL writing the graph's "value" to the surface record "surf"
+		// TODO: merge "transform" and "write" into one. They're separate because WGSL writes can't reach global nodes,
+		// like the camera matrix the normals are converted with
 		this.materialGraphOutputs = [];
+
+		// the three.js material properties later graphs read, as WGSL reading the surface record "surf", e.g.
+		// { node: metalness, type: 'float', read: 'surf.metalness' }
+		this.materialGraphProperties = [];
 
 	}
 
@@ -128,10 +139,8 @@ export class ShadingModel {
 		structs.material = materialStruct;
 		structs.surfaceRecord = surfaceRecordStruct;
 
-		// the atlas refills its texture info array in place, so this reads the latest placements
-		const textureInfo = uniformArray( textureAtlas.textureInfo, 'uvec4' ).setName( 'shadingModel_textureInfo' );
-		fns.sampleTexel = sampleTexelFunc( textureInfo, texture( textureAtlas.texture ) );
-		fns.getTextureSize = getTextureSizeFunc( textureInfo );
+		fns.sampleTexel = textureAtlas.sampleTexel;
+		fns.getTextureSize = textureAtlas.getTextureSize;
 
 		fns.getSurfaceRecord = wgslTagFn/* wgsl */`
 
@@ -261,7 +270,7 @@ export class ShadingModel {
 
 	/**
 	 * Detects the optional features the materials use, like "FOG", so the kernels only compile in the code
-	 * for those. Call after "updateMaterials". Returns whether the set changed, so the kernels need rebuilding.
+	 * for those. Called by "updateMaterials". Returns whether the set changed, so the kernels need rebuilding.
 	 *
 	 * @returns {boolean}
 	 */
@@ -303,31 +312,27 @@ export class ShadingModel {
 	}
 
 	/**
-	 * Sets the "MaterialGraphs" to use, or null. Call "WebGPUPathTracer.updateMaterials" after.
-	 *
-	 * @param {MaterialGraphs|null} materialGraphs
-	 */
-	setMaterialGraphs( materialGraphs ) {
-
-		this.materialGraphs = materialGraphs;
-
-	}
-
-	/**
-	 * Packs the materials' textures into the atlas "fns.sampleTexel" reads. Call after "updateMaterials".
-	 * Returns whether the number of textures changed, so the kernels need rebuilding.
+	 * Packs the materials' textures, and the textures their graphs sampled when the kernels built, into the atlas
+	 * "fns.sampleTexel" reads. The atlas only repacks when the set of textures changed. Called by "updateMaterials" and
+	 * after the kernels build.
 	 *
 	 * @param {WebGPURenderer} renderer
-	 * @returns {boolean}
 	 */
 	updateTextures( renderer ) {
 
-		// the atlas refills its texture info array in place, but the kernels size it when they're built
-		const { textureAtlas } = this;
-		const { length } = textureAtlas.textureInfo;
-		textureAtlas.setTextures( renderer, this.textures );
+		const { materialGraphs } = this;
+		if ( materialGraphs ) {
 
-		return textureAtlas.textureInfo.length !== length;
+			materialGraphs.descriptorUniforms.forEach( ( descriptorUniform, texture ) => {
+
+				this.addTexture( texture );
+				descriptorUniform.value = this.getAtlasDescriptor( texture );
+
+			} );
+
+		}
+
+		this.textureAtlas.setTextures( renderer, this.textures );
 
 	}
 
@@ -339,29 +344,46 @@ export class ShadingModel {
 
 		if ( key in material && material[ key ] ) {
 
-			const { textures, texturesMap } = this;
-			const texture = material[ key ];
-			const hash = getTextureHash( texture );
-
-			if ( ! texturesMap.has( hash ) ) {
-
-				texturesMap.set( hash, textures.length );
-				textures.push( texture );
-
-			}
-
-			const idx = texturesMap.get( hash );							// 23 bits
-			const channel = texture.channel & 7;							// 3 bits
-			const wrapS = encodeTextureWrap( texture.wrapS );				// 2 bits
-			const wrapT = encodeTextureWrap( texture.wrapT );				// 2 bits
-			const nearest = texture.magFilter === NearestFilter ? 1 : 0;	// 1 bit
-			return ( nearest << 30 ) | ( wrapT << 28 ) | ( wrapS << 26 ) | ( channel << 23 ) | ( idx & 0x7fffff );
+			this.addTexture( material[ key ] );
+			return this.getAtlasDescriptor( material[ key ] );
 
 		} else {
 
 			return - 1;
 
 		}
+
+	}
+
+	/**
+	 * Adds a texture to "textures" by its shareable source, if it isn't there yet.
+	 */
+	addTexture( texture ) {
+
+		const { textures, texturesMap } = this;
+		const hash = getTextureHash( texture );
+
+		if ( ! texturesMap.has( hash ) ) {
+
+			texturesMap.set( hash, textures.length );
+			textures.push( texture );
+
+		}
+
+	}
+
+	/**
+	 * Returns the descriptor "fns.sampleTexel" samples a texture in "textures" with.
+	 */
+	getAtlasDescriptor( texture ) {
+
+		const idx = this.texturesMap.get( getTextureHash( texture ) );	// 22 bits
+		const channel = texture.channel & 7;							// 3 bits
+		const wrapS = encodeTextureWrap( texture.wrapS );				// 2 bits
+		const wrapT = encodeTextureWrap( texture.wrapT );				// 2 bits
+		const nearest = texture.magFilter === NearestFilter ? 1 : 0;	// 1 bit
+		const srgb = texture.colorSpace === SRGBColorSpace ? 1 : 0;	// 1 bit
+		return ( srgb << 30 ) | ( nearest << 29 ) | ( wrapT << 27 ) | ( wrapS << 25 ) | ( channel << 22 ) | ( idx & 0x3fffff );
 
 	}
 
@@ -436,8 +458,9 @@ export class ShadingModel {
 
 	}
 
-	// collects and writes the materials under "root". Returns true if the material graphs changed
-	updateMaterials( root ) {
+	// collects and writes the materials under "root", their features and their textures. Returns true if the kernels need
+	// rebuilding
+	updateMaterials( root, renderer ) {
 
 		const { materials, materialsMap, textures, texturesMap, structs } = this;
 		materialsMap.clear();
@@ -464,17 +487,14 @@ export class ShadingModel {
 
 		} );
 
-		materials
-			.sort( ( a, b ) => {
+		// kept in traversal order rather than sorted by the random uuid, so a scene builds the same kernels on every load and
+		// hits the driver's shader cache
+		// TODO: sort the materials by their graphs' structure, so any order or set of objects builds the same kernels
+		materials.forEach( ( m, i ) => {
 
-				return a.uuid < b.uuid ? 1 : - 1;
+			materialsMap.set( m, i );
 
-			} )
-			.forEach( ( m, i ) => {
-
-				materialsMap.set( m, i );
-
-			} );
+		} );
 
 		// the storage is created once so the kernels keep referencing it as it grows
 		if ( this.storage.materials.proxyNode === null ) {
@@ -503,7 +523,10 @@ export class ShadingModel {
 		materialsStorage.value.array.set( materialData );
 		materialsStorage.value.needsUpdate = true;
 
-		return graphsChanged;
+		// the features and material graphs are compiled into the kernels
+		const featuresChanged = this.updateFeatures();
+		this.updateTextures( renderer );
+		return graphsChanged || featuresChanged;
 
 		function add( mat ) {
 

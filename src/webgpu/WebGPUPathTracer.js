@@ -242,10 +242,12 @@ class TextureCache {
  */
 
 /**
- * Fired as the render advances. `stage` is "building", "compiling", "rendering" or "denoising", and
- * `progress` is the fraction of it done, or null when unknown. "rendering" also gives the sample
- * counts as `samples`, reported a few times a second.
+ * Fired as the render advances. `progress` is the fraction of the stage done, or null when unknown.
+ * "rendering" also gives the sample counts as `samples`, reported a few times a second.
  * @event WebGPUPathTracer#progress
+ * @property {'building'|'compiling'|'rendering'|'denoising'} stage
+ * @property {number|null} progress
+ * @property {SampleCounts} [samples]
  */
 
 /**
@@ -255,6 +257,21 @@ class TextureCache {
  * The scene is captured when `setScene` is called, so changes to geometry, materials, lights, or
  * the environment afterward require the matching `update*` function. Any change that invalidates
  * the accumulated image restarts it.
+ *
+ * @note Node materials' TSL graphs are path traced, with these limitations:
+ * - `thicknessNode`, `attenuationDistanceNode`, `attenuationColorNode`, `retroreflectivityNode`, `positionNode`,
+ *   `vertexNode`, `fragmentNode`, `outputNode`, `maskNode`, `alphaTestNode`, `aoNode`, `lightsNode`, `envNode` and
+ *   the shadow nodes are ignored.
+ * - `opacityNode`, the alpha of `colorNode` and `Discard` don't affect shadows, which use the material's own opacity,
+ *   so lighting through them is incorrect.
+ * - Emissive graphs aren't sampled as lights, so they converge slower than emissive materials.
+ * - Transmission graphs don't make a material a volume.
+ * - Screen space derivatives are zero, so nodes relying on them, like `mx_heighttonormal`, add no relief.
+ * - Custom attributes, uv channels past `uv1`, per instance data like `instanceIndex`, and vertex stage values aren't
+ *   available, and custom nodes reading the rendered object while building fail.
+ * - Texture bias, gradients and explicit levels are ignored. 3D, cube and array textures count against the kernels'
+ *   texture bindings.
+ * - Every unique graph is compiled into the kernels, so scenes with many graphs take longer to compile.
  */
 export class WebGPUPathTracer extends EventDispatcher {
 
@@ -1156,12 +1173,10 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		// the materials are read once the scene is built, since "updateMaterials" calls made while building still
 		// apply to the previous scene
-		shadingModel.updateMaterials( scene );
-		shadingModel.updateFeatures();
+		shadingModel.updateMaterials( scene, this._renderer );
 		bvhData.updateMaterialIndices();
 
 		this._setStage( STAGE_COMPILING );
-		shadingModel.updateTextures( this._renderer );
 
 		if ( this._bvhData ) {
 
@@ -1204,9 +1219,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const { _bvhData, _renderer, scene } = this;
 		if ( _bvhData ) {
 
-			shadingModel.updateMaterials( scene );
-			shadingModel.updateFeatures();
-			shadingModel.updateTextures( _renderer );
+			shadingModel.updateMaterials( scene, _renderer );
 			_bvhData.setShadingModel( shadingModel );
 			this._updateEmissiveTriangles();
 
@@ -1306,15 +1319,11 @@ export class WebGPUPathTracer extends EventDispatcher {
 	updateMaterials() {
 
 		const { _bvhData, _renderer, _shadingModel, scene } = this;
-		const graphsChanged = _shadingModel.updateMaterials( scene );
+		const needsRebuild = _shadingModel.updateMaterials( scene, _renderer );
 		_bvhData.updateMaterialIndices();
 		this._updateEmissiveTriangles();
 
-		// the kernels size the texture info and compile in the used features and material graphs, so a change needs a
-		// rebuild
-		const featuresChanged = _shadingModel.updateFeatures();
-		const texturesChanged = _shadingModel.updateTextures( _renderer );
-		if ( featuresChanged || texturesChanged || graphsChanged ) {
+		if ( needsRebuild ) {
 
 			this._pathTracer.rebuild();
 
@@ -1464,15 +1473,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	updateLights() {
 
-		const { _pathTracer, _lightsInfo, _renderer, scene } = this;
-
-		// a new number of ies profiles changes the kernels
-		if ( _lightsInfo.updateFrom( _renderer, getLights( scene ) ) ) {
-
-			_pathTracer.rebuild();
-
-		}
-
+		const { _lightsInfo, _renderer, scene } = this;
+		_lightsInfo.updateFrom( _renderer, getLights( scene ) );
 		this.reset();
 
 	}
@@ -1691,6 +1693,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			pathTracer.compileKernels();
 			this._setStage( pathTracer.compiling ? STAGE_COMPILING : STAGE_RENDERING );
+
+			// the textures the material graphs sampled while the kernels built join the atlas
+			this._shadingModel.updateTextures( renderer );
 
 		}
 

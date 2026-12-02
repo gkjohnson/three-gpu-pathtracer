@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: "renderTo", which draws the render into a render target or the canvas, either as presented with the "beauty" output or as the "accumulated" samples alone.
 - WebGPUPathTracer: Support for render target textures as the scene's environment, copied on "updateEnvironment".
 - WebGPUPathTracer: "finished" in the sample counts, the share of pixels done sampling, which "complete" waits on.
+- WebGPUPathTracer: Node materials' TSL graphs, including MaterialX materials, are path traced, with their textures sampled from the texture atlas. See the "WebGPUPathTracer" docs for the limitations.
 - React Three Fiber components from "three-gpu-pathtracer/r3f": "WebGPUPathTracer", which renders the fiber scene and takes the path tracer's settings and events as props, "Denoiser" and "Upscaler", which attach a denoiser or upscaler instance the app owns, and the "usePathTracer" hook.
 
 ### Changed
@@ -33,9 +34,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: The megakernel indexes each pixel's random sequence by its own sample count, as the wavefront does.
 - WebGPUPathTracer: The megakernel measures its sample counts on the GPU, as the wavefront does.
 - WebGPUPathTracer: Random samples only compute the Sobol dimensions they use, so the megakernel renders up to 5% faster.
-- WebGPUPathTracer: The fog code is only compiled into the kernels when a material uses fog, so scenes without fog render faster.
+- WebGPUPathTracer: The fog, clearcoat, sheen, iridescence and anisotropy code is only compiled into the kernels when a material uses it, so scenes without them render faster.
+- WebGPUPathTracer: The wavefront path tracer sorts its paths by material graph before shading, so scenes with many graphs render up to 1.7x faster.
 - WebGPUPathTracer: Dispersion samples its wavelengths over 380 to 780 nm in proportion to their visible brightness, as Cycles does, reducing color noise.
 - WebGPUPathTracer: "dispose" no longer disposes the attached denoiser and upscaler.
+- WebGPUPathTracer: Adding or removing textures and IES profiles no longer recompiles the kernels in "updateMaterials" and "updateLights".
+- WebGPUPathTracer: Materials are kept in scene order, so a scene builds the same kernels on every load and the browser's shader cache skips recompiling them.
 
 ### Removed
 - WebGPUPathTracer: "setSceneAsync". Use "setScene", which uses the workers when they're set.
@@ -64,6 +68,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: Never rendering with "dynamicLowRes" off and a "renderDelay".
 - WebGPUPathTracer: Anisotropic materials losing energy and rendering darker as "anisotropy" increases.
 - WebGPUPathTracer: An error thrown when it's disposed right after being created, such as in React's StrictMode.
+- WebGPUPathTracer: Dark colors in sRGB textures banding, since the texture atlas stored them decoded to linear in 8 bits.
 - WebGPUPathTracer: Calling "updateMaterials" while "setScene" is building hiding every object in the new scene.
 
 ## [0.0.28] - 2026.11.02

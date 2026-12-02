@@ -1,8 +1,8 @@
 import { BatchedMesh, Box3, BoxGeometry, BufferAttribute, BufferGeometry, CapsuleGeometry, Color, ConeGeometry, CylinderGeometry, DirectionalLight, Group, IcosahedronGeometry, MathUtils, Matrix4, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, PerspectiveCamera, Quaternion, RectAreaLight, Sphere, SphereGeometry, TorusGeometry, TorusKnotGeometry, Vector3 } from 'three';
 import { MeshPhysicalNodeMaterial } from 'three/webgpu';
 import {
-	color, float, vec3, mix, smoothstep, dot, cos, positionLocal, normalView, positionViewDirection, mx_noise_float,
-	mx_fractal_noise_float, mx_fractal_noise_vec3, mx_cell_noise_float,
+	color, float, vec3, vec4, mix, smoothstep, dot, cos, positionLocal, normalView, positionViewDirection, cameraViewMatrix,
+	modelNormalMatrix, mx_noise_float, mx_fractal_noise_float, mx_fractal_noise_vec3, mx_cell_noise_float, mx_worley_noise_float,
 } from 'three/tsl';
 import { FogVolumeNodeMaterial } from 'three-gpu-pathtracer/webgpu';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -73,13 +73,30 @@ function createTslMaterials() {
 	const position = positionLocal;
 	const unit = value => value.mul( 0.5 ).add( 0.5 );
 
+	// Returns the view space normal bumped by "height", a cheap height field of the local position, from its gradient
+	// by forward differences. "amount" scales the bump, so it can mask it
+	// TODO: use three.js' derivative based "mx_heighttonormal" instead once the path tracer emulates "dFdx" and "dFdy".
+	// three.js' "bumpMap" only bumps texture heights, so it's flat for procedural ones
+	const bumpNormal = ( height, amount, epsilon = 0.002 ) => {
+
+		const center = height( positionLocal );
+		const difference = offset => height( positionLocal.add( offset ) ).sub( center );
+		const gradient = vec3( difference( vec3( epsilon, 0, 0 ) ), difference( vec3( 0, epsilon, 0 ) ), difference( vec3( 0, 0, epsilon ) ) ).div( epsilon );
+
+		// the gradient in view space, along the surface
+		const viewGradient = cameraViewMatrix.mul( vec4( modelNormalMatrix.mul( gradient ), 0 ) ).xyz;
+		const surfaceGradient = viewGradient.sub( normalView.mul( dot( viewGradient, normalView ) ) );
+		return normalView.sub( surfaceGradient.mul( amount ) ).normalize();
+
+	};
+
 	// marble: white stone with dark veins where the warped stripes cross zero
 	const marble = new MeshPhysicalNodeMaterial( { roughness: 0.15 } );
 	const veins = mx_fractal_noise_float( position.mul( 1.5 ), 4 ).mul( 3 ).add( position.x.mul( 2 ) ).sin().abs().pow( 0.3 );
 	marble.colorNode = mix( color( 0x30353a ), color( 0xf2eee8 ), veins );
 
 	// lava: black crust islands over molten rock that glows from dark red at the crust's edge to yellow where it's
-	// hottest, after CG Cookie's lava lesson
+	// hottest, after CG Cookie's lava lesson. The crust is cracked
 	const lava = new MeshPhysicalNodeMaterial( { roughness: 0.85 } );
 	const lavaPosition = position.add( mx_fractal_noise_vec3( position.mul( 1.2 ), 3 ).mul( 0.35 ) );
 	const field = unit( mx_fractal_noise_float( lavaPosition.mul( 1.6 ), 5 ) );
@@ -90,29 +107,36 @@ function createTslMaterials() {
 	const coolColor = mix( color( 0x400300 ), color( 0xff1e00 ), smoothstep( 0, 0.35, molten ) );
 	lava.emissiveNode = mix( coolColor, hotColor, smoothstep( 0.3, 0.7, molten ) ).mul( molten.pow( 1.5 ).mul( 12 ).add( 0.3 ) ).mul( crust.oneMinus() );
 	lava.colorNode = mix( color( 0x1a0a05 ), mix( color( 0x0c0b0b ), color( 0x2a2624 ), unit( mx_noise_float( position.mul( 18 ) ) ) ), crust );
+	lava.normalNode = bumpNormal( p => mx_fractal_noise_float( p.mul( 16 ), 4 ).abs(), crust.mul( 0.005 ), 0.001 );
 
 	// wood: after Larsson et al.'s and Cornell's solid wood models. Annual rings around a slightly leaning pith,
 	// irregular from slow growth, each ramping from pale earlywood to darker latewood and dropping back sharply, with
-	// darkness varying ring to ring, faint pores along the fibers and broad color variation, under a clear coat
+	// darkness varying ring to ring, faint sunken pores along the fibers and broad color variation, under a clear coat
 	const wood = new MeshPhysicalNodeMaterial( { roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.08 } );
-	const pith = position.add( vec3( position.y.mul( 0.08 ).add( 0.35 ), 0, position.y.mul( - 0.05 ).add( 0.2 ) ) );
+	const getPith = p => p.add( vec3( p.y.mul( 0.08 ).add( 0.35 ), 0, p.y.mul( - 0.05 ).add( 0.2 ) ) );
+	const getPores = p => smoothstep( 0.55, 0.9, unit( mx_noise_float( getPith( p ).mul( vec3( 90, 4, 90 ) ) ) ) ).mul( 0.08 );
+	const pith = getPith( position );
 	const ringPosition = pith.xz.length().add( mx_fractal_noise_float( pith.mul( vec3( 0.9, 0.25, 0.9 ) ), 3 ).mul( 0.12 ) ).mul( 6 );
 	const ring = ringPosition.fract();
 	const latewood = smoothstep( 0.35, 0.95, ring ).pow( 2 ).mul( smoothstep( 1, 0.97, ring ) );
-	const pores = smoothstep( 0.55, 0.9, unit( mx_noise_float( pith.mul( vec3( 90, 4, 90 ) ) ) ) ).mul( 0.08 );
+	const pores = getPores( position );
 	const earlywood = mix( color( 0xc89466 ), color( 0xd6a77a ), unit( mx_fractal_noise_float( pith.mul( vec3( 0.6, 0.2, 0.6 ) ), 2 ) ) );
 	const latewoodColor = mix( color( 0x8a5530 ), color( 0x6e3f20 ), mx_cell_noise_float( ringPosition ) );
 	wood.colorNode = mix( earlywood, latewoodColor, latewood.mul( 0.75 ) ).mul( pores.oneMinus() );
+	wood.normalNode = bumpNormal( p => getPores( p ).negate(), 0.01 );
 
-	// rusted steel: rust patches, rougher and not metallic, gathering toward the bottom
+	// rusted steel: rust patches, rougher and not metallic, gathering toward the bottom. The rust is rough
 	const rusted = new MeshPhysicalNodeMaterial();
 	const rust = smoothstep( 0.45, 0.6, mx_fractal_noise_float( position.mul( 2.5 ), 5 ).mul( 0.5 ).add( 0.5 ).add( position.y.mul( - 0.15 ).add( 0.1 ) ) );
 	rusted.colorNode = mix( color( 0xa0a6ac ), mix( color( 0x5a200a ), color( 0x9a4a1a ), mx_noise_float( position.mul( 20 ) ).mul( 0.5 ).add( 0.5 ) ), rust );
 	rusted.metalnessNode = rust.oneMinus();
 	rusted.roughnessNode = mix( float( 0.25 ), float( 0.85 ), rust );
+	rusted.normalNode = bumpNormal( p => mx_fractal_noise_float( p.mul( 30 ), 2 ), rust.mul( 0.0035 ) );
 
-	// thin film: a metal whose hue shifts with the angle to the viewer, as a soap film or anodized titanium
+	// thin film: hammered metal whose hue shifts with the angle to the viewer, as a soap film or anodized titanium, so
+	// each dimple shifts the color
 	const film = new MeshPhysicalNodeMaterial( { metalness: 1, roughness: 0.2 } );
+	film.normalNode = bumpNormal( p => mx_worley_noise_float( p.mul( 8 ) ).pow( 2 ), 0.002 );
 	const hue = dot( normalView, positionViewDirection ).mul( 1.5 ).add( mx_noise_float( position.mul( 2 ) ).mul( 0.3 ) );
 	film.colorNode = cos( hue.add( vec3( 0, 0.33, 0.67 ) ).mul( Math.PI * 2 ) ).mul( 0.4 ).add( 0.6 );
 
@@ -465,10 +489,9 @@ export const MODEL_LIST = {
 		envMap: 'Vestibule',
 	},
 
-	'RenderMan Teapots, TSL Materials': {
+	'TSL Teapots': {
 		url: 'https://raw.githubusercontent.com/gkjohnson/3d-demo-data/main/models/renderman-teapot/renderman-teapot.glb',
 		credit: 'Model courtesy of <a href="https://renderman.pixar.com/official-swatch">Pixar\'s RenderMan</a>.',
-		materialGraphs: true,
 		postProcess: model => {
 
 			const { pot, trim, logoAngle } = getTeapot( model );
