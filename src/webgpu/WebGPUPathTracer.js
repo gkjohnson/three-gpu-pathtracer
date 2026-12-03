@@ -219,8 +219,7 @@ class TextureCache {
 		const needsUpdate = hash === null || hash !== this.hash;
 		if ( needsUpdate ) {
 
-			// an equirect map wraps around horizontally and is clamped at the poles. A cube map's conversion is a
-			// render target
+			// an equirect map wraps around horizontally and is clamped at the poles
 			const texture = value.isRenderTarget ? value.texture : value;
 			texture.wrapS = RepeatWrapping;
 			texture.wrapT = ClampToEdgeWrapping;
