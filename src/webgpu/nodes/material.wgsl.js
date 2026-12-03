@@ -787,11 +787,11 @@ const hasEmissionGraph = /* @__PURE__ */ contextProxyFn( 'shadingModel.materialG
 // render don't emit
 export const getHitEmissionFunc = wgslTagFn/* wgsl */ `
 
-	fn getHitEmission(
-		materialIndex: u32, indices: vec3u, attributesOffset: u32, barycoord: vec3f, side: f32,
-		objectIndex: u32, faceNormal: vec3f, view: vec3f,
-	) -> vec3f {
+	fn getHitEmission( objectIndex: u32, indices: vec3u, barycoord: vec3f, side: f32, faceNormal: vec3f, view: vec3f ) -> vec3f {
 
+		let objectInfo = ${ objectsStorage }[ objectIndex ];
+		let materialIndex = objectInfo.materialIndex;
+		let attributesOffset = objectInfo.attributesOffset;
 		let material = &${ materialsStorage }[ materialIndex ];
 		if ( material.side != 0.0 && side != material.side ) {
 
@@ -810,7 +810,6 @@ export const getHitEmissionFunc = wgslTagFn/* wgsl */ `
 				hit.side = side;
 				hit.indices = indices;
 
-				let objectInfo = ${ objectsStorage }[ objectIndex ];
 				var vertexData = ${ sampleTrianglePoint }( barycoord, indices, attributesOffset );
 				vertexData.normal = normalize( transpose( objectInfo.inverseMatrixWorld ) * vec4f( vertexData.normal.xyz, 0.0 ) );
 				vertexData.tangent = vec4f( ( objectInfo.matrixWorld * vec4f( vertexData.tangent.xyz, 0.0 ) ).xyz, vertexData.tangent.w );

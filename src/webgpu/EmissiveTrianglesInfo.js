@@ -305,8 +305,7 @@ export class EmissiveTrianglesInfo {
 				// get the light emitted toward the position, scaled by the surface's opacity
 				let opacity = ${ getHitOpacity }( objectInfo.materialIndex, objectInfo.color.a, indices, objectInfo.attributesOffset, barycoord, side );
 				let emission = opacity * ${ getHitEmission }(
-					objectInfo.materialIndex, indices, objectInfo.attributesOffset, barycoord, side,
-					triangle.objectIndex, triangleNormal * side, toPosition * inverseSqrt( distSq ),
+					triangle.objectIndex, indices, barycoord, side, triangleNormal * side, toPosition * inverseSqrt( distSq ),
 				);
 				if ( triangle.area <= 0.0 || distSq <= 0.0 || cosLight == 0.0 || all( emission == vec3f( 0.0 ) ) ) {
 
