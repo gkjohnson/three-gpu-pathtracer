@@ -522,6 +522,14 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		}
 
+		// the first iteration queues medium walks before the loop resets the medium queue
+		if ( walksMedia ) {
+
+			zeroDispatchKernel.target = this.mediumQueue;
+			this.dispatch( zeroDispatchKernel, [ MEDIUM_QUEUE_HEADER ] );
+
+		}
+
 		// the pixels left to sample as of the last measurement, which limit the paths in flight. A reset or rebuild
 		// replaces this task, so measurements from before it can't change them
 		let unfinishedPixels = Infinity;
@@ -540,23 +548,98 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			for ( let i = 0; i < iter; i ++ ) {
 
 				updateWork += activeSlots;
+
+				// slots past the pixel count never run
+				let rayCount = Math.min( this.rayCount, pixelCount );
+
+				// spawn and trace first so Logic resolves a new path's first hit in the same iteration rather than the
+				// next one, which can fall in the next update and leaves the low res preview with fewer samples
+				// Step 1: spawn camera rays for the slots the last Logic step freed, then find the volumes they start
+				// inside of and queue them behind the bounce and shadow rays the last Material step queued
+				// TODO: merge these two kernels, which needs one more storage buffer than the limit allows until the
+				// queue counters can be dropped
+				pixelQueueRebuildDispatchKernel.targetDimensions.copy( targetDimensions );
+				this.dispatch( pixelQueueRebuildDispatchKernel, [ 1, 1, 1 ] );
+
+				rebuildPixelQueueKernel.pixelQueue = this.pixelQueue;
+				rebuildPixelQueueKernel.sampleCountTarget = this.sampleCountTarget;
+				rebuildPixelQueueKernel.maxSamples = this.maxSamples;
+				rebuildPixelQueueKernel.targetDimensions.copy( targetDimensions );
+				this.dispatch( rebuildPixelQueueKernel, pixelQueueRebuildDispatchKernel.outputDispatch );
+
+				cameraRayKernel.rayDataStorage = this.rayDataStorage;
+				cameraRayKernel.pixelQueue = this.pixelQueue;
+				cameraRayKernel.sampleCountTarget = this.sampleCountTarget;
+				cameraRayKernel.maxSamples = this.maxSamples;
+				cameraRayKernel.rayCount = rayCount;
+				cameraRayKernel.targetDimensions.copy( targetDimensions );
+				this.dispatch( cameraRayKernel, cameraRayKernel.getDispatchSize( rayCount, 1, 1 ) );
+
+				cameraMediumKernel.rayDataStorage = this.rayDataStorage;
+				cameraMediumKernel.rayQueue = this.rayQueue;
+				cameraMediumKernel.queueCounters = this.queueCounters;
+				cameraMediumKernel.rayCount = rayCount;
+				cameraMediumKernel.cameraInVolume = Number( this.cameraInVolume );
+				this.dispatch( cameraMediumKernel, cameraMediumKernel.getDispatchSize( rayCount, 1, 1 ) );
+
+				// Step 2: convert the queue lengths into indirect dispatch sizes and trace
+				rayDispatchConverter.queueCounters = this.queueCounters;
+				this.dispatch( rayDispatchConverter, [ 1, 1, 1 ] );
+
+				traceRayKernel.rayQueue = this.rayQueue;
+				traceRayKernel.queueCounters = this.queueCounters;
+				traceRayKernel.rayIntersectionsStorage = this.rayIntersectionsStorage;
+				this.dispatch( traceRayKernel, rayDispatchConverter.outputDispatch );
+
+				shadowDispatchConverter.queueCounters = this.queueCounters;
+				this.dispatch( shadowDispatchConverter, [ 1, 1, 1 ] );
+
+				traceShadowRayKernel.shadowRayQueue = this.shadowRayQueue;
+				traceShadowRayKernel.queueCounters = this.queueCounters;
+				traceShadowRayKernel.shadowRayIntersectionsStorage = this.shadowRayIntersectionsStorage;
+				this.dispatch( traceShadowRayKernel, shadowDispatchConverter.outputDispatch );
+
+				// Step 3: walk the paths inside media for a capped number of steps
+				// only subsurface volumes start walks
+				if ( walksMedia ) {
+
+					queueMediumWalksKernel.rayDataStorage = this.rayDataStorage;
+					queueMediumWalksKernel.mediumQueue = this.mediumQueue;
+					queueMediumWalksKernel.rayCount = rayCount;
+					this.dispatch( queueMediumWalksKernel, queueMediumWalksKernel.getDispatchSize( rayCount, 1, 1 ) );
+
+					// the medium queue's length leads it, where the converter reads it as a counter
+					mediumDispatchConverter.queueCounters = this.mediumQueue;
+					this.dispatch( mediumDispatchConverter, [ 1, 1, 1 ] );
+
+					subsurfaceKernel.rayDataStorage = this.rayDataStorage;
+					subsurfaceKernel.mediumQueue = this.mediumQueue;
+					subsurfaceKernel.rayIntersectionsStorage = this.rayIntersectionsStorage;
+					subsurfaceKernel.rayCount = rayCount;
+					subsurfaceKernel.maxSubsurfaceBounces = this.maxSubsurfaceBounces;
+					subsurfaceKernel.stepsPerPass = this.mediumStepsPerPass;
+					this.dispatch( subsurfaceKernel, mediumDispatchConverter.outputDispatch );
+
+				}
+
+				// Step 4: resolve the trace results — accumulate NEE / emission / env, terminate finished paths
+				// into the output, and pick the next NEE light for each live path
 				logicKernel.outputTarget = this.outputTarget;
 				logicKernel.sampleCountTarget = this.sampleCountTarget;
 				logicKernel.auxTarget = this.auxTarget ?? this._auxPlaceholder;
 				logicKernel.accumulateAux = this.auxTarget ? 1 : 0;
 				logicKernel.lowResMode = this.lowResMode ? 1 : 0;
-
-				// Step 1: resolve last frame's trace results — accumulate NEE / emission / env, terminate
-				// finished paths into the output, and pick the next NEE light for each live path
 				logicKernel.rayDataStorage = this.rayDataStorage;
 				logicKernel.rayIntersectionsStorage = this.rayIntersectionsStorage;
 				logicKernel.shadowRayIntersectionsStorage = this.shadowRayIntersectionsStorage;
 				logicKernel.maxBounces = this.maxBounces;
-				logicKernel.rayCount = Math.min( this.rayCount, pixelCount );
-				this.dispatch( logicKernel, logicKernel.getDispatchSize( logicKernel.rayCount, 1, 1 ) );
+				logicKernel.rayCount = rayCount;
+				this.dispatch( logicKernel, logicKernel.getDispatchSize( rayCount, 1, 1 ) );
 
-				// the trace results are consumed, so only the slot state has to survive a resize
+				// the trace results are consumed and the queues are reset below, so only the slot state has to
+				// survive a resize
 				this._applyBudget( pixelCount, unfinishedPixels );
+				rayCount = Math.min( this.rayCount, pixelCount );
 
 				const {
 					rayDataStorage,
@@ -565,15 +648,10 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 					queueCounters,
 					materialSortIndices,
 					materialSortOffsets,
-					rayIntersectionsStorage,
-					shadowRayIntersectionsStorage,
 					mediumQueue,
 				} = this;
 
-				// slots past the pixel count never run
-				const rayCount = Math.min( this.rayCount, pixelCount );
-
-				// Step 2: reset the trace queues for this frame's population
+				// Step 5: reset the trace queues for the rays the material step queues
 				zeroDispatchKernel.target = queueCounters;
 				this.dispatch( zeroDispatchKernel, [ QUEUE_COUNTER_COUNT ] );
 
@@ -607,7 +685,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 				}
 
-				// Step 3: evaluate materials — sample the bsdf, and enqueue this frame's bounce + shadow rays
+				// Step 6: evaluate materials — sample the bsdf, and queue the bounce + shadow rays the next iteration traces
 				materialKernel.rayDataStorage = rayDataStorage;
 				materialKernel.rayQueue = rayQueue;
 				materialKernel.shadowRayQueue = shadowRayQueue;
@@ -618,74 +696,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				materialKernel.maxBounces = this.maxBounces;
 				materialKernel.maxFogBounces = this.maxFogBounces;
 				this.dispatch( materialKernel, materialKernel.getDispatchSize( rayCount, 1, 1 ) );
-
-				// rebuild the pixel queue once the slots have popped all of it
-				pixelQueueRebuildDispatchKernel.targetDimensions.copy( targetDimensions );
-				this.dispatch( pixelQueueRebuildDispatchKernel, [ 1, 1, 1 ] );
-
-				rebuildPixelQueueKernel.pixelQueue = this.pixelQueue;
-				rebuildPixelQueueKernel.sampleCountTarget = this.sampleCountTarget;
-				rebuildPixelQueueKernel.maxSamples = this.maxSamples;
-				rebuildPixelQueueKernel.targetDimensions.copy( targetDimensions );
-				this.dispatch( rebuildPixelQueueKernel, pixelQueueRebuildDispatchKernel.outputDispatch );
-
-				// spawn camera rays for the freed slots, then find the volumes they start inside of and queue them
-				// TODO: merge these two kernels, which needs one more storage buffer than the limit allows until the
-				// queue counters can be dropped
-				cameraRayKernel.rayDataStorage = rayDataStorage;
-				cameraRayKernel.pixelQueue = this.pixelQueue;
-				cameraRayKernel.sampleCountTarget = this.sampleCountTarget;
-				cameraRayKernel.maxSamples = this.maxSamples;
-				cameraRayKernel.rayCount = rayCount;
-				cameraRayKernel.targetDimensions.copy( targetDimensions );
-				this.dispatch( cameraRayKernel, cameraRayKernel.getDispatchSize( rayCount, 1, 1 ) );
-
-				cameraMediumKernel.rayDataStorage = rayDataStorage;
-				cameraMediumKernel.rayQueue = rayQueue;
-				cameraMediumKernel.queueCounters = queueCounters;
-				cameraMediumKernel.rayCount = rayCount;
-				cameraMediumKernel.cameraInVolume = Number( this.cameraInVolume );
-				this.dispatch( cameraMediumKernel, cameraMediumKernel.getDispatchSize( rayCount, 1, 1 ) );
-
-				// Step 4: convert the queue lengths into indirect dispatch sizes and trace
-				rayDispatchConverter.queueCounters = queueCounters;
-				this.dispatch( rayDispatchConverter, [ 1, 1, 1 ] );
-
-				traceRayKernel.rayQueue = rayQueue;
-				traceRayKernel.queueCounters = queueCounters;
-				traceRayKernel.rayIntersectionsStorage = rayIntersectionsStorage;
-				this.dispatch( traceRayKernel, rayDispatchConverter.outputDispatch );
-
-				shadowDispatchConverter.queueCounters = queueCounters;
-				this.dispatch( shadowDispatchConverter, [ 1, 1, 1 ] );
-
-				traceShadowRayKernel.shadowRayQueue = shadowRayQueue;
-				traceShadowRayKernel.queueCounters = queueCounters;
-				traceShadowRayKernel.shadowRayIntersectionsStorage = shadowRayIntersectionsStorage;
-				this.dispatch( traceShadowRayKernel, shadowDispatchConverter.outputDispatch );
-
-				// Step 5: walk the paths inside media for a capped number of steps
-				// only subsurface volumes start walks
-				if ( walksMedia ) {
-
-					queueMediumWalksKernel.rayDataStorage = rayDataStorage;
-					queueMediumWalksKernel.mediumQueue = mediumQueue;
-					queueMediumWalksKernel.rayCount = rayCount;
-					this.dispatch( queueMediumWalksKernel, queueMediumWalksKernel.getDispatchSize( rayCount, 1, 1 ) );
-
-					// the medium queue's length leads it, where the converter reads it as a counter
-					mediumDispatchConverter.queueCounters = mediumQueue;
-					this.dispatch( mediumDispatchConverter, [ 1, 1, 1 ] );
-
-					subsurfaceKernel.rayDataStorage = rayDataStorage;
-					subsurfaceKernel.mediumQueue = mediumQueue;
-					subsurfaceKernel.rayIntersectionsStorage = rayIntersectionsStorage;
-					subsurfaceKernel.rayCount = rayCount;
-					subsurfaceKernel.maxSubsurfaceBounces = this.maxSubsurfaceBounces;
-					subsurfaceKernel.stepsPerPass = this.mediumStepsPerPass;
-					this.dispatch( subsurfaceKernel, mediumDispatchConverter.outputDispatch );
-
-				}
 
 			}
 
