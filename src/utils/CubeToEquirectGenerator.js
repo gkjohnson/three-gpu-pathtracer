@@ -79,7 +79,7 @@ export class CubeToEquirectGenerator {
 		renderer.setRenderTarget( currentTarget );
 		renderer.autoClear = currentAutoClear;
 
-		// the target's texture is the result, freed when it's disposed
+		// produce the texture
 		const result = target.texture;
 		result.minFilter = LinearMipMapLinearFilter;
 		result.magFilter = LinearFilter;
@@ -87,7 +87,7 @@ export class CubeToEquirectGenerator {
 		result.wrapT = RepeatWrapping;
 		result.mapping = EquirectangularReflectionMapping;
 
-		return result;
+		return target;
 
 	}
 

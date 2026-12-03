@@ -144,7 +144,7 @@ class TextureCache {
 	dispose() {
 
 		this.colorTex.dispose();
-		( this.texture?.renderTarget ?? this.texture )?.dispose();
+		this.texture?.dispose();
 
 	}
 
@@ -219,12 +219,13 @@ class TextureCache {
 		const needsUpdate = hash === null || hash !== this.hash;
 		if ( needsUpdate ) {
 
-			// an equirect map wraps around horizontally and is clamped at the poles
-			value.wrapS = RepeatWrapping;
-			value.wrapT = ClampToEdgeWrapping;
+			// an equirect map wraps around horizontally and is clamped at the poles. A cube map's conversion is a
+			// render target
+			const texture = value.isRenderTarget ? value.texture : value;
+			texture.wrapS = RepeatWrapping;
+			texture.wrapT = ClampToEdgeWrapping;
 
-			// a render target's texture, from a cube map conversion, is only freed with its target
-			( this.texture?.renderTarget ?? this.texture )?.dispose();
+			this.texture?.dispose();
 			this.texture = value;
 			this.hash = hash;
 
@@ -1455,14 +1456,16 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const { envInfo } = _lightsInfo;
 		if ( _environmentCache.setFromScene( scene ) ) {
 
-			envInfo.updateFrom( this._renderer, _environmentCache.texture );
+			const { texture } = _environmentCache;
+			envInfo.updateFrom( this._renderer, texture.isRenderTarget ? texture.texture : texture );
 
 		}
 
 		if ( _backgroundCache.setFromScene( scene ) ) {
 
 			_backgroundInfo.dispose();
-			_backgroundInfo.map = _backgroundCache.texture;
+			const { texture } = _backgroundCache;
+			_backgroundInfo.map = texture.isRenderTarget ? texture.texture : texture;
 
 		}
 
