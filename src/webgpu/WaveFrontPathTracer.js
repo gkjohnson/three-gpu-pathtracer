@@ -479,10 +479,10 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			const iter = Math.min( MAX_SAMPLE_ITERATIONS, Math.max( minIterations, budgetIterations ) );
 
 			// the path steps this update runs
-			this._updateWork = iter * activeSlots;
-
+			let updateWork = 0;
 			for ( let i = 0; i < iter; i ++ ) {
 
+				updateWork += activeSlots;
 				logicKernel.outputTarget = this.outputTarget;
 				logicKernel.sampleCountTarget = this.sampleCountTarget;
 				logicKernel.auxTarget = this.auxTarget ?? this._auxPlaceholder;
@@ -610,7 +610,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 			}
 
-			yield;
+			yield updateWork;
 
 		}
 

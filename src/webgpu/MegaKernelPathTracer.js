@@ -123,8 +123,9 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 		// Number of tile cycles that have finished, ie. the sample count every pixel has reached
 		let completedSamples = 0;
 
-		// the dispatches of the current update
+		// the dispatches of the current update and the pixels they cover
 		let updateDispatches = 0;
+		let updateWork = 0;
 
 		while ( true ) {
 
@@ -135,6 +136,7 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 			if ( this.maxSamples !== 0 && completedSamples >= this.maxSamples ) {
 
 				updateDispatches = 0;
+				updateWork = 0;
 				yield;
 				continue;
 
@@ -179,13 +181,14 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 					// the pixels the tile covers within the frame
 					const tileWidth = Math.min( tileSize.x, _size.x - kernel.offset.x );
 					const tileHeight = Math.min( tileSize.y, _size.y - kernel.offset.y );
-					this._updateWork += Math.max( tileWidth, 0 ) * Math.max( tileHeight, 0 );
+					updateWork += Math.max( tileWidth, 0 ) * Math.max( tileHeight, 0 );
 
 					updateDispatches ++;
 					if ( updateDispatches >= updateSamples ) {
 
+						yield updateWork;
 						updateDispatches = 0;
-						yield;
+						updateWork = 0;
 
 					}
 
