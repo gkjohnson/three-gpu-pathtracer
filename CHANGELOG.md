@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## Unreleased
 ### Added
+- WebGPUPathTracer: AO map and lightmap baking with "AOMapCamera" and "LightmapCamera".
+- WebGPUPathTracer: "getObjectInfo" tells where an object was packed, for cameras that read the scene data.
+- WebGPUPathTracer: "setShadingModel" is public, and the shading model is given the hit it evaluates at, with "AOMapShadingModel" and "LightmapShadingModel" for baking.
 - WebGPUPathTracer: `DirectionalLight.radius`, the angular radius of the light's disk in radians, for soft shadows.
 - WebGPUPathTracer: "maxDiffuseBounces", "maxGlossyBounces" and "maxTransmissiveBounces", limiting each kind of bounce within "maxBounces", as in Cycles.
 - WebGPUPathTracer: Thin walled scattering, like leaves or paper, following "KHR_materials_scatter", with `MeshPhysicalMaterial.scatterStrengthMap` and `multiscatterColorMap`.
