@@ -1,8 +1,9 @@
 import { BatchedMesh, Box3, BoxGeometry, BufferAttribute, BufferGeometry, CapsuleGeometry, Color, ConeGeometry, CylinderGeometry, DirectionalLight, Group, IcosahedronGeometry, MathUtils, Matrix4, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, PerspectiveCamera, Quaternion, RectAreaLight, Sphere, SphereGeometry, TorusGeometry, TorusKnotGeometry, Vector3 } from 'three';
 import { MeshPhysicalNodeMaterial } from 'three/webgpu';
 import {
-	color, float, vec3, vec4, mix, smoothstep, dot, cos, positionLocal, normalView, positionViewDirection, cameraViewMatrix,
-	modelNormalMatrix, mx_noise_float, mx_fractal_noise_float, mx_fractal_noise_vec3, mx_cell_noise_float, mx_worley_noise_float,
+	color, float, vec2, vec3, vec4, mix, smoothstep, step, fract, dot, cos, atan, positionLocal, normalView, positionViewDirection,
+	cameraViewMatrix, modelNormalMatrix, mx_noise_float, mx_fractal_noise_float, mx_fractal_noise_vec3, mx_cell_noise_float,
+	mx_worley_noise_float,
 } from 'three/tsl';
 import { FogVolumeNodeMaterial } from 'three-gpu-pathtracer/webgpu';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -60,6 +61,26 @@ function getTeapot( model ) {
 	const center = box.getCenter( new Vector3() );
 	const scale = 2 / ( box.max.y - box.min.y );
 	parts.forEach( geometry => geometry.translate( - center.x, - box.min.y, - center.z ).scale( scale, scale, scale ) );
+
+	// tangents around the up axis, which anisotropic materials brush along. The model has no uvs to derive them from
+	parts.forEach( geometry => {
+
+		const { position } = geometry.attributes;
+		const tangents = new Float32Array( position.count * 4 );
+		for ( let i = 0; i < position.count; i ++ ) {
+
+			const x = position.getX( i );
+			const z = position.getZ( i );
+			const length = Math.hypot( x, z ) || 1;
+			tangents[ i * 4 + 0 ] = - z / length;
+			tangents[ i * 4 + 2 ] = x / length;
+			tangents[ i * 4 + 3 ] = 1;
+
+		}
+
+		geometry.setAttribute( 'tangent', new BufferAttribute( tangents, 4 ) );
+
+	} );
 
 	const logo = trim[ TEAPOT_TRIM_PARTS.indexOf( 'renderman_Text' ) ];
 	const logoCenter = logo.boundingBox.getCenter( new Vector3() );
@@ -125,13 +146,12 @@ function createTslMaterials() {
 	wood.colorNode = mix( earlywood, latewoodColor, latewood.mul( 0.75 ) ).mul( pores.oneMinus() );
 	wood.normalNode = bumpNormal( p => getPores( p ).negate(), 0.01 );
 
-	// rusted steel: rust patches, rougher and not metallic, gathering toward the bottom. The rust is rough
-	const rusted = new MeshPhysicalNodeMaterial();
-	const rust = smoothstep( 0.45, 0.6, mx_fractal_noise_float( position.mul( 2.5 ), 5 ).mul( 0.5 ).add( 0.5 ).add( position.y.mul( - 0.15 ).add( 0.1 ) ) );
-	rusted.colorNode = mix( color( 0xa0a6ac ), mix( color( 0x5a200a ), color( 0x9a4a1a ), mx_noise_float( position.mul( 20 ) ).mul( 0.5 ).add( 0.5 ) ), rust );
-	rusted.metalnessNode = rust.oneMinus();
-	rusted.roughnessNode = mix( float( 0.25 ), float( 0.85 ), rust );
-	rusted.normalNode = bumpNormal( p => mx_fractal_noise_float( p.mul( 30 ), 2 ), rust.mul( 0.0035 ) );
+	// brushed metal: diagonal bands of anisotropic steel, brushed along the tangents around the up axis, between
+	// shinier bands
+	const brushed = new MeshPhysicalNodeMaterial( { color: 0xc8ccd0, metalness: 1 } );
+	const band = step( 0.5, fract( atan( position.z, position.x ).mul( 10 / ( 2 * Math.PI ) ).add( position.y.mul( 2 ) ) ) );
+	brushed.roughnessNode = mix( float( 0.15 ), float( 0.35 ), band );
+	brushed.anisotropyNode = vec2( band.mul( 0.9 ), 0 );
 
 	// thin film: hammered metal whose hue shifts with the angle to the viewer, as a soap film or anodized titanium, so
 	// each dimple shifts the color
@@ -140,7 +160,7 @@ function createTslMaterials() {
 	const hue = dot( normalView, positionViewDirection ).mul( 1.5 ).add( mx_noise_float( position.mul( 2 ) ).mul( 0.3 ) );
 	film.colorNode = cos( hue.add( vec3( 0, 0.33, 0.67 ) ).mul( Math.PI * 2 ) ).mul( 0.4 ).add( 0.6 );
 
-	return [ marble, lava, wood, rusted, film ];
+	return [ marble, lava, wood, brushed, film ];
 
 }
 
