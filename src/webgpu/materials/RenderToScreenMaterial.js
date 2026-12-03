@@ -1,5 +1,5 @@
 import { MeshBasicNodeMaterial, NoToneMapping } from 'three/webgpu';
-import { uv, varying, texture, storageTexture, vec4, toneMapping, uniform, wgslFn, Fn } from 'three/tsl';
+import { uv, varying, texture, storageTexture, vec4, toneMapping, uniform, wgslFn, Fn, materialOpacity } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { createOutputTarget } from '../compute/targets.js';
 import { loadOutputFn } from '../nodes/output.wgsl.js';
@@ -272,17 +272,10 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 		this.transparent = true;
 		this.colorNode = clampColorFn( vec4( toneMappingNode.rgb, toneMappingNode.a ), maxValueUniform );
 
-		// whether values are written as is, negative ones too. three.js clamps a material's color at zero, so the color
-		// is the whole output instead
-		this.signed = false;
+		// written as the output so three.js doesn't clamp negative values to zero
+		this.outputNode = vec4( this.colorNode.rgb, this.colorNode.a.mul( materialOpacity ) );
 
 		this.setValues( params );
-
-		if ( this.signed ) {
-
-			this.outputNode = this.colorNode;
-
-		}
 
 	}
 

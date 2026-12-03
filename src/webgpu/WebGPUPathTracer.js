@@ -176,7 +176,9 @@ class TextureCache {
 		} else if ( value.isCubeTexture ) {
 
 			hash = null;
-			value = new CubeToEquirectGenerator( renderer ).generate( value );
+			const generator = new CubeToEquirectGenerator( renderer );
+			value = generator.generate( value );
+			generator.dispose();
 
 		} else if ( value.isRenderTargetTexture ) {
 
@@ -218,8 +220,9 @@ class TextureCache {
 		if ( needsUpdate ) {
 
 			// an equirect map wraps around horizontally and is clamped at the poles
-			value.wrapS = RepeatWrapping;
-			value.wrapT = ClampToEdgeWrapping;
+			const texture = value.isRenderTarget ? value.texture : value;
+			texture.wrapS = RepeatWrapping;
+			texture.wrapT = ClampToEdgeWrapping;
 
 			this.texture?.dispose();
 			this.texture = value;
@@ -706,9 +709,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		} );
 
 		this._blitQuad = new FullScreenQuad( new RenderToScreenNodeMaterial() );
-
-		// draws the unblended outputs without clamping them at zero, built the first time it's drawn
-		this._signedBlitQuad = null;
 
 		// adaptive frame budget and preview state
 		this._timingCount = 0;
@@ -1455,14 +1455,16 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const { envInfo } = _lightsInfo;
 		if ( _environmentCache.setFromScene( scene ) ) {
 
-			envInfo.updateFrom( this._renderer, _environmentCache.texture );
+			const { texture } = _environmentCache;
+			envInfo.updateFrom( this._renderer, texture.isRenderTarget ? texture.texture : texture );
 
 		}
 
 		if ( _backgroundCache.setFromScene( scene ) ) {
 
 			_backgroundInfo.dispose();
-			_backgroundInfo.map = _backgroundCache.texture;
+			const { texture } = _backgroundCache;
+			_backgroundInfo.map = texture.isRenderTarget ? texture.texture : texture;
 
 		}
 
@@ -1922,18 +1924,12 @@ export class WebGPUPathTracer extends EventDispatcher {
 	_drawOutput( output ) {
 
 		const renderer = this._renderer;
-		const beauty = output !== 'accumulated';
-		if ( ! beauty && this._signedBlitQuad === null ) {
-
-			this._signedBlitQuad = new FullScreenQuad( new RenderToScreenNodeMaterial( { signed: true } ) );
-
-		}
-
-		const quad = beauty ? this._blitQuad : this._signedBlitQuad;
+		const quad = this._blitQuad;
 		const material = quad.material;
 		const originalAutoClear = renderer.autoClear;
 
 		// the accumulated samples are written as is. Blending is disabled rather than "transparent", which forces an alpha of 1
+		const beauty = output !== 'accumulated';
 		material.blending = beauty ? NormalBlending : NoBlending;
 
 		if ( beauty ) {
@@ -2170,8 +2166,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		// FullScreenQuad.dispose only disposes the shared geometry, not the material
 		this._blitQuad.dispose();
 		this._blitQuad.material.dispose();
-		this._signedBlitQuad?.dispose();
-		this._signedBlitQuad?.material.dispose();
 		this._atlasDebugQuad?.dispose();
 		this._atlasDebugQuad?.material.dispose();
 		this._sampleDensityQuad?.dispose();
