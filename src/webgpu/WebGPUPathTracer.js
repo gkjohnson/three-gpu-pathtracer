@@ -9,7 +9,7 @@ import { MegaKernelPathTracer } from './MegaKernelPathTracer.js';
 import { WaveFrontPathTracer } from './WaveFrontPathTracer.js';
 import { LightsInfoNode } from './LightsInfoNode.js';
 import { EquirectBackgroundInfo } from './EquirectBackgroundInfo.js';
-import { CubeToEquirectGenerator } from './CubeToEquirectGenerator.js';
+import { CubeToEquirectGenerator } from '../utils/CubeToEquirectGenerator.js';
 import { toHalfFloatArray } from '../utils/TextureUtils.js';
 import { FrameWatchdog } from '../utils/FrameWatchdog.js';
 import { PathtracerBVHComputeData } from './nodes/PathtracerBVHComputeData.js';
