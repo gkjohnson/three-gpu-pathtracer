@@ -50,12 +50,10 @@ export class PathTracerBackend {
 		// whether the kernels are compiling, during which nothing renders
 		this.compiling = false;
 
-		// the gpu time of the last timed update, the budget it ran with and the work it did in the budget's units.
-		// "count" increments per measurement
+		// the gpu time, budget and work of the last timed update. "count" increments per measurement
 		this.timing = { count: 0, frameTime: 0, frameBudget: 0, frameWork: 0 };
 
-		// the work dispatched in the current update, for backends whose work differs from the budget. Zero
-		// means the update did as much as the budget
+		// the work dispatched in the current update, in the budget's units
 		this._updateWork = 0;
 
 		this._renderTask = null;
@@ -261,7 +259,7 @@ export class PathTracerBackend {
 		// an update that dispatched nothing, such as one waiting on kernels to compile, isn't kept
 		if ( timed && this._timestampUIDs.length > 0 ) {
 
-			this._measureFrameTime( this._timestampUIDs, this._updateWork || this.frameBudget );
+			this._measureFrameTime( this._timestampUIDs );
 
 		}
 
@@ -279,10 +277,10 @@ export class PathTracerBackend {
 	}
 
 	// Reads back the gpu time of an update's dispatches into "timing"
-	async _measureFrameTime( uids, work ) {
+	async _measureFrameTime( uids ) {
 
 		// what the update ran with, read before the readback since it may change meanwhile
-		const { renderer, timing, frameBudget } = this;
+		const { renderer, timing, frameBudget, _updateWork } = this;
 		const { backend } = renderer;
 
 		this._timingFrame = true;
@@ -298,7 +296,7 @@ export class PathTracerBackend {
 
 		timing.frameTime = uids.reduce( ( sum, uid ) => sum + backend.getTimestamp( uid ), 0 );
 		timing.frameBudget = frameBudget;
-		timing.frameWork = work;
+		timing.frameWork = _updateWork;
 		timing.count ++;
 
 	}
