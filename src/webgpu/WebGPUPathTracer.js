@@ -707,6 +707,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._blitQuad = new FullScreenQuad( new RenderToScreenNodeMaterial() );
 
+		// draws the unblended outputs without clamping them at zero, built the first time it's drawn
+		this._signedBlitQuad = null;
+
 		// adaptive frame budget and preview state
 		this._timingCount = 0;
 		this._frameTimeTotal = 0;
@@ -1919,12 +1922,18 @@ export class WebGPUPathTracer extends EventDispatcher {
 	_drawOutput( output ) {
 
 		const renderer = this._renderer;
-		const quad = this._blitQuad;
+		const beauty = output !== 'accumulated';
+		if ( ! beauty && this._signedBlitQuad === null ) {
+
+			this._signedBlitQuad = new FullScreenQuad( new RenderToScreenNodeMaterial( { signed: true } ) );
+
+		}
+
+		const quad = beauty ? this._blitQuad : this._signedBlitQuad;
 		const material = quad.material;
 		const originalAutoClear = renderer.autoClear;
 
 		// the accumulated samples are written as is. Blending is disabled rather than "transparent", which forces an alpha of 1
-		const beauty = output !== 'accumulated';
 		material.blending = beauty ? NormalBlending : NoBlending;
 
 		if ( beauty ) {
@@ -2161,6 +2170,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 		// FullScreenQuad.dispose only disposes the shared geometry, not the material
 		this._blitQuad.dispose();
 		this._blitQuad.material.dispose();
+		this._signedBlitQuad?.dispose();
+		this._signedBlitQuad?.material.dispose();
 		this._atlasDebugQuad?.dispose();
 		this._atlasDebugQuad?.material.dispose();
 		this._sampleDensityQuad?.dispose();

@@ -272,7 +272,17 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 		this.transparent = true;
 		this.colorNode = clampColorFn( vec4( toneMappingNode.rgb, toneMappingNode.a ), maxValueUniform );
 
+		// whether values are written as is, negative ones too. three.js clamps a material's color at zero, so the color
+		// is the whole output instead
+		this.signed = false;
+
 		this.setValues( params );
+
+		if ( this.signed ) {
+
+			this.outputNode = this.colorNode;
+
+		}
 
 	}
 
