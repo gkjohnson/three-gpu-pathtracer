@@ -360,12 +360,9 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 					if ( lightIndex == emissiveTrianglesIndex ) {
 
 						lightRec = ${ emissiveTriangles.sample }( position, random.yzw );
-						lightRec.pdf *= selectionPdf;
-						return lightRec;
 
-					}
+					} else
 				` }
-
 				if ( lightIndex == environmentIndex ) {
 
 					// the environment, sampled from its CDF, as a light of kind ENVIRONMENT
