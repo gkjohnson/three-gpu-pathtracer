@@ -67,6 +67,36 @@ export function getEvaluateMaterialGraphFn( graphs, materialGraphs ) {
 
 }
 
+// Returns the function telling whether a material's graphs write its "emission"
+export function getHasEmissionGraphFn( graphs ) {
+
+	const indices = [];
+	graphs.forEach( ( { outputs }, index ) => {
+
+		if ( outputs.some( ( { field } ) => field === 'emission' ) ) {
+
+			indices.push( index );
+
+		}
+
+	} );
+
+	const cases = indices.length > 0 ? `case ${ indices.join( ', ' ) }: { return true; }` : '';
+	return wgslTagFn/* wgsl */`
+		fn hasEmissionGraph( graphIndex: i32 ) -> bool {
+
+			switch ( graphIndex ) {
+
+				${ cases }
+				default: { return false; }
+
+			}
+
+		}
+	`;
+
+}
+
 // joins "wgslTagCode" snippets into one
 function joinCode( codes ) {
 

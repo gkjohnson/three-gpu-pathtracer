@@ -1,6 +1,6 @@
 /** @import { Material, Texture, UniformNode } from 'three/webgpu' */
 import { uniform } from 'three/tsl';
-import { getEvaluateMaterialGraphFn } from './materialGraph.wgsl.js';
+import { getEvaluateMaterialGraphFn, getHasEmissionGraphFn } from './materialGraph.wgsl.js';
 
 /**
  * Builds node materials' TSL graphs into the surface record, as "ShadingModel.materialGraphs".
@@ -21,6 +21,9 @@ export class MaterialGraphs {
 
 		// fn evaluateMaterialGraph( hit, vertexData, view, surf: ptr<function, SurfaceRecord>, discarded: ptr<function, bool> )
 		this.evaluateFn = null;
+
+		// fn hasEmissionGraph( graphIndex: i32 ) -> bool
+		this.hasEmissionFn = null;
 
 	}
 
@@ -63,6 +66,7 @@ export class MaterialGraphs {
 
 			// new graphs can sample different textures, which their build finds again
 			this.evaluateFn = getEvaluateMaterialGraphFn( graphs, this );
+			this.hasEmissionFn = getHasEmissionGraphFn( graphs );
 			this.descriptorUniforms.clear();
 
 		}
