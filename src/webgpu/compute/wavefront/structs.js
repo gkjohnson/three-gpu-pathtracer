@@ -41,8 +41,8 @@ const rayDataMembers = {
 	shadowRayIntersectionIndex: 'int',
 	lightType: 'int',
 
-	// the scatter pdf the next segment's light hits are MIS weighted with, which a transmission through a surface
-	// hidden from shadow rays keeps from the vertex before it
+	// the scatter pdf light hits are MIS weighted with, kept from the previous vertex through surfaces hidden from
+	// shadow rays
 	misPdf: 'float',
 
 	// alpha test pass throughs, counted separately from the bounce count, and how far along the ray they

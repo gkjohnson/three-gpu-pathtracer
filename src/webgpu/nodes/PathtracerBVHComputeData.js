@@ -524,8 +524,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 							// skip the objects not visible to shadow rays. Record the share of bsdf rays this face
 							// would stop on the side the material renders: all of them if it's opaque, its opacity if
-							// it's partially transparent. Bsdf rays it transmits keep the light sample's MIS, like rays
-							// passing a partially transparent surface
+							// it's partially transparent, less the share it transmits, which bsdf rays pass
 							if ( object.visibleToShadowRays == 0u ) {
 
 								let sideOpacity = ${ getHitOpacity }( object.materialIndex, object.color.a, indices, attributesOffset, triResult.barycoord, triResult.side );

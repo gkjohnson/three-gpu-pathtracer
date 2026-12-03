@@ -304,8 +304,8 @@ export class MaterialKernel extends ComputeKernel {
 						// emission, resolved by LogicKernel
 						emission = surface.emission * input.emissionWeight;
 
-						// light through a surface hidden from shadow rays was sampled at the previous vertex already. Camera
-						// rays have no light sample there
+						// the previous vertex's light sample already passed a surface hidden from shadow rays, so this one
+						// skips lights behind it. Camera rays have no previous light sample
 						let isMISWeighted = input.hit.bounce > 0u && input.mediumScattered == 0u;
 						let isShadowHidden = isMISWeighted && objectInfo.visibleToShadowRays == 0u;
 						let skipsLight = isShadowHidden && dot( input.lightDirection, input.hit.normal ) < 0.0;
@@ -345,8 +345,8 @@ export class MaterialKernel extends ComputeKernel {
 						isTerminated = all( scatterRec.color == vec3f( 0.0 ) ) || ${ isTerminatingScatterFunc }( scatterRec );
 						isFullyTransmissive = input.isFullyTransmissive & select( 0u, 1u, scatterRec.isTransmissive );
 
-						// a transmission through a surface hidden from shadow rays, which the light sample at the previous
-						// vertex passed, keeps that vertex's pdf for MIS like an alpha pass through
+						// transmitting through a surface hidden from shadow rays keeps the previous vertex's pdf for MIS, like
+						// an alpha pass through
 						keepsScatterPdf = isShadowHidden && scatterRec.isTransmissive;
 
 						// track the smallest pdf seen along the path for the glossy filter

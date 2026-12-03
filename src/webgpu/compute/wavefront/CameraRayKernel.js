@@ -145,7 +145,6 @@ export class CameraRayKernel extends ComputeKernel {
 				rayDataStorage[ index ].resultColor = vec4f( 0.0, 0.0, 0.0, 1.0 );
 				rayDataStorage[ index ].scatterColor = vec3f( 1.0 );
 				rayDataStorage[ index ].scatterPdf = 1.0;
-				rayDataStorage[ index ].misPdf = 1.0;
 				rayDataStorage[ index ].minPdf = 1.0;
 				rayDataStorage[ index ].isFullyTransmissive = 1u;
 				rayDataStorage[ index ].emission = vec3f( 0.0 );
