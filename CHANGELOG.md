@@ -51,6 +51,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: The material "castShadow" field, which had no effect. Use "visibleToShadowRays" on the object.
 
 ### Fixed
+- WebGPUPathTracer: Cube map environments and backgrounds throwing an error.
 - WebGPUPathTracer: Setting an ArrayCamera throwing an error.
 - WebGPUPathTracer: Changing "transmissiveBackground" not restarting a finished render.
 - WebGPUPathTracer: "getRenderTime" and "samplesPerSecond" counting the time spent paused, finished, with the page hidden or between "renderSample" calls, such as after "maxSamples" is reached and then raised.
