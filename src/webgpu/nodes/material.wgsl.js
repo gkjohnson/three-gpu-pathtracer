@@ -779,18 +779,48 @@ export const getHitOpacityFunc = wgslTagFn/* wgsl */ `
 
 `;
 
+const objectsStorage = /* @__PURE__ */ contextProxy( 'bvhData.storage.objects' );
+const getSurfaceRecord = /* @__PURE__ */ contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
+const hasEmissionGraph = /* @__PURE__ */ contextProxyFn( 'shadingModel.materialGraphs.hasEmissionFn' );
+
 // The light emitted by a point on one side of a triangle, for a shading model's "getHitEmission". Sides the material doesn't
 // render don't emit
 export const getHitEmissionFunc = wgslTagFn/* wgsl */ `
 
-	fn getHitEmission( materialIndex: u32, indices: vec3u, attributesOffset: u32, barycoord: vec3f, side: f32 ) -> vec3f {
+	fn getHitEmission( objectIndex: u32, indices: vec3u, barycoord: vec3f, side: f32, faceNormal: vec3f, view: vec3f ) -> vec3f {
 
+		let materialIndex = ${ objectsStorage }[ objectIndex ].materialIndex;
+		let attributesOffset = ${ objectsStorage }[ objectIndex ].attributesOffset;
 		let material = &${ materialsStorage }[ materialIndex ];
 		if ( material.side != 0.0 && side != material.side ) {
 
 			return vec3f( 0.0 );
 
 		}
+
+		// an emission graph runs with the rest of the material, at the point as a hit
+		// TODO: only evaluate the graph fields the emission uses rather than the full surface record
+		${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
+			if ( ${ hasEmissionGraph }( material.graphIndex ) ) {
+
+				var hit: ${ hitRecordStruct };
+				hit.barycoord = barycoord;
+				hit.objectIndex = i32( objectIndex );
+				hit.normal = faceNormal;
+				hit.side = side;
+				hit.indices = indices;
+
+				var vertexData = ${ sampleTrianglePoint }( barycoord, indices, attributesOffset );
+				let matrixWorld = ${ objectsStorage }[ objectIndex ].matrixWorld;
+				vertexData.normal = normalize( transpose( ${ objectsStorage }[ objectIndex ].inverseMatrixWorld ) * vec4f( vertexData.normal.xyz, 0.0 ) );
+				vertexData.tangent = vec4f( ( matrixWorld * vec4f( vertexData.tangent.xyz, 0.0 ) ).xyz, vertexData.tangent.w );
+				vertexData.position = ( matrixWorld * vec4f( vertexData.position, 1.0 ) ).xyz;
+
+				let objectColor = ${ objectsStorage }[ objectIndex ].color;
+				return ${ getSurfaceRecord }( ${ materialsStorage }[ materialIndex ], objectColor, vertexData, hit, view, 0.0 ).emission;
+
+			}
+		` }
 
 		var emission = material.emissiveIntensity * material.emissive;
 		if ( material.emissiveMap != - 1 ) {
