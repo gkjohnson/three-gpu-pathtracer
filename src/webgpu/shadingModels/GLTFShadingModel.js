@@ -796,6 +796,8 @@ export class GLTFShadingModel extends ShadingModel {
 
 	detectFeatures( material, features ) {
 
+		super.detectFeatures( material, features );
+
 		if ( material.isFogVolumeMaterial ) {
 
 			features.setUsed( 'FOG' );
@@ -836,6 +838,13 @@ export class GLTFShadingModel extends ShadingModel {
 		if ( this.getField( material, 'scatterStrength', 0.0 ) > 0.0 ) {
 
 			features.setUsed( 'SUBSURFACE' );
+
+		}
+
+		// a superset of what the emissive triangle light sampling picks up, which also skips hidden objects
+		if ( this.getEmissiveLuminance( material ) > 0 ) {
+
+			features.setUsed( 'EMISSIVE_TRIANGLES' );
 
 		}
 
