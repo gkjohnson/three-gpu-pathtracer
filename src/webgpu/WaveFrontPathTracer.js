@@ -512,6 +512,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		// only sort with material graphs, with a key per graph plus one for none. Changing the graphs replaces this task
 		const { shadingModel } = materialKernel.context;
 		const sortByMaterial = shadingModel.features.isUsed( 'MATERIAL_GRAPHS' );
+		const walksMedia = shadingModel.features.isUsed( 'SUBSURFACE' );
 		const sortKeyCount = sortByMaterial ? shadingModel.materialGraphs.graphs.length + 1 : 0;
 		if ( sortByMaterial && ( ! this.materialSortOffsets || this.materialSortOffsets.count !== sortKeyCount ) ) {
 
@@ -534,8 +535,11 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			const budgetIterations = Math.round( this.frameBudget / activeSlots );
 			const iter = Math.min( MAX_SAMPLE_ITERATIONS, Math.max( minIterations, budgetIterations ) );
 
+			// the path steps this update runs
+			let updateWork = 0;
 			for ( let i = 0; i < iter; i ++ ) {
 
+				updateWork += activeSlots;
 				logicKernel.outputTarget = this.outputTarget;
 				logicKernel.sampleCountTarget = this.sampleCountTarget;
 				logicKernel.auxTarget = this.auxTarget ?? this._auxPlaceholder;
@@ -573,8 +577,12 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				zeroDispatchKernel.target = queueCounters;
 				this.dispatch( zeroDispatchKernel, [ QUEUE_COUNTER_COUNT ] );
 
-				zeroDispatchKernel.target = mediumQueue;
-				this.dispatch( zeroDispatchKernel, [ MEDIUM_QUEUE_HEADER ] );
+				if ( walksMedia ) {
+
+					zeroDispatchKernel.target = mediumQueue;
+					this.dispatch( zeroDispatchKernel, [ MEDIUM_QUEUE_HEADER ] );
+
+				}
 
 				// sort the slots by material graph for MaterialKernel
 				if ( sortByMaterial ) {
@@ -657,22 +665,27 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				this.dispatch( traceShadowRayKernel, shadowDispatchConverter.outputDispatch );
 
 				// Step 5: walk the paths inside media for a capped number of steps
-				queueMediumWalksKernel.rayDataStorage = rayDataStorage;
-				queueMediumWalksKernel.mediumQueue = mediumQueue;
-				queueMediumWalksKernel.rayCount = rayCount;
-				this.dispatch( queueMediumWalksKernel, queueMediumWalksKernel.getDispatchSize( rayCount, 1, 1 ) );
+				// only subsurface volumes start walks
+				if ( walksMedia ) {
 
-				// the medium queue's length leads it, where the converter reads it as a counter
-				mediumDispatchConverter.queueCounters = mediumQueue;
-				this.dispatch( mediumDispatchConverter, [ 1, 1, 1 ] );
+					queueMediumWalksKernel.rayDataStorage = rayDataStorage;
+					queueMediumWalksKernel.mediumQueue = mediumQueue;
+					queueMediumWalksKernel.rayCount = rayCount;
+					this.dispatch( queueMediumWalksKernel, queueMediumWalksKernel.getDispatchSize( rayCount, 1, 1 ) );
 
-				subsurfaceKernel.rayDataStorage = rayDataStorage;
-				subsurfaceKernel.mediumQueue = mediumQueue;
-				subsurfaceKernel.rayIntersectionsStorage = rayIntersectionsStorage;
-				subsurfaceKernel.rayCount = rayCount;
-				subsurfaceKernel.maxSubsurfaceBounces = this.maxSubsurfaceBounces;
-				subsurfaceKernel.stepsPerPass = this.mediumStepsPerPass;
-				this.dispatch( subsurfaceKernel, mediumDispatchConverter.outputDispatch );
+					// the medium queue's length leads it, where the converter reads it as a counter
+					mediumDispatchConverter.queueCounters = mediumQueue;
+					this.dispatch( mediumDispatchConverter, [ 1, 1, 1 ] );
+
+					subsurfaceKernel.rayDataStorage = rayDataStorage;
+					subsurfaceKernel.mediumQueue = mediumQueue;
+					subsurfaceKernel.rayIntersectionsStorage = rayIntersectionsStorage;
+					subsurfaceKernel.rayCount = rayCount;
+					subsurfaceKernel.maxSubsurfaceBounces = this.maxSubsurfaceBounces;
+					subsurfaceKernel.stepsPerPass = this.mediumStepsPerPass;
+					this.dispatch( subsurfaceKernel, mediumDispatchConverter.outputDispatch );
+
+				}
 
 			}
 
@@ -689,7 +702,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 			}
 
-			yield;
+			yield updateWork;
 
 		}
 

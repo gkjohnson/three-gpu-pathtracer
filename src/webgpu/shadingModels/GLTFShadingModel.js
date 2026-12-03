@@ -834,6 +834,13 @@ export class GLTFShadingModel extends ShadingModel {
 
 		}
 
+		// a superset of "isSubsurfaceMaterial", which also needs a scattering color and extinction
+		if ( this.getField( material, 'scatterStrength', 0.0 ) > 0.0 ) {
+
+			features.setUsed( 'SUBSURFACE' );
+
+		}
+
 		// a superset of what the emissive triangle light sampling picks up, which also skips hidden objects
 		if ( this.getEmissiveLuminance( material ) > 0 ) {
 
@@ -843,13 +850,19 @@ export class GLTFShadingModel extends ShadingModel {
 
 	}
 
-	// the emissive color and intensity, ignoring the emissive map. Fog boundaries don't emit
-	// TODO: sample emission graphs as lights
+	// the emissive color and intensity, ignoring the emissive map. Fog boundaries don't emit. An emission graph can't be
+	// evaluated here, so it's weighted as 1, which only affects the noise
 	getEmissiveLuminance( material ) {
 
-		if ( ! material || ! material.emissive || material.isFogVolumeMaterial || material.emissiveNode ) {
+		if ( ! material || material.isFogVolumeMaterial || ! ( material.emissive || material.emissiveNode ) ) {
 
 			return 0;
+
+		}
+
+		if ( material.emissiveNode ) {
+
+			return 1;
 
 		}
 

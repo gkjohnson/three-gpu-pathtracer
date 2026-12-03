@@ -52,9 +52,9 @@ const _drawingBufferSize = /* @__PURE__ */ new Vector2();
 const COMPLETE_CHECK_INTERVAL = 250;
 
 // How the adaptive frame budget follows the measured frame time. The budget is only reconsidered once
-// a window of measurements has been taken at it, and only changes when their average is off the target
-// by the threshold ratio, since a wavefront budget change reallocates the path buffers. It moves at most
-// the step ratio per window.
+// a window of measurements, or that many target frames of gpu time, has been taken at it, and only changes when
+// their average is off the target by the threshold ratio, since a wavefront budget change reallocates the path
+// buffers. It moves at most the step ratio per window.
 // TODO: adapt more often, with a window of around 4, once the wavefront path buffers are grow-only so a budget
 // change only changes the active slot count rather than reallocating them
 const BUDGET_WINDOW = 16;
@@ -176,7 +176,9 @@ class TextureCache {
 		} else if ( value.isCubeTexture ) {
 
 			hash = null;
-			value = new CubeToEquirectGenerator( renderer ).generate( value );
+			const generator = new CubeToEquirectGenerator( renderer );
+			value = generator.generate( value );
+			generator.dispose();
 
 		} else if ( value.isRenderTargetTexture ) {
 
@@ -218,8 +220,9 @@ class TextureCache {
 		if ( needsUpdate ) {
 
 			// an equirect map wraps around horizontally and is clamped at the poles
-			value.wrapS = RepeatWrapping;
-			value.wrapT = ClampToEdgeWrapping;
+			const texture = value.isRenderTarget ? value.texture : value;
+			texture.wrapS = RepeatWrapping;
+			texture.wrapT = ClampToEdgeWrapping;
 
 			this.texture?.dispose();
 			this.texture = value;
@@ -710,6 +713,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		// adaptive frame budget and preview state
 		this._timingCount = 0;
 		this._frameTimeTotal = 0;
+		this._frameWorkTotal = 0;
 		this._frameTimeCount = 0;
 		this._warnedTimestamps = false;
 
@@ -1452,14 +1456,16 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const { envInfo } = _lightsInfo;
 		if ( _environmentCache.setFromScene( scene ) ) {
 
-			envInfo.updateFrom( this._renderer, _environmentCache.texture );
+			const { texture } = _environmentCache;
+			envInfo.updateFrom( this._renderer, texture.isRenderTarget ? texture.texture : texture );
 
 		}
 
 		if ( _backgroundCache.setFromScene( scene ) ) {
 
 			_backgroundInfo.dispose();
-			_backgroundInfo.map = _backgroundCache.texture;
+			const { texture } = _backgroundCache;
+			_backgroundInfo.map = texture.isRenderTarget ? texture.texture : texture;
 
 		}
 
@@ -1629,22 +1635,26 @@ export class WebGPUPathTracer extends EventDispatcher {
 		if ( ! this.adaptiveFrameBudget || frameBudget !== this.frameBudget ) {
 
 			this._frameTimeTotal = 0;
+			this._frameWorkTotal = 0;
 			this._frameTimeCount = 0;
 			return;
 
 		}
 
+		const { targetFrameTime } = this;
 		this._frameTimeTotal += timing.frameTime;
+		this._frameWorkTotal += timing.frameWork;
 		this._frameTimeCount ++;
-		if ( this._frameTimeCount < BUDGET_WINDOW ) {
+		if ( this._frameTimeCount < BUDGET_WINDOW && this._frameTimeTotal < BUDGET_WINDOW * targetFrameTime ) {
 
 			return;
 
 		}
 
-		const { targetFrameTime } = this;
 		const average = this._frameTimeTotal / this._frameTimeCount;
+		const workPerTime = this._frameWorkTotal / this._frameTimeTotal;
 		this._frameTimeTotal = 0;
+		this._frameWorkTotal = 0;
 		this._frameTimeCount = 0;
 
 		// leave the budget alone while it's close enough to the target
@@ -1655,8 +1665,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
-		// scale the budget to land the average on the target
-		const next = frameBudget * targetFrameTime / average;
+		// the work that fits in the target at the measured rate
+		const next = workPerTime * targetFrameTime;
 		const stepped = MathUtils.clamp( next, frameBudget / BUDGET_MAX_STEP, frameBudget * BUDGET_MAX_STEP );
 		this.frameBudget = Math.max( Math.round( stepped ), MIN_FRAME_BUDGET );
 
@@ -1954,6 +1964,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		material.nearest = ! this.interpolateDisplay;
 		material.fromTexture = this._lowResTarget;
 		material.maxValue = renderer.getRenderTarget()?.texture.type === HalfFloatType ? 65504 : 0;
+		material.clampNegative = beauty;
 		quad.render( renderer );
 
 		renderer.autoClear = originalAutoClear;

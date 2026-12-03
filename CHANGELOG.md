@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: Support for bump maps, with "bumpScale" as a height in object units.
 - WebGPUPathTracer: "interpolateDisplay", set to false to show the render without interpolation when it's drawn at a different size than the canvas.
 - WebGPUPathTracer: "renderTime" and "elapsedTime" in the sample counts, the milliseconds spent rendering and the milliseconds since rendering started.
-- WebGPUPathTracer: Emissive surfaces are sampled as lights, picked with a light tree by their power and distance, so scenes lit by emissive geometry converge much faster.
+- WebGPUPathTracer: Emissive surfaces are sampled as lights, picked with a light tree by their power and distance, so scenes lit by emissive geometry converge much faster. Node materials' "emissiveNode" graphs are sampled too.
 - WebGPUPathTracer: "renderTo", which draws the render into a render target or the canvas, either as presented with the "beauty" output or as the "accumulated" samples alone.
 - WebGPUPathTracer: Support for render target textures as the scene's environment, copied on "updateEnvironment".
 - WebGPUPathTracer: "finished" in the sample counts, the share of pixels done sampling, which "complete" waits on.
@@ -51,6 +51,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: The material "castShadow" field, which had no effect. Use "visibleToShadowRays" on the object.
 
 ### Fixed
+- WebGPUPathTracer: Cube map environments and backgrounds throwing an error.
 - WebGPUPathTracer: Setting an ArrayCamera throwing an error.
 - WebGPUPathTracer: Changing "transmissiveBackground" not restarting a finished render.
 - WebGPUPathTracer: "getRenderTime" and "samplesPerSecond" counting the time spent paused, finished, with the page hidden or between "renderSample" calls, such as after "maxSamples" is reached and then raised.
@@ -64,6 +65,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: Dark background and clear colors rendering darker than set, quantized to 8 bits.
 - WebGPUPathTracer: Fireflies around small bright areas of the environment map, which is now importance sampled with the bilinear filtering it's read with.
 - WebGPUPathTracer: Pixels staying flagged as active after a smaller frame budget drops their path.
+- WebGPUPathTracer: The megakernel's adaptive frame budget overshooting "targetFrameTime" in heavy scenes and alternating between one and two samples per frame in light ones.
 - WebGPUPathTracer: The triangles of a BatchedMesh's geometries being mixed together.
 - WebGPUPathTracer: "stableNoise" not always rendering the same noise.
 - WebGPUPathTracer: Never rendering with "dynamicLowRes" off and a "renderDelay".
