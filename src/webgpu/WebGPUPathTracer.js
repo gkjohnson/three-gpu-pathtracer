@@ -144,7 +144,7 @@ class TextureCache {
 	dispose() {
 
 		this.colorTex.dispose();
-		this.texture?.dispose();
+		( this.texture?.renderTarget ?? this.texture )?.dispose();
 
 	}
 
@@ -223,7 +223,8 @@ class TextureCache {
 			value.wrapS = RepeatWrapping;
 			value.wrapT = ClampToEdgeWrapping;
 
-			this.texture?.dispose();
+			// a render target's texture, from a cube map conversion, is only freed with its target
+			( this.texture?.renderTarget ?? this.texture )?.dispose();
 			this.texture = value;
 			this.hash = hash;
 

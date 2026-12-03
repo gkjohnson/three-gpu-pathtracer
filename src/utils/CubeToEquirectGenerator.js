@@ -1,10 +1,8 @@
 import {
-	DataTexture,
 	EquirectangularReflectionMapping,
 	FloatType,
 	LinearFilter,
 	LinearMipMapLinearFilter,
-	RGBAFormat,
 	RepeatWrapping,
 	NodeMaterial,
 	QuadMesh,
@@ -67,6 +65,7 @@ export class CubeToEquirectGenerator {
 		const target = new RenderTarget( width, height, {
 			type: FloatType,
 			colorSpace: image.colorSpace,
+			depthBuffer: false,
 		} );
 
 		quad.material.envMapNode.value = source;
@@ -80,18 +79,13 @@ export class CubeToEquirectGenerator {
 		renderer.setRenderTarget( currentTarget );
 		renderer.autoClear = currentAutoClear;
 
-		// produce the data texture, copied on the GPU. "dataReady" set to false allocates it without uploading any data
-		const result = new DataTexture( null, width, height, RGBAFormat, FloatType );
+		// the target's texture is the result, freed when it's disposed
+		const result = target.texture;
 		result.minFilter = LinearMipMapLinearFilter;
 		result.magFilter = LinearFilter;
 		result.wrapS = RepeatWrapping;
 		result.wrapT = RepeatWrapping;
 		result.mapping = EquirectangularReflectionMapping;
-		result.source.dataReady = false;
-		result.needsUpdate = true;
-
-		renderer.copyTextureToTexture( target.texture, result );
-		target.dispose();
 
 		return result;
 
