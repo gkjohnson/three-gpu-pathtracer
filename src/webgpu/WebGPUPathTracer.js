@@ -9,7 +9,7 @@ import { MegaKernelPathTracer } from './MegaKernelPathTracer.js';
 import { WaveFrontPathTracer } from './WaveFrontPathTracer.js';
 import { LightsInfoNode } from './LightsInfoNode.js';
 import { EquirectBackgroundInfo } from './EquirectBackgroundInfo.js';
-import { CubeToEquirectGenerator } from '../utils/CubeToEquirectGenerator.js';
+import { CubeToEquirectGenerator } from './CubeToEquirectGenerator.js';
 import { toHalfFloatArray } from '../utils/TextureUtils.js';
 import { FrameWatchdog } from '../utils/FrameWatchdog.js';
 import { PathtracerBVHComputeData } from './nodes/PathtracerBVHComputeData.js';
@@ -145,6 +145,7 @@ class TextureCache {
 
 		this.colorTex.dispose();
 		this.texture?.dispose();
+		this._cubeGenerator?.dispose();
 
 	}
 
@@ -153,6 +154,14 @@ class TextureCache {
 		const { renderer, key, colorTex } = this;
 		let value = scene[ key ];
 		let hash = '';
+
+		// a cube map is drawn to an equirect render target, which is copied below
+		if ( value && value.isCubeTexture ) {
+
+			this._cubeGenerator = this._cubeGenerator ?? new CubeToEquirectGenerator( renderer );
+			value = this._cubeGenerator.generate( value );
+
+		}
 
 		if ( ! value ) {
 
@@ -172,11 +181,6 @@ class TextureCache {
 			value = colorTex;
 			hash = colorTex.image.data.join();
 			colorTex.needsUpdate = hash !== this.hash;
-
-		} else if ( value.isCubeTexture ) {
-
-			hash = null;
-			value = new CubeToEquirectGenerator( renderer ).generate( value );
 
 		} else if ( value.isRenderTargetTexture ) {
 

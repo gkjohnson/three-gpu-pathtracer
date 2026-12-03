@@ -15,7 +15,7 @@ import { Fn, pmremTexture, uniform, uv, vec3, float, sin, cos } from 'three/tsl'
 const PI = Math.PI;
 
 // equirect uv -> world direction, matching three.js' env sampling direction
-const equirectUvToDirection = /*@__PURE__*/ Fn( ( [ coord ] ) => {
+export const equirectUvToDirection = /*@__PURE__*/ Fn( ( [ coord ] ) => {
 
 	const u = coord.x.sub( 0.5 );
 	const v = float( 1.0 ).sub( coord.y );
