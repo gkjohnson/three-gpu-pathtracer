@@ -176,7 +176,9 @@ class TextureCache {
 		} else if ( value.isCubeTexture ) {
 
 			hash = null;
-			value = new CubeToEquirectGenerator( renderer ).generate( value );
+			const generator = new CubeToEquirectGenerator( renderer );
+			value = generator.generate( value );
+			generator.dispose();
 
 		} else if ( value.isRenderTargetTexture ) {
 
@@ -218,8 +220,9 @@ class TextureCache {
 		if ( needsUpdate ) {
 
 			// an equirect map wraps around horizontally and is clamped at the poles
-			value.wrapS = RepeatWrapping;
-			value.wrapT = ClampToEdgeWrapping;
+			const texture = value.isRenderTarget ? value.texture : value;
+			texture.wrapS = RepeatWrapping;
+			texture.wrapT = ClampToEdgeWrapping;
 
 			this.texture?.dispose();
 			this.texture = value;
@@ -1452,14 +1455,16 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const { envInfo } = _lightsInfo;
 		if ( _environmentCache.setFromScene( scene ) ) {
 
-			envInfo.updateFrom( this._renderer, _environmentCache.texture );
+			const { texture } = _environmentCache;
+			envInfo.updateFrom( this._renderer, texture.isRenderTarget ? texture.texture : texture );
 
 		}
 
 		if ( _backgroundCache.setFromScene( scene ) ) {
 
 			_backgroundInfo.dispose();
-			_backgroundInfo.map = _backgroundCache.texture;
+			const { texture } = _backgroundCache;
+			_backgroundInfo.map = texture.isRenderTarget ? texture.texture : texture;
 
 		}
 
