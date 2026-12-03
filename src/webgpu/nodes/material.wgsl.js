@@ -799,6 +799,7 @@ export const getHitEmissionFunc = wgslTagFn/* wgsl */ `
 		}
 
 		// an emission graph runs with the rest of the material, at the point as a hit
+		// TODO: only evaluate the graph fields the emission uses rather than the full surface record
 		${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
 			if ( ${ hasEmissionGraph }( material.graphIndex ) ) {
 
