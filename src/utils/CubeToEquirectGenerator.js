@@ -1,55 +1,75 @@
-/** @import { CubeTexture, Texture, WebGPURenderer } from 'three/webgpu' */
-import { RenderTarget, FloatType, RGBAFormat, NodeMaterial, QuadMesh } from 'three/webgpu';
+import {
+	DataTexture,
+	EquirectangularReflectionMapping,
+	FloatType,
+	LinearFilter,
+	LinearMipMapLinearFilter,
+	RGBAFormat,
+	RepeatWrapping,
+	NodeMaterial,
+	QuadMesh,
+	RenderTarget,
+} from 'three/webgpu';
 import { cubeTexture, uv } from 'three/tsl';
 import { equirectUvToDirection } from '../webgpu/BlurredEnvMapGenerator.js';
 
-/**
- * Draws a cube texture into an equirectangular render target.
- */
-export class CubeToEquirectGenerator {
+class CubeToEquirectMaterial extends NodeMaterial {
 
-	/**
-	 * @param {WebGPURenderer} renderer
-	 */
-	constructor( renderer ) {
+	constructor() {
 
-		this._renderer = renderer;
-		this._cubeNode = cubeTexture( null, equirectUvToDirection( uv() ) );
+		super();
 
-		const material = new NodeMaterial();
-		material.colorNode = this._cubeNode;
-		material.toneMapped = false;
-
-		this._quad = new QuadMesh( material );
-		this._target = new RenderTarget( 1, 1, { type: FloatType, format: RGBAFormat, depthBuffer: false } );
+		// the cube texture node flips the x axis for non render target cube maps itself
+		this.envMapNode = cubeTexture( null, equirectUvToDirection( uv() ) );
+		this.colorNode = this.envMapNode;
+		this.toneMapped = false;
+		this.depthWrite = false;
+		this.depthTest = false;
 
 	}
 
-	/**
-	 * Renders the cube texture to the generator's render target.
-	 *
-	 * @param {CubeTexture} source
-	 * @param {number} [width=null] - Output width. Defaults to four times the face size.
-	 * @param {number} [height=null] - Output height. Defaults to twice the face size.
-	 * @returns {Texture} The render target's texture, owned by the generator and overwritten on the next call.
-	 */
+}
+
+export class CubeToEquirectGenerator {
+
+	constructor( renderer ) {
+
+		this._renderer = renderer;
+		this._quad = new QuadMesh( new CubeToEquirectMaterial() );
+
+	}
+
 	generate( source, width = null, height = null ) {
 
 		if ( ! source.isCubeTexture ) {
 
-			throw new Error( 'CubeToEquirectGenerator: Source can only be cube textures.' );
+			throw new Error( 'CubeToEquirectMaterial: Source can only be cube textures.' );
 
 		}
 
+		const image = source.images[ 0 ];
 		const renderer = this._renderer;
 		const quad = this._quad;
-		const target = this._target;
 
-		// faces of HDR cube maps are data textures rather than images
-		const face = source.images[ 0 ];
-		const size = face.image ? face.image.height : face.height;
-		target.setSize( width ?? 4 * size, height ?? 2 * size );
-		this._cubeNode.value = source;
+		// determine the dimensions if not provided
+		if ( width === null ) {
+
+			width = 4 * image.height;
+
+		}
+
+		if ( height === null ) {
+
+			height = 2 * image.height;
+
+		}
+
+		const target = new RenderTarget( width, height, {
+			type: FloatType,
+			colorSpace: image.colorSpace,
+		} );
+
+		quad.material.envMapNode.value = source;
 
 		// save state and render the contents
 		const currentTarget = renderer.getRenderTarget();
@@ -60,19 +80,26 @@ export class CubeToEquirectGenerator {
 		renderer.setRenderTarget( currentTarget );
 		renderer.autoClear = currentAutoClear;
 
-		this._cubeNode.value = null;
+		// produce the data texture, copied on the GPU. "dataReady" set to false allocates it without uploading any data
+		const result = new DataTexture( null, width, height, RGBAFormat, FloatType );
+		result.minFilter = LinearMipMapLinearFilter;
+		result.magFilter = LinearFilter;
+		result.wrapS = RepeatWrapping;
+		result.wrapT = RepeatWrapping;
+		result.mapping = EquirectangularReflectionMapping;
+		result.source.dataReady = false;
+		result.needsUpdate = true;
 
-		return target.texture;
+		renderer.copyTextureToTexture( target.texture, result );
+		target.dispose();
+
+		return result;
 
 	}
 
-	/**
-	 * Frees every GPU resource held by the generator.
-	 */
 	dispose() {
 
 		this._quad.material.dispose();
-		this._target.dispose();
 
 	}
 
