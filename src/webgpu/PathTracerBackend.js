@@ -21,10 +21,6 @@ import {
 const COMPILE_STARTED = 0;
 const COMPILE_COMPLETE = 1;
 
-// GPUTimer replaces the renderer's "trackTimestamp" from three.js r188. Read from the namespace since older versions
-// don't export it
-const { GPUTimer } = THREE;
-
 export class PathTracerBackend {
 
 	constructor( renderer ) {
@@ -65,7 +61,10 @@ export class PathTracerBackend {
 		// still reading back
 		this._timestampUIDs = null;
 		this._timingFrame = false;
-		this._timer = GPUTimer ? new GPUTimer( renderer ) : null;
+
+		// times the updates from three.js r188, which replaces the renderer's "trackTimestamp" with GPUTimer. Read
+		// as a member since older versions don't export it, which a named import would fail to load
+		this.gpuTimer = THREE.GPUTimer ? new THREE.GPUTimer( renderer ) : null;
 
 		this.outputTarget = createOutputTarget( 'Output' );
 		this.sampleCountTarget = createSampleCountTarget( 'Sample Count' );
@@ -259,23 +258,27 @@ export class PathTracerBackend {
 		}
 
 		// time this update unless the last measurement is still reading back
-		const { _timer } = this;
+		const { gpuTimer } = this;
 		const timed = this.canMeasureFrameTime() && ! this._timingFrame;
 		this._timestampUIDs = timed ? [] : null;
-		if ( timed && _timer ) {
+		if ( timed && gpuTimer ) {
 
-			_timer.begin();
+			gpuTimer.begin();
 
 		}
 
 		// the task yields the work the update dispatched
 		const work = this._renderTask.next().value;
-		const timerFrameTime = timed && _timer ? _timer.end().then( result => result && result.delta ) : null;
+		const timerResult = timed && gpuTimer ? gpuTimer.end() : null;
 
 		// an update that dispatched nothing, such as one waiting on kernels to compile, isn't kept
 		if ( timed && this._timestampUIDs.length > 0 ) {
 
-			this._measureFrameTime( timerFrameTime ?? this._readTimestamps( this._timestampUIDs ), work );
+			const frameTime = gpuTimer
+				? timerResult.then( result => result ? result.delta : null )
+				: this._readTimestamps( this._timestampUIDs );
+
+			this._measureFrameTime( frameTime, work );
 
 		}
 
@@ -287,7 +290,7 @@ export class PathTracerBackend {
 	canMeasureFrameTime() {
 
 		const { renderer } = this;
-		return GPUTimer ? renderer.hasFeature( 'timestamp-query' ) : renderer.backend.trackTimestamp;
+		return this.gpuTimer ? renderer.hasFeature( 'timestamp-query' ) : renderer.backend.trackTimestamp;
 
 	}
 

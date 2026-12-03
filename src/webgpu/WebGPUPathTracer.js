@@ -1615,10 +1615,19 @@ export class WebGPUPathTracer extends EventDispatcher {
 	// Adapts the frame budget to the tracer's latest gpu time measurement
 	_readTiming() {
 
-		const { timing } = this._pathTracer;
+		const { timing, gpuTimer } = this._pathTracer;
 		if ( this.adaptiveFrameBudget && ! this._pathTracer.canMeasureFrameTime() && ! this._warnedTimestamps ) {
 
-			console.warn( 'WebGPUPathTracer: "adaptiveFrameBudget" needs timestamp queries, a device with the "timestamp-query" feature and, before three.js r188, a renderer created with "trackTimestamp: true".' );
+			if ( gpuTimer ) {
+
+				console.warn( 'WebGPUPathTracer: "adaptiveFrameBudget" needs a device with the "timestamp-query" feature.' );
+
+			} else {
+
+				console.warn( 'WebGPUPathTracer: "adaptiveFrameBudget" needs timestamp queries. Create the renderer with "trackTimestamp: true" on a device that supports them.' );
+
+			}
+
 			this._warnedTimestamps = true;
 
 		}
