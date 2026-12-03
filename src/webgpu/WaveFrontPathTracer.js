@@ -298,8 +298,8 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 	// Reallocates the per slot buffers to "count" slots. Slots that survive carry their ray data
 	// over, dropped slots clear their pixel's active flag, and added slots start idle. Only
-	// the slots in use, up to the pixel count, hold pixels. The trace queues and results only live
-	// within a frame, so they start empty.
+	// the slots in use, up to the pixel count, hold pixels. The trace queues are reset right after
+	// a resize, so they start empty.
 	_resizePool( count, pixelCount ) {
 
 		const { resetSlotsKernel, copyRayDataKernel } = this;
