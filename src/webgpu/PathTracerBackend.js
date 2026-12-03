@@ -1,3 +1,4 @@
+import * as THREE from 'three/webgpu';
 import { StorageBufferAttribute, TimestampQuery } from 'three/webgpu';
 import { uniform } from 'three/tsl';
 import { ZeroOutKernel } from './compute/ZeroOutKernel.js';
@@ -60,6 +61,10 @@ export class PathTracerBackend {
 		// still reading back
 		this._timestampUIDs = null;
 		this._timingFrame = false;
+
+		// times the updates from three.js r188, which replaces the renderer's "trackTimestamp" with GPUTimer. Read
+		// as a member since older versions don't export it, which a named import would fail to load
+		this.gpuTimer = THREE.GPUTimer ? new THREE.GPUTimer( renderer ) : null;
 
 		this.outputTarget = createOutputTarget( 'Output' );
 		this.sampleCountTarget = createSampleCountTarget( 'Sample Count' );
@@ -253,20 +258,39 @@ export class PathTracerBackend {
 		}
 
 		// time this update unless the last measurement is still reading back
-		const timed = renderer.backend.trackTimestamp && ! this._timingFrame;
+		const { gpuTimer } = this;
+		const timed = this.canMeasureFrameTime() && ! this._timingFrame;
 		this._timestampUIDs = timed ? [] : null;
+		if ( timed && gpuTimer ) {
+
+			gpuTimer.begin();
+
+		}
 
 		// the task yields the work the update dispatched
 		const work = this._renderTask.next().value;
+		const timerResult = timed && gpuTimer ? gpuTimer.end() : null;
 
 		// an update that dispatched nothing, such as one waiting on kernels to compile, isn't kept
 		if ( timed && this._timestampUIDs.length > 0 ) {
 
-			this._measureFrameTime( this._timestampUIDs, work );
+			const frameTime = gpuTimer
+				? timerResult.then( result => result ? result.delta : null )
+				: this._readTimestamps( this._timestampUIDs );
+
+			this._measureFrameTime( frameTime, work );
 
 		}
 
 		this._timestampUIDs = null;
+
+	}
+
+	// Whether the gpu time of an update can be measured, which the adaptive frame budget needs
+	canMeasureFrameTime() {
+
+		const { renderer } = this;
+		return this.gpuTimer ? renderer.hasFeature( 'timestamp-query' ) : renderer.backend.trackTimestamp;
 
 	}
 
@@ -279,28 +303,44 @@ export class PathTracerBackend {
 
 	}
 
-	// Reads back the gpu time of an update's dispatches into "timing"
-	async _measureFrameTime( uids, work ) {
+	// Reads the gpu time of an update, a promise of milliseconds or null, into "timing"
+	async _measureFrameTime( frameTimePromise, work ) {
 
 		// what the update ran with, read before the readback since it may change meanwhile
-		const { renderer, timing, frameBudget } = this;
-		const { backend } = renderer;
+		const { timing, frameBudget } = this;
 
 		this._timingFrame = true;
-		await renderer.resolveTimestampsAsync( TimestampQuery.COMPUTE );
+		const frameTime = await frameTimePromise;
 		this._timingFrame = false;
 
-		// a resolve already in flight when the update dispatched won't hold its queries
-		if ( ! uids.every( uid => backend.hasTimestampQuery( uid ) ) ) {
+		if ( frameTime === null ) {
 
 			return;
 
 		}
 
-		timing.frameTime = uids.reduce( ( sum, uid ) => sum + backend.getTimestamp( uid ), 0 );
+		timing.frameTime = frameTime;
 		timing.frameBudget = frameBudget;
 		timing.frameWork = work;
 		timing.count ++;
+
+	}
+
+	// Resolves the "trackTimestamp" queries of an update's dispatches, before three.js r188, to their summed gpu time
+	async _readTimestamps( uids ) {
+
+		const { renderer } = this;
+		const { backend } = renderer;
+		await renderer.resolveTimestampsAsync( TimestampQuery.COMPUTE );
+
+		// a resolve already in flight when the update dispatched won't hold its queries
+		if ( ! uids.every( uid => backend.hasTimestampQuery( uid ) ) ) {
+
+			return null;
+
+		}
+
+		return uids.reduce( ( sum, uid ) => sum + backend.getTimestamp( uid ), 0 );
 
 	}
 
