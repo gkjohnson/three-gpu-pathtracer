@@ -123,7 +123,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 				return ${ getDirectLightFn }(
 					lightRec.pdf, lightRec.emission, lightRec.lightType, evalColor, evalPdf,
-					transmittance, shadowHit.skippedOcclusion, shadowHit.skippedTransmission, throughput, bounce + 1u, maxBounces,
+					transmittance, shadowHit.skippedOcclusion, throughput, bounce + 1u, maxBounces,
 				);
 
 			}
@@ -453,6 +453,11 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					var shadowHitPoint = position;
 					var shadowHitNormal = vec3f( 0.0 );
 					var shadowStack = medium.stack;
+
+					// a transmission through a surface hidden from shadow rays, which the light sample at the previous
+					// vertex passed, keeps that vertex's pdf for MIS like an alpha pass through. Camera rays have no light
+					// sample to keep
+					var keepsScatterPdf = false;
 					var emission = vec3f( 0.0 );
 					var isTerminated = false;
 
@@ -566,6 +571,15 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						// emission, gathered below
 						emission = surface.emission * emissionWeight;
 
+						// light through a surface hidden from shadow rays was sampled at the previous vertex already. Camera
+						// rays have no light sample there
+						let isShadowHidden = isMISWeighted && objectInfo.visibleToShadowRays == 0u;
+						if ( isShadowHidden && dot( lightRec.direction, hit.normal ) < 0.0 ) {
+
+							lightRec.pdf = 0.0;
+
+						}
+
 						// evaluate the bsdf toward the light. The pdf is 0 without NEE
 						if ( lightRec.pdf > 0.0 ) {
 
@@ -595,6 +609,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 						isTerminated = all( scatterRec.color == vec3f( 0.0 ) ) || ${ isTerminatingScatterFunc }( scatterRec );
 						isFullyTransmissive = isFullyTransmissive && scatterRec.isTransmissive;
+						keepsScatterPdf = isShadowHidden && scatterRec.isTransmissive;
 
 						// track the smallest pdf seen along the path for the glossy filter
 						minPdf = min( minPdf, scatterRec.pdf );
@@ -666,7 +681,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 					// apply the scatter across the next segment
 					throughputColor *= scatterRec.color / scatterRec.pdf;
-					scatterPdf = scatterRec.pdf;
+					scatterPdf = select( scatterRec.pdf, scatterPdf, keepsScatterPdf );
 					mediumScattered = false;
 					if ( all( throughputColor == vec3f( 0.0 ) ) ) {
 

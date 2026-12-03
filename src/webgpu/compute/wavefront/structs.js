@@ -41,6 +41,10 @@ const rayDataMembers = {
 	shadowRayIntersectionIndex: 'int',
 	lightType: 'int',
 
+	// the scatter pdf the next segment's light hits are MIS weighted with, which a transmission through a surface
+	// hidden from shadow rays keeps from the vertex before it
+	misPdf: 'float',
+
 	// alpha test pass throughs, counted separately from the bounce count, and how far along the ray they
 	// moved the start of its traversal. The ray keeps the origin it scattered from
 	alphaDepth: 'uint',
@@ -142,9 +146,6 @@ export const shadowTraceResultStruct = new StructTypeNode( {
 
 	// the share of bsdf rays the skipped faces would stop, whose light weight moves to the light sample
 	skippedOcclusion: 'float',
-
-	// the share of bsdf rays the skipped faces would transmit, which find the light with full weight past them
-	skippedTransmission: 'float',
 
 }, 'ShadowTraceResult' );
 

@@ -126,8 +126,7 @@ export class LogicKernel extends ComputeKernel {
 
 						let directLight = ${ getDirectLightFn }(
 							input.lightPdf, input.lightEmission, input.lightType, input.lightEvalColor, input.lightEvalPdf,
-							shadowHit.transmittance, shadowHit.skippedOcclusion, shadowHit.skippedTransmission, throughputColor,
-							input.hit.bounce, maxBounces,
+							shadowHit.transmittance, shadowHit.skippedOcclusion, throughputColor, input.hit.bounce, maxBounces,
 						);
 						resultColor += vec4f( directLight, 0.0 );
 
@@ -189,7 +188,7 @@ export class LogicKernel extends ComputeKernel {
 					let isMISWeighted = misEnabled != 0u && input.hit.bounce > 0u && input.mediumScattered == 0u;
 
 					// forward hits on area lights along the traced segment, which starts "rayStart" along the ray
-					let segmentLightHits = ${ getLightHitsFn }( input.origin, input.direction, input.rayStart, input.rayStart + segmentDist, throughputColor, input.scatterPdf, isMISWeighted, input.hit.bounce );
+					let segmentLightHits = ${ getLightHitsFn }( input.origin, input.direction, input.rayStart, input.rayStart + segmentDist, throughputColor, input.misPdf, isMISWeighted, input.hit.bounce );
 					lightHitColor += segmentLightHits.rgb;
 					cameraHitLight = cameraHitLight || ( input.hit.bounce == 0u && segmentLightHits.a > 0.0 );
 
@@ -222,7 +221,7 @@ export class LogicKernel extends ComputeKernel {
 						var emissionWeight = 1.0;
 						if ( isMISWeighted && didHitSurface ) {
 
-							emissionWeight = ${ getEmissiveHitWeightFn }( input.origin, position, hitResult.normal, u32( hitResult.objectIndex ), hitResult.indices.w, input.scatterPdf );
+							emissionWeight = ${ getEmissiveHitWeightFn }( input.origin, position, hitResult.normal, u32( hitResult.objectIndex ), hitResult.indices.w, input.misPdf );
 
 						}
 
@@ -260,7 +259,7 @@ export class LogicKernel extends ComputeKernel {
 
 								// weighted against the light sampling choosing the environment
 								let envPdf = ${ getEnvironmentPdfFn }( input.origin, input.direction );
-								misWeight = select( 1.0, ${ misHeuristicFn }( input.scatterPdf, envPdf ), envPdf > 0.0 );
+								misWeight = select( 1.0, ${ misHeuristicFn }( input.misPdf, envPdf ), envPdf > 0.0 );
 
 							}
 
@@ -291,7 +290,7 @@ export class LogicKernel extends ComputeKernel {
 								if ( misEnabled != 0u && ${ getEnvTotalSum }() > 0.0 && ${ envIntensityNode } > 0.0 ) {
 
 									let envPdf = ${ getEnvDirPdf }( input.direction );
-									misWeight = ${ misHeuristicFn }( input.scatterPdf, envPdf );
+									misWeight = ${ misHeuristicFn }( input.misPdf, envPdf );
 
 								}
 
