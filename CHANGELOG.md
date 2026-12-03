@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: The megakernel indexes each pixel's random sequence by its own sample count, as the wavefront does.
 - WebGPUPathTracer: The megakernel measures its sample counts on the GPU, as the wavefront does.
 - WebGPUPathTracer: Random samples only compute the Sobol dimensions they use, so the megakernel renders up to 5% faster.
-- WebGPUPathTracer: The fog, clearcoat, sheen, iridescence, anisotropy and transmission code, including thin walls and dispersion, is only compiled into the kernels when a material uses it, so scenes without them render faster.
+- WebGPUPathTracer: The fog, subsurface, clearcoat, sheen, iridescence, anisotropy and transmission code, including thin walls and dispersion, and the emissive light sampling, is only compiled into the kernels when a material uses it, so scenes without them render faster.
 - WebGPUPathTracer: The wavefront path tracer sorts its paths by material graph before shading, so scenes with many graphs render up to 1.7x faster.
 - WebGPUPathTracer: Dispersion samples its wavelengths over 380 to 780 nm in proportion to their visible brightness, as Cycles does, reducing color noise.
 - WebGPUPathTracer: "dispose" no longer disposes the attached denoiser and upscaler.
@@ -60,7 +60,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: "reset" restoring an old "frameBudget" when "adaptiveFrameBudget" is off.
 - WebGPUPathTracer: Alpha test not working correctly when "transparent" is not set.
 - WebGPUPathTracer: The wavefront path tracer failing to compile in Safari.
-- WebGPUPathTracer, WebGLPathTracer: Materials without a "color" field, such as NodeMaterial and ShaderMaterial, throwing an error.
+- WebGPUPathTracer: Materials without a "color" field, such as NodeMaterial and ShaderMaterial, throwing an error.
 - WebGPUPathTracer: "sheenRoughnessMap" being read from the red channel instead of alpha.
 - WebGPUPathTracer: Dark background and clear colors rendering darker than set, quantized to 8 bits.
 - WebGPUPathTracer: Fireflies around small bright areas of the environment map, which is now importance sampled with the bilinear filtering it's read with.
@@ -73,6 +73,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: An error thrown when it's disposed right after being created, such as in React's StrictMode.
 - WebGPUPathTracer: Dark colors in sRGB textures banding, since the texture atlas stored them decoded to linear in 8 bits.
 - WebGPUPathTracer: Calling "updateMaterials" while "setScene" is building hiding every object in the new scene.
+- WebGPUPathTracer: Light through transmissive objects hidden with "visibleToShadowRays" being counted twice.
 
 ## [0.0.28] - 2026.11.02
 ### Added
