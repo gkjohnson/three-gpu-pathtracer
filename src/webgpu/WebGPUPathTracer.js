@@ -325,8 +325,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
-	 * GPU time in milliseconds of a recent {@link WebGPUPathTracer#renderSample} call. Only measured
-	 * when the renderer is created with `trackTimestamp: true`.
+	 * GPU time in milliseconds of a recent {@link WebGPUPathTracer#renderSample} call. Only measured on a device
+	 * with the "timestamp-query" feature and, before three.js r188, with a renderer created with
+	 * `trackTimestamp: true`.
 	 * @type {number}
 	 * @readonly
 	 */
@@ -793,7 +794,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 		/**
 		 * Whether {@link WebGPUPathTracer#frameBudget} is adjusted to keep each
 		 * {@link WebGPUPathTracer#renderSample} call near {@link WebGPUPathTracer#targetFrameTime} of
-		 * GPU time. Requires a renderer created with `trackTimestamp: true`.
+		 * GPU time. Requires a device with the "timestamp-query" feature and, before three.js r188, a renderer
+		 * created with `trackTimestamp: true`.
 		 * @type {boolean}
 		 * @default true
 		 */
@@ -1614,10 +1616,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 	_readTiming() {
 
 		const { timing } = this._pathTracer;
-		const { trackTimestamp } = this._renderer.backend;
-		if ( this.adaptiveFrameBudget && ! trackTimestamp && ! this._warnedTimestamps ) {
+		if ( this.adaptiveFrameBudget && ! this._pathTracer.canMeasureFrameTime() && ! this._warnedTimestamps ) {
 
-			console.warn( 'WebGPUPathTracer: "adaptiveFrameBudget" needs timestamp queries. Create the renderer with "trackTimestamp: true" on a device that supports them.' );
+			console.warn( 'WebGPUPathTracer: "adaptiveFrameBudget" needs timestamp queries, a device with the "timestamp-query" feature and, before three.js r188, a renderer created with "trackTimestamp: true".' );
 			this._warnedTimestamps = true;
 
 		}
