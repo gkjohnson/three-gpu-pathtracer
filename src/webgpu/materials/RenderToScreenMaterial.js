@@ -59,17 +59,25 @@ function createSampleTexelFn( name, textureType, loadFn ) {
 const sampleArrayTexelFn = createSampleTexelFn( 'sampleArrayTexel', 'texture_storage_2d_array<r32float, read_write>', loadOutputFn );
 const sampleTexelFn = createSampleTexelFn( 'sampleTexel', 'texture_2d<f32>', loadTexelFn );
 
-// keeps half float targets from overflowing to inf. A "maxValue" of 0 disables it
+// keeps half float targets from overflowing to inf, and optionally clamps negative values. A "maxValue" of 0 disables
+// the upper clamp
 const clampColorFn = wgslFn( /* wgsl */`
-	fn clampColor( color: vec4f, maxValue: f32 ) -> vec4f {
+	fn clampColor( color: vec4f, maxValue: f32, clampNegative: u32 ) -> vec4f {
 
+		var result = color;
 		if ( maxValue > 0.0 ) {
 
-			return min( color, vec4f( maxValue ) );
+			result = min( result, vec4f( maxValue ) );
 
 		}
 
-		return color;
+		if ( clampNegative != 0u ) {
+
+			result = max( result, vec4f( 0.0 ) );
+
+		}
+
+		return result;
 
 	}
 ` );
@@ -188,6 +196,18 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 
 	}
 
+	get clampNegative() {
+
+		return this._clampNegativeUniform.value === 1;
+
+	}
+
+	set clampNegative( v ) {
+
+		this._clampNegativeUniform.value = v ? 1 : 0;
+
+	}
+
 	get exposure() {
 
 		return this._toneMapping.exposureNode.value;
@@ -236,6 +256,9 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 		const maxValueUniform = uniform( 0 );
 		this._maxValueUniform = maxValueUniform;
 
+		const clampNegativeUniform = uniform( 0, 'uint' );
+		this._clampNegativeUniform = clampNegativeUniform;
+
 		// sampled for the kind of texture set when the shader builds
 		const sampleColor = Fn( () => {
 
@@ -270,7 +293,7 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 		// NOTE: alpha is being multiplied twice here to accommodate some odd blending in three.js
 		// See mrdoob/three.js#33104. It's possible this should be removed or rethought once fixed.
 		this.transparent = true;
-		this.colorNode = clampColorFn( vec4( toneMappingNode.rgb, toneMappingNode.a ), maxValueUniform );
+		this.colorNode = clampColorFn( vec4( toneMappingNode.rgb, toneMappingNode.a ), maxValueUniform, clampNegativeUniform );
 
 		// written as the output so three.js doesn't clamp negative values to zero
 		this.outputNode = vec4( this.colorNode.rgb, this.colorNode.a.mul( materialOpacity ) );
