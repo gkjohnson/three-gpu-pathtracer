@@ -81,14 +81,25 @@ export function getHasEmissionGraphFn( graphs ) {
 
 	} );
 
-	const cases = indices.length > 0 ? `case ${ indices.join( ', ' ) }: { return true; }` : '';
+	const cases = indices.length === 0 ? '' : /* wgsl */`
+		case ${ indices.join( ', ' ) }: {
+
+			return true;
+
+		}
+	`;
+
 	return wgslTagFn/* wgsl */`
 		fn hasEmissionGraph( graphIndex: i32 ) -> bool {
 
 			switch ( graphIndex ) {
 
 				${ cases }
-				default: { return false; }
+				default: {
+
+					return false;
+
+				}
 
 			}
 
