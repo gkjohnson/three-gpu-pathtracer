@@ -779,6 +779,45 @@ export const getHitOpacityFunc = wgslTagFn/* wgsl */ `
 
 `;
 
+// The share of rays a material's surface transmits, which bsdf rays pass through, for a shading model's
+// "getHitTransmission"
+export const getHitTransmissionFunc = wgslTagFn/* wgsl */ `
+
+	fn getHitTransmission( materialIndex: u32, indices: vec3u, attributesOffset: u32, barycoord: vec3f ) -> f32 {
+
+		let material = &${ materialsStorage }[ materialIndex ];
+		if ( material.transmission == 0.0 ) {
+
+			return 0.0;
+
+		}
+
+		let vertex = ${ sampleTrianglePoint }( barycoord, indices, attributesOffset );
+		var transmission = material.transmission;
+		if ( material.transmissionMap != - 1 ) {
+
+			// the transform is read by index, as in "getHitOpacity"
+			let uv = ${ getUvFromChannel }( vertex, material.transmissionMap );
+			let uvPrime = ${ materialsStorage }[ materialIndex ].transmissionMapTransform * vec3f( uv, 1 );
+			transmission *= ${ sampleTexel }( uvPrime.xy, material.transmissionMap, 0 ).r;
+
+		}
+
+		var metalness = material.metalness;
+		if ( material.metalnessMap != - 1 ) {
+
+			let uv = ${ getUvFromChannel }( vertex, material.metalnessMap );
+			let uvPrime = ${ materialsStorage }[ materialIndex ].metalnessMapTransform * vec3f( uv, 1 );
+			metalness *= ${ sampleTexel }( uvPrime.xy, material.metalnessMap, 0 ).b;
+
+		}
+
+		return transmission * ( 1.0 - metalness );
+
+	}
+
+`;
+
 const objectsStorage = /* @__PURE__ */ contextProxy( 'bvhData.storage.objects' );
 const getSurfaceRecord = /* @__PURE__ */ contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
 const hasEmissionGraph = /* @__PURE__ */ contextProxyFn( 'shadingModel.materialGraphs.hasEmissionFn' );

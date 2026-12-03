@@ -161,6 +161,7 @@ export class MaterialKernel extends ComputeKernel {
 					var emission = vec3f( 0.0 );
 					var minPdf = input.minPdf;
 					var isFullyTransmissive = 0u;
+					var keepsScatterPdf = false;
 					var fogBounces = input.fogBounces;
 					var isTerminated = false;
 
@@ -303,8 +304,14 @@ export class MaterialKernel extends ComputeKernel {
 						// emission, resolved by LogicKernel
 						emission = surface.emission * input.emissionWeight;
 
+						// the previous vertex's light sample already passed a surface hidden from shadow rays, so this one
+						// skips lights behind it. Camera rays have no previous light sample
+						let isMISWeighted = input.hit.bounce > 0u && input.mediumScattered == 0u;
+						let isShadowHidden = isMISWeighted && objectInfo.visibleToShadowRays == 0u;
+						let skipsLight = isShadowHidden && dot( input.lightDirection, input.hit.normal ) < 0.0;
+
 						// evaluate the bsdf toward the light LogicKernel selected. The light pdf is 0 if NEE is disabled
-						if ( input.lightPdf > 0.0 ) {
+						if ( input.lightPdf > 0.0 && ! skipsLight ) {
 
 							let evalRec = ${ bsdfEvalPdfFn }( input.hit, surface, view, input.lightDirection );
 							lightEvalColor = evalRec.color;
@@ -337,6 +344,10 @@ export class MaterialKernel extends ComputeKernel {
 
 						isTerminated = all( scatterRec.color == vec3f( 0.0 ) ) || ${ isTerminatingScatterFunc }( scatterRec );
 						isFullyTransmissive = input.isFullyTransmissive & select( 0u, 1u, scatterRec.isTransmissive );
+
+						// transmitting through a surface hidden from shadow rays keeps the previous vertex's pdf for MIS, like
+						// an alpha pass through
+						keepsScatterPdf = isShadowHidden && scatterRec.isTransmissive;
 
 						// track the smallest pdf seen along the path for the glossy filter
 						minPdf = min( input.minPdf, scatterRec.pdf );
@@ -399,6 +410,7 @@ export class MaterialKernel extends ComputeKernel {
 					// in the logic kernel on the subsequent frame.
 					rayDataStorage[ index ].scatterColor = scatterRec.color;
 					rayDataStorage[ index ].scatterPdf = select( scatterRec.pdf, 0.0, isTerminated );
+					rayDataStorage[ index ].misPdf = select( scatterRec.pdf, input.misPdf, keepsScatterPdf );
 					rayDataStorage[ index ].minPdf = minPdf;
 					rayDataStorage[ index ].isFullyTransmissive = isFullyTransmissive;
 					rayDataStorage[ index ].emission = emission;
