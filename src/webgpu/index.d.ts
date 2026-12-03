@@ -9,7 +9,6 @@ declare module 'three' {
 	export interface Material {
 
 		matte?: boolean;
-		castShadow?: boolean;
 
 	}
 
@@ -37,7 +36,6 @@ declare module 'three' {
 	export interface SpotLight {
 
 		radius?: number;
-		iesMap?: Texture | null;
 
 	}
 
@@ -110,14 +108,6 @@ export class FSRUpscaler {
 	init( renderer: WebGPURenderer ): void;
 	upscale( source: Texture, camera: Camera, width: number, height: number ): Texture;
 	dispose(): void;
-
-}
-
-// node material TSL graphs
-
-export class MaterialGraphs {
-
-	constructor();
 
 }
 

@@ -1,10 +1,10 @@
+/** @import { Box3, Mesh } from 'three/webgpu' */
 import { BufferAttribute, BufferGeometry, StructTypeNode, Vector4, SkinnedMesh, Matrix3, Matrix4, Raycaster, Triangle, Vector3, MeshBasicMaterial, DoubleSide } from 'three/webgpu';
 import { BVHComputeData, intersectRayTriangle, bvhNodeBoundsStruct, bvhNodeStruct, rayStruct, wgslTagFn, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { float, uint } from 'three/tsl';
 import { SkinnedMeshBVH, MeshBVH, SAH, NOT_INTERSECTED, INTERSECTED, STOP_TRAVERSAL, OrientedBox } from 'three-mesh-bvh';
 import { getFogShadowDistanceFn } from './medium.wgsl.js';
 import { ifFeature } from './features.js';
-/** @import { Box3, Mesh } from 'three/webgpu' */
 
 const _colorVec = new Vector4();
 const _instanceMatrix = /* @__PURE__ */ new Matrix4();
@@ -41,6 +41,31 @@ const objectRecordStruct = new StructTypeNode( {
 	_alignment2: 'uint',
 	color: 'vec4f',
 }, 'PathTracerObjectRecord' );
+
+// whether the object, its parents and its batched instance are visible, as three-mesh-bvh writes the record
+// TODO: this copies three-mesh-bvh's private check. Restructure so the visibility is shared with three-mesh-bvh
+// rather than reimplemented here
+function isObjectVisible( object, instanceId ) {
+
+	if ( object.isBatchedMesh && ! object.getVisibleAt( instanceId ) ) {
+
+		return false;
+
+	}
+
+	for ( let curr = object; curr; curr = curr.parent ) {
+
+		if ( curr.visible === false ) {
+
+			return false;
+
+		}
+
+	}
+
+	return true;
+
+}
 
 // three-mesh-bvh's ray hit result. Shadow rays also record the share of bsdf rays the faces they skipped
 // would stop, the share of light the partially transparent surfaces they passed block, and the optical
@@ -236,8 +261,8 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		fns.getUvFromChannel = wgslTagFn/* wgsl */`
 			fn getUvFromChannel( vertexData: ${ structs.attributes }, packed: i32 ) -> vec2f {
 
-				// the uv channel is packed into bits 23-25 of the "*Map" descriptor
-				let channel = u32( ( packed >> 23 ) & 0x7 );
+				// the uv channel is packed into bits 22-24 of the "*Map" descriptor
+				let channel = u32( ( packed >> 22 ) & 0x7 );
 				switch ( channel ) {
 
 					${ cases.join( '\n' ) }
@@ -616,8 +641,8 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 		this.updateUvAttributesFromScene();
 
-		// the material indices are written with the object records, so the shading model's materials must
-		// be updated first
+		// the material indices are written with the object records from the shading model's current materials.
+		// Call "updateMaterialIndices" after updating its materials
 		const { bvh } = this;
 		await super.update();
 
@@ -731,13 +756,9 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		const recordOffset = writeOffset * objectRecordStruct.getLength();
 		const recordBufferU32 = new Uint32Array( targetBuffer );
 
+		// hide the object when there is no material, and show it again once there is
 		const index = shadingModel.getMaterialIndex( this.getMaterial( info ) );
-		if ( index === - 1 ) {
-
-			// hide the object when there is no material
-			recordBufferU32[ recordOffset + RECORD_VISIBLE_WORD ] = 0;
-
-		}
+		recordBufferU32[ recordOffset + RECORD_VISIBLE_WORD ] = index !== - 1 && isObjectVisible( object, instanceId ) ? 1 : 0;
 
 		// save the material index
 		recordBufferU32[ recordOffset + RECORD_MATERIAL_INDEX_WORD ] = index;

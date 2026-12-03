@@ -93,7 +93,7 @@ Renders a blurred copy of the given environment map. The source texture is left 
 
 ## FSRUpscaler
 
-Upscales a path traced image to the drawing buffer size with FSR. Pass one to
+Upscales a path traced image with FSR, to the drawing buffer size when presented. Pass one to
 "WebGPUPathTracer.setUpscaler".
 
 The "Upscaler" class is passed in rather than imported so it does not become a dependency.
@@ -102,6 +102,15 @@ The "Upscaler" class is passed in rather than imported so it does not become a d
 import { Upscaler } from '@pmndrs/upscaler';
 pathTracer.setUpscaler( new FSRUpscaler( { Upscaler } ) );
 ```
+
+
+### .texture
+
+```js
+texture: Texture | null
+```
+
+The last upscaled result, or null until the first upscale.
 
 
 ### .constructor
@@ -128,10 +137,15 @@ init( renderer: WebGPURenderer ): void
 ### .upscale
 
 ```js
-upscale( source: Texture, camera: Camera ): Texture
+upscale(
+	source: Texture,
+	camera: Camera,
+	width: number,
+	height: number
+): Texture
 ```
 
-Upscales a texture to the renderer's drawing buffer size.
+Upscales a texture to the given size.
 
 
 ## OIDNDenoiser
@@ -154,12 +168,12 @@ quality against download size and per tile cost.
 ### events
 
 ```js
-// Fired when a pass started by `update` fails, such as the weights failing to download, with the
-// failure as the event's `error`. No other pass starts until a reset.
-{ type: 'error' }
+// Fired when a pass started by `update` fails, such as the weights failing to download. No other pass
+// starts until a reset.
+{ type: 'error', error: Error }
 
-// Fired as each tile of a pass finishes, with the fraction of the pass done as `progress`.
-{ type: 'progress' }
+// Fired as each tile of a pass finishes, with the fraction of the pass done.
+{ type: 'progress', progress: number }
 ```
 
 ### .texture
@@ -268,6 +282,31 @@ The scene is captured when `setScene` is called, so changes to geometry, materia
 the environment afterward require the matching `update*` function. Any change that invalidates
 the accumulated image restarts it.
 
+> [!NOTE]
+> Node materials' TSL graphs are path traced, with these limitations:
+> - `thicknessNode`, `attenuationDistanceNode`, `attenuationColorNode`, `retroreflectivityNode`, `positionNode`,
+>   `vertexNode`, `fragmentNode`, `outputNode`, `maskNode`, `alphaTestNode`, `aoNode`, `lightsNode`, `envNode` and
+>   the shadow nodes are ignored.
+> - `opacityNode`, the alpha of `colorNode` and `Discard` don't affect shadows, which use the material's own opacity,
+>   so lighting through them is incorrect.
+> - Emissive graphs aren't sampled as lights, so they converge slower than emissive materials.
+> - Transmission graphs don't make a material a volume.
+> - Screen space derivatives are zero, so nodes relying on them, like `mx_heighttonormal`, add no relief.
+> - Custom attributes, uv channels past `uv1`, per instance data like `instanceIndex`, and vertex stage values aren't
+>   available, and custom nodes reading the rendered object while building fail.
+> - Texture bias, gradients and explicit levels are ignored. 3D, cube and array textures count against the kernels'
+>   texture bindings.
+> - Every unique graph is compiled into the kernels, so scenes with many graphs take longer to compile.
+
+> [!NOTE]
+> These fields on three.js objects are read in addition to their own:
+> - `Object3D.visibleToShadowRays`: set to false so the object casts no shadows from sampled lights.
+> - `Material.matte`: renders the object transparent against the rest of the scene, for compositing.
+> - `MeshPhysicalMaterial.scatterStrength`, `multiscatterColor` and `scatterAnisotropy`: volume scattering inside
+>   transmissive materials, following the proposed "KHR_materials_scatter" glTF extension.
+> - `Light.visibleToCameraRays`: whether camera rays see the light's surface.
+> - `SpotLight.radius`: the size of the light, for soft shadows.
+> - `RectAreaLight.isCircular`: makes the light a disk inscribed in its rectangle.
 
 ### events
 
@@ -276,10 +315,9 @@ the accumulated image restarts it.
 // again after a reset, or after `maxSamples` is raised, once the render has caught up.
 { type: 'complete' }
 
-// Fired as the render advances. `stage` is "building", "compiling", "rendering" or "denoising", and
-// `progress` is the fraction of it done, or null when unknown. "rendering" also gives the sample
-// counts as `samples`, reported a few times a second.
-{ type: 'progress' }
+// Fired as the render advances. `progress` is the fraction of the stage done, or null when unknown.
+// "rendering" also gives the sample counts as `samples`, reported a few times a second.
+{ type: 'progress', stage: 'building' | 'compiling' | 'rendering' | 'denoising', progress: number | null, samples?: SampleCounts }
 ```
 
 ### .maxBounces
@@ -330,6 +368,17 @@ maxSubsurfaceBounces: number = 256
 
 Maximum number of scatter events a path can take inside a subsurface scattering volume. Counted
 separately from [WebGPUPathTracer#maxBounces](WebGPUPathTracer#maxBounces). Paths that reach it end, darkening dense volumes.
+
+
+### .maxFogBounces
+
+```js
+maxFogBounces: number = 0
+```
+
+Maximum number of times a path continues after scattering in fog. Light is still sampled at the
+scatter that reaches it, so 0 renders single scattering, as Cycles' volume bounces do. Fog scatters
+also count toward [WebGPUPathTracer#maxBounces](WebGPUPathTracer#maxBounces).
 
 
 ### .maxSamples
@@ -409,15 +458,6 @@ fireflies.
 
 > [!NOTE]
 > `0` disables the clamp. Clamping darkens the image and biases the result.
-
-### .target
-
-```js
-readonly target: Texture | null
-```
-
-The render target the accumulated samples are written into.
-
 
 ### .fadeState
 
@@ -499,27 +539,7 @@ Milliseconds taken to cross fade from the preview to the full render.
 dynamicLowRes: boolean = true
 ```
 
-Whether to render a low resolution preview while the camera is moving.
-
-
-### .lowResScale
-
-```js
-lowResScale: number = 0.1
-```
-
-Resolution of the low resolution preview, as a fraction of the render size. Adjusted when
-[WebGPUPathTracer#adaptiveDynamicRes](WebGPUPathTracer#adaptiveDynamicRes) is set. The preview never has more pixels than a
-frame of [WebGPUPathTracer#frameBudget](WebGPUPathTracer#frameBudget) can render.
-
-
-### .adaptiveDynamicRes
-
-```js
-adaptiveDynamicRes: boolean = true
-```
-
-Whether [WebGPUPathTracer#lowResScale](WebGPUPathTracer#lowResScale) is adjusted to the pixels a frame of
+Whether to render a low resolution preview while the camera is moving, sized to the pixels a frame of
 [WebGPUPathTracer#frameBudget](WebGPUPathTracer#frameBudget) can render.
 
 
@@ -553,6 +573,17 @@ Resolution the path tracer renders at, as a fraction of the canvas size. Lowerin
 converges faster at the cost of detail, and pairs with an upscaler.
 
 
+### .interpolateDisplay
+
+```js
+interpolateDisplay: boolean = true
+```
+
+Whether the render is interpolated when drawn to a canvas of a different size, such as with a
+[WebGPUPathTracer#renderScale](WebGPUPathTracer#renderScale) below one or during the low resolution preview. Set to `false` to show
+each rendered pixel as is. Not used by an upscaler.
+
+
 ### .synchronizeRenderSize
 
 ```js
@@ -571,17 +602,7 @@ renderToCanvas: boolean = true
 
 Whether [WebGPUPathTracer#renderSample](WebGPUPathTracer#renderSample) draws the result to the current render
 target, the canvas by default. Set to `false` to only accumulate, as when baking to a
-texture read through [WebGPUPathTracer#target](WebGPUPathTracer#target).
-
-
-### .asyncCompile
-
-```js
-asyncCompile: boolean = false
-```
-
-Whether to compile the kernels asynchronously so a compile doesn't stall the page. Nothing
-new renders while [WebGPUPathTracer#compiling](WebGPUPathTracer#compiling) is true.
+texture written with [WebGPUPathTracer#renderTo](WebGPUPathTracer#renderTo).
 
 
 ### .generateMissingAttributes
@@ -634,11 +655,10 @@ constructor( renderer: WebGPURenderer )
 async getSampleCountsAsync(): Promise<SampleCounts>
 ```
 
-Measures the per pixel sample counts. Use `min` for convergence checks and `avg` to display.
+Measures the per pixel sample counts. Use `finished` for convergence checks and `avg` to display.
 
 > [!NOTE]
-> The wavefront backend reduces the counts on the GPU and reads them back, so only call
->   this when the numbers are needed.
+> The counts are reduced on the GPU and read back, so only call this when the numbers are needed.
 
 ### .setMultipleImportanceSampling
 
@@ -671,35 +691,26 @@ canvas resolution. Settings live on the instance. Pass null to remove it.
 ### .setScene
 
 ```js
-setScene( scene: Scene, camera: Camera ): void
+async setScene( scene: Scene, camera: Camera ): Promise<void>
 ```
 
 Captures the scene and camera and builds the acceleration structures the kernels trace
-against. Call this once, then use the `update*` functions for later changes.
+against. Call this once, then use the `update*` functions for later changes. Rendering pauses
+on the last frame until the scene is ready.
 
 > [!NOTE]
-> Geometry BVHs are built synchronously, so this blocks for large scenes.
+> Missing geometry BVHs are built in the workers set with [WebGPUPathTracer#setBVHWorker](WebGPUPathTracer#setBVHWorker), or else on
+>   the main thread, which blocks for large scenes. Skinned mesh BVHs are always built on the main thread.
 
 ### .setBVHWorker
 
 ```js
-setBVHWorker( WorkerConstructor: function ): void
+setBVHWorker( WorkerConstructor: function | null ): void
 ```
 
-Sets the worker class [WebGPUPathTracer#setSceneAsync](WebGPUPathTracer#setSceneAsync) builds the mesh geometry BVHs
-with, such as `GenerateMeshBVHWorker` from three-mesh-bvh. Several are created and disposed
-per call so geometries build in parallel.
-
-
-### .setSceneAsync
-
-```js
-async setSceneAsync( scene: Scene, camera: Camera ): Promise<void>
-```
-
-Like [WebGPUPathTracer#setScene](WebGPUPathTracer#setScene) but builds the mesh geometry BVHs in the workers set
-with [WebGPUPathTracer#setBVHWorker](WebGPUPathTracer#setBVHWorker) so the page is not blocked. Skinned meshes are
-still built synchronously.
+Sets the worker class [WebGPUPathTracer#setScene](WebGPUPathTracer#setScene) builds the mesh geometry BVHs with, such as
+`GenerateMeshBVHWorker` from three-mesh-bvh, so the page is not blocked. Several are created and
+disposed per call so geometries build in parallel. They're built on the main thread without one.
 
 
 ### .setRandom
@@ -718,7 +729,11 @@ setCamera( camera: Camera ): void
 ```
 
 Replaces the camera the rays are generated from. Cameras with a `getCameraRayFn`, such as
-`PhysicalCamera` and `EquirectCamera`, provide their own ray generation.
+`PhysicalCamera` and `EquirectCamera`, provide their own ray generation, and optionally
+`getRayOriginBounds( box, boundsToWorld )`, the bounds of where their rays start in camera space.
+Its WGSL `getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray ) -> bool` receives the
+pixel to render and a `[ 0, 1 )` random sample for the point within it, and returns false to skip
+the pixel.
 
 
 ### .updateMaterials
@@ -799,6 +814,26 @@ renderSample(): void
 Accumulates one round of samples and presents the result to the canvas. Call once per frame.
 
 
+### .renderTo
+
+```js
+renderTo(
+	target = null: RenderTarget | null,
+	{
+		output?: 'beauty' | 'accumulated',
+		resize?: boolean,
+	}
+): void
+```
+
+Draws the render into a render target, or the canvas when `null`. "beauty" is the image as
+[WebGPUPathTracer#renderSample](WebGPUPathTracer#renderSample) presents it, and "accumulated" is the averaged samples alone.
+Targets are resized to the output's size unless "resize" is false, in which case an upscaler
+upscales to the target's size. Targets receive linear values, clamped in half float targets.
+
+> [!NOTE]
+> "beauty" blends, so it needs a blendable target format such as half float.
+
 ### .renderDebugBounds
 
 ```js
@@ -862,7 +897,7 @@ it is given. Nothing is drawn until a denoiser that uses them is attached.
 dispose(): void
 ```
 
-Frees every GPU resource held by the tracer, including any attached denoiser and upscaler.
+Frees every GPU resource held by the tracer. An attached denoiser or upscaler isn't disposed.
 
 
 ### .getRenderTime
@@ -871,7 +906,7 @@ Frees every GPU resource held by the tracer, including any attached denoiser and
 getRenderTime(): number
 ```
 
-Milliseconds elapsed since the last reset.
+Milliseconds spent rendering samples since the last reset.
 
 
 ## SampleCounts
@@ -901,10 +936,35 @@ avg: number
 
 Mean sample count across the image.
 
+### .finished
+
+```js
+finished: number
+```
+
+Share of the pixels done sampling, at `maxSamples`.
+
 ### .samplesPerSecond
 
 ```js
 samplesPerSecond: number
 ```
 
-Mean samples accumulated per second since the last reset.
+Mean samples accumulated per second of render time since the last reset.
+
+### .renderTime
+
+```js
+renderTime: number
+```
+
+Milliseconds spent rendering samples since the last reset.
+
+### .elapsedTime
+
+```js
+elapsedTime: number
+```
+
+Milliseconds since rendering started after the last reset, including pauses but
+  not the time the page is hidden.

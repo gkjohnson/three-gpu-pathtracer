@@ -1,5 +1,9 @@
 import { BackSide, FrontSide, DoubleSide, ColorManagement, Vector3 } from 'three/webgpu';
-import { float } from 'three/tsl';
+import {
+	float, vec3, cameraWorldMatrix, diffuseColor, diffuseContribution, metalness, roughness, ior, specularColor,
+	specularColorBlended, specularF90, diffuseRoughness, clearcoat, clearcoatRoughness, sheen, sheenRoughness, iridescence, iridescenceIOR,
+	iridescenceThickness, transmission, dispersion, emissive,
+} from 'three/tsl';
 import { wgslTagFn, contextProxy, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { ShadingModel } from './ShadingModel.js';
 import { specularBrdfFunc, specularBtdfFunc, fresnelMixFunc, conductorFresnelFunc, fresnelCoatFunc, iridescentFresnelFunc, isMatchedIorFunc, thinWallTransmissionRoughnessFunc, transmissionFresnelFunc, getSurfaceRecordFunc, applyDispersionFunc, getHitOpacityFunc, getHitTransmissionFunc, getHitEmissionFunc } from '../nodes/material.wgsl.js';
@@ -20,6 +24,7 @@ import {
 import { rand1, rand2, RNG_INDEX_SCATTER_DIRECTION, RNG_INDEX_SCATTER_TYPE } from '../nodes/random.wgsl.js';
 import { ifFeature } from '../nodes/features.js';
 import { TurquinTexture } from '../TurquinTexture.js';
+import { MaterialGraphs } from '../materialGraphs/MaterialGraphs.js';
 import { iorToF0Func, schlickFresnelFunc, schlickFresnelVecFunc, dielectricFresnelFunc } from '../nodes/utils.wgsl.js';
 
 const _emissive = /* @__PURE__ */ new Vector3();
@@ -53,29 +58,64 @@ export class GLTFShadingModel extends ShadingModel {
 		this.fresnelCoat = fresnelCoat;
 		this.iridescentFresnel = iridescentFresnel;
 		this.transmissionFresnel = transmissionFresnelFunc( iridescentFresnel );
+		this.materialGraphs = new MaterialGraphs();
 
-		// the node material outputs whose TSL graphs replace surface record fields, by property, field and type. The
-		// opacity is written before the color, whose alpha multiplies it as in three.js' "setupDiffuseColor"
+		// the node material outputs whose TSL graphs replace surface record fields, by property, field and type, in the
+		// order three.js' "NodeMaterial.setup" evaluates them, so later graphs read earlier ones. The opacity is written
+		// before the color, whose alpha multiplies it as in three.js' "setupDiffuseColor"
+		const toWorldNormal = node => vec3( node ).transformDirection( cameraWorldMatrix );
 		this.materialGraphOutputs = [
+			// normal graphs are in view space
+			{ property: 'normalNode', field: 'normal', type: 'vec3', transform: toWorldNormal },
+			{ property: 'clearcoatNormalNode', field: 'clearcoatNormal', type: 'vec3', transform: toWorldNormal },
 			{ property: 'opacityNode', field: 'opacity', type: 'float' },
 			{ property: 'colorNode', field: 'color', type: 'vec4', write: 'surf.color = value.rgb; surf.opacity *= value.a;' },
-			{ property: 'roughnessNode', field: 'roughness', type: 'float' },
 			{ property: 'metalnessNode', field: 'metalness', type: 'float' },
-			{ property: 'emissiveNode', field: 'emission', type: 'vec3' },
+			{ property: 'roughnessNode', field: 'roughness', type: 'float' },
+			{ property: 'iorNode', field: 'ior', type: 'float' },
+			{ property: 'specularColorNode', field: 'specularColor', type: 'vec3' },
+			{ property: 'specularIntensityNode', field: 'specularIntensity', type: 'float' },
 			{ property: 'diffuseRoughnessNode', field: 'diffuseRoughness', type: 'float' },
 			{ property: 'clearcoatNode', field: 'clearcoat', type: 'float' },
 			{ property: 'clearcoatRoughnessNode', field: 'clearcoatRoughness', type: 'float' },
 			// a sheen graph is three.js' sheen times sheen color, so it's written to "sheenColor" with full sheen
 			{ property: 'sheenNode', field: 'sheenColor', type: 'vec3', write: 'surf.sheenColor = value; surf.sheen = 1.0;' },
 			{ property: 'sheenRoughnessNode', field: 'sheenRoughness', type: 'float' },
-			{ property: 'transmissionNode', field: 'transmission', type: 'float' },
-			{ property: 'iorNode', field: 'ior', type: 'float' },
-			{ property: 'dispersionNode', field: 'dispersion', type: 'float' },
 			{ property: 'iridescenceNode', field: 'iridescence', type: 'float' },
 			{ property: 'iridescenceIORNode', field: 'iridescenceIor', type: 'float' },
 			{ property: 'iridescenceThicknessNode', field: 'iridescenceThickness', type: 'float' },
-			{ property: 'specularColorNode', field: 'specularColor', type: 'vec3' },
-			{ property: 'specularIntensityNode', field: 'specularIntensity', type: 'float' },
+			{ property: 'anisotropyNode', field: 'anisotropyVector', type: 'vec2' },
+			{ property: 'transmissionNode', field: 'transmission', type: 'float' },
+			{ property: 'dispersionNode', field: 'dispersion', type: 'float' },
+			{ property: 'emissiveNode', field: 'emission', type: 'vec3' },
+		];
+
+		// the material properties later graphs read, as three.js' "setupDiffuseColor" and "setupVariants" assign them.
+		// Roughnesses skip "getRoughness"' geometry roughness, which needs the rasterizer's derivatives
+		// TODO: run the material's own "setupDiffuseColor" and "setupVariants" with its "material*" nodes reading the
+		// record, so three.js assigns these itself instead of this copying its math
+		const iorRatio = '( ( surf.ior - 1.0 ) / ( surf.ior + 1.0 ) )';
+		const specularF0 = `min( ${ iorRatio } * ${ iorRatio } * surf.specularColor, vec3f( 1.0 ) ) * surf.specularIntensity`;
+		this.materialGraphProperties = [
+			{ node: diffuseColor, type: 'vec4', read: 'vec4f( surf.color, surf.opacity )' },
+			{ node: diffuseContribution, type: 'vec3', read: 'surf.color * ( 1.0 - surf.metalness )' },
+			{ node: metalness, type: 'float', read: 'surf.metalness' },
+			{ node: roughness, type: 'float', read: 'clamp( surf.roughness, 0.045, 1.0 )' },
+			{ node: ior, type: 'float', read: 'surf.ior' },
+			{ node: specularColor, type: 'vec3', read: specularF0 },
+			{ node: specularColorBlended, type: 'vec3', read: `mix( ${ specularF0 }, surf.color, surf.metalness )` },
+			{ node: specularF90, type: 'float', read: 'mix( surf.specularIntensity, 1.0, surf.metalness )' },
+			{ node: diffuseRoughness, type: 'float', read: 'saturate( surf.diffuseRoughness )' },
+			{ node: clearcoat, type: 'float', read: 'surf.clearcoat' },
+			{ node: clearcoatRoughness, type: 'float', read: 'clamp( surf.clearcoatRoughness, 0.045, 1.0 )' },
+			{ node: sheen, type: 'vec3', read: 'surf.sheenColor * surf.sheen' },
+			{ node: sheenRoughness, type: 'float', read: 'surf.sheenRoughness' },
+			{ node: iridescence, type: 'float', read: 'surf.iridescence' },
+			{ node: iridescenceIOR, type: 'float', read: 'surf.iridescenceIor' },
+			{ node: iridescenceThickness, type: 'float', read: 'surf.iridescenceThickness' },
+			{ node: transmission, type: 'float', read: 'surf.transmission' },
+			{ node: dispersion, type: 'float', read: 'surf.dispersion' },
+			{ node: emissive, type: 'vec3', read: 'surf.emission' },
 		];
 
 	}
@@ -161,91 +201,95 @@ export class GLTFShadingModel extends ShadingModel {
 					}
 				` }
 
-				// sheen
-				if ( NdotL > 0.0 && surf.sheen > 0.0 ) {
+				${ ifFeature( 'SHEEN' )/* wgsl */`
+					// sheen
+					if ( NdotL > 0.0 && surf.sheen > 0.0 ) {
 
-					result += attenuation * surf.sheen * ${ sheenColorFunc }( ctx.V, ctx.L, ctx.H, surf );
-					attenuation *= mix( 1.0, ${ sheenAlbedoScalingFunc }( ctx.V, ctx.L, surf ), surf.sheen );
-
-				}
-
-				// transmission
-				// handles specular reflection and transmission
-				if ( surf.transmission > 0.0 ) {
-
-					let matchedIor = ${ isMatchedIorFunc }( surf.eta );
-
-					// anisotropic roughness along tangent, bitangent
-					let alphaB = surf.roughness * surf.roughness;
-					let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
-					let alpha = vec2( alphaT, alphaB );
-
-					// multiscatter compensation, looked up at the RMS alpha as in the specular lobe below
-					let compensationRoughness = sqrt( sqrt( 0.5 * dot( alpha, alpha ) ) );
-					var glassBoost = 0.0;
-					if ( matchedIor ) {
-
-						glassBoost = 1.0;
-
-					} else if ( surf.thinWall ) {
-
-						// thin wall halves are reflection-shaped so each is compensated with the conductor albedo at its own roughness.
-						glassBoost = 1.0 / max( ${ this.turquinTexture.sampleConductorFn }( NdotV, compensationRoughness ), 1e-5 );
-
-					} else {
-
-						// volumetric bsdf is scaled by its total reflected + refracted energy
-						glassBoost = 1.0 / max( ${ this.turquinTexture.sampleTransmissiveFn }( NdotV, compensationRoughness, surf.ior, surf.frontFace ), 1e-5 );
+						result += attenuation * surf.sheen * ${ sheenColorFunc }( ctx.V, ctx.L, ctx.H, surf );
+						attenuation *= mix( 1.0, ${ sheenAlbedoScalingFunc }( ctx.V, ctx.L, surf ), surf.sheen );
 
 					}
+				` }
 
-					let fresnelCosine = select( ctx.VdotH, NdotV, surf.thinWall );
-					let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					// transmission
+					// handles specular reflection and transmission
+					if ( surf.transmission > 0.0 ) {
 
-					if ( NdotL < 0.0 ) {
+						let matchedIor = ${ isMatchedIorFunc }( surf.eta );
 
-						var refraction = vec3f( 0.0 );
-						if ( surf.thinWall && ! matchedIor ) {
+						// anisotropic roughness along tangent, bitangent
+						let alphaB = surf.roughness * surf.roughness;
+						let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
+						let alpha = vec2( alphaT, alphaB );
 
-							// evaluate the flipped reflection, compensated at the remapped roughness
-							let wiMirror = vec3f( ctx.L.xy, - ctx.L.z );
-							let thinWallAlpha = vec2f( ${ thinWallTransmissionRoughnessFunc }( alphaB, surf.ior ) );
-							let thinWallEnergySS = max( ${ this.turquinTexture.sampleConductorFn }( NdotV, sqrt( thinWallAlpha.x ) ), 1e-5 );
-							refraction = fresnel.transmittance * ${ this.specularBrdf }( ctx.V, wiMirror, ctx.H, thinWallAlpha ) / thinWallEnergySS;
+						// multiscatter compensation, looked up at the RMS alpha as in the specular lobe below
+						let compensationRoughness = sqrt( sqrt( 0.5 * dot( alpha, alpha ) ) );
+						var glassBoost = 0.0;
+						if ( matchedIor ) {
 
-						} else if ( ! matchedIor ) {
+							glassBoost = 1.0;
 
-							// The default BTDF contains the plain dielectric Fresnel complement. Replace it
-							// with the colored thin-film-aware coefficient shared by sampling and the PDF.
-							let dielectricTransmittance = 1.0 - ${ dielectricFresnelFunc }( abs( ctx.VdotH ), surf.eta );
-							if ( dielectricTransmittance > EPSILON ) {
+						} else if ( surf.thinWall ) {
 
-								refraction = ${ this.specularBtdf }( ctx.V, ctx.L, ctx.H, alpha, surf.eta ) *
-									fresnel.transmittance / dielectricTransmittance * glassBoost;
+							// thin wall halves are reflection-shaped so each is compensated with the conductor albedo at its own roughness.
+							glassBoost = 1.0 / max( ${ this.turquinTexture.sampleConductorFn }( NdotV, compensationRoughness ), 1e-5 );
 
-							}
+						} else {
+
+							// volumetric bsdf is scaled by its total reflected + refracted energy
+							glassBoost = 1.0 / max( ${ this.turquinTexture.sampleTransmissiveFn }( NdotV, compensationRoughness, surf.ior, surf.frontFace ), 1e-5 );
 
 						}
 
-						// the refracted half is not attenuated by the layers above. A volume is entered and exited,
-						// so each crossing takes the square root of the color, as in Cycles
-						let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
-						result += ( 1.0 - surf.metalness ) * surf.transmission * refraction * transmissionTint;
+						let fresnelCosine = select( ctx.VdotH, NdotV, surf.thinWall );
+						let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
 
-					} else {
+						if ( NdotL < 0.0 ) {
 
-						// the raw single scatter lobe scaled by the glass compensation boost rather
-						// than the opaque dielectric boost
-						let specular = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.H, alpha );
-						let dielectricSpecular = specular * glassBoost;
+							var refraction = vec3f( 0.0 );
+							if ( surf.thinWall && ! matchedIor ) {
 
-						let reflection = dielectricSpecular * fresnel.reflectance;
+								// evaluate the flipped reflection, compensated at the remapped roughness
+								let wiMirror = vec3f( ctx.L.xy, - ctx.L.z );
+								let thinWallAlpha = vec2f( ${ thinWallTransmissionRoughnessFunc }( alphaB, surf.ior ) );
+								let thinWallEnergySS = max( ${ this.turquinTexture.sampleConductorFn }( NdotV, sqrt( thinWallAlpha.x ) ), 1e-5 );
+								refraction = fresnel.transmittance * ${ this.specularBrdf }( ctx.V, wiMirror, ctx.H, thinWallAlpha ) / thinWallEnergySS;
 
-						result += attenuation * ( 1.0 - surf.metalness ) * surf.transmission * reflection;
+							} else if ( ! matchedIor ) {
+
+								// The default BTDF contains the plain dielectric Fresnel complement. Replace it
+								// with the colored thin-film-aware coefficient shared by sampling and the PDF.
+								let dielectricTransmittance = 1.0 - ${ dielectricFresnelFunc }( abs( ctx.VdotH ), surf.eta );
+								if ( dielectricTransmittance > EPSILON ) {
+
+									refraction = ${ this.specularBtdf }( ctx.V, ctx.L, ctx.H, alpha, surf.eta ) *
+										fresnel.transmittance / dielectricTransmittance * glassBoost;
+
+								}
+
+							}
+
+							// the refracted half is not attenuated by the layers above. A volume is entered and exited,
+							// so each crossing takes the square root of the color, as in Cycles
+							let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
+							result += ( 1.0 - surf.metalness ) * surf.transmission * refraction * transmissionTint;
+
+						} else {
+
+							// the raw single scatter lobe scaled by the glass compensation boost rather
+							// than the opaque dielectric boost
+							let specular = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.H, alpha );
+							let dielectricSpecular = specular * glassBoost;
+
+							let reflection = dielectricSpecular * fresnel.reflectance;
+
+							result += attenuation * ( 1.0 - surf.metalness ) * surf.transmission * reflection;
+
+						}
 
 					}
-
-				}
+				` }
 
 				// specular
 				// metallic + dielectric + iridescence
@@ -280,21 +324,23 @@ export class GLTFShadingModel extends ShadingModel {
 
 					// iridescence
 					var filmFresnelMax = 0.0;
-					if ( surf.iridescence > 0.0 ) {
+					${ ifFeature( 'IRIDESCENCE' )/* wgsl */`
+						if ( surf.iridescence > 0.0 ) {
 
-						// the media on either side of the film - air outside and the volume interior
-						// as the base on front faces, swapped on back faces so TIR can take effect
-						let outsideIor = select( surf.ior, 1.0, surf.frontFace );
-						let filmBaseIor = select( 1.0, surf.ior, surf.frontFace );
+							// the media on either side of the film - air outside and the volume interior
+							// as the base on front faces, swapped on back faces so TIR can take effect
+							let outsideIor = select( surf.ior, 1.0, surf.frontFace );
+							let filmBaseIor = select( 1.0, surf.ior, surf.frontFace );
 
-						let metallicFilmFresnel = ${ this.iridescentFresnel }( ctx.VdotH, surf.color, surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
-						metallicReflectance = mix( metallicReflectance, metallicFilmFresnel, surf.iridescence );
+							let metallicFilmFresnel = ${ this.iridescentFresnel }( ctx.VdotH, surf.color, surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
+							metallicReflectance = mix( metallicReflectance, metallicFilmFresnel, surf.iridescence );
 
-						let dielectricFilmFresnel = ${ this.iridescentFresnel }( ctx.VdotH, vec3f( ${ iorToF0Func }( filmBaseIor ) ), surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
-						dielectricReflectance = mix( dielectricReflectance, dielectricFilmFresnel, surf.iridescence );
-						filmFresnelMax = max( max( dielectricFilmFresnel.r, dielectricFilmFresnel.g ), dielectricFilmFresnel.b );
+							let dielectricFilmFresnel = ${ this.iridescentFresnel }( ctx.VdotH, vec3f( ${ iorToF0Func }( filmBaseIor ) ), surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
+							dielectricReflectance = mix( dielectricReflectance, dielectricFilmFresnel, surf.iridescence );
+							filmFresnelMax = max( max( dielectricFilmFresnel.r, dielectricFilmFresnel.g ), dielectricFilmFresnel.b );
 
-					}
+						}
+					` }
 
 					let metallic = metallicSpecular * metallicReflectance;
 					let dielectric = dielectricSpecular * dielectricReflectance;
@@ -341,7 +387,12 @@ export class GLTFShadingModel extends ShadingModel {
 				result.pdf = 0.0;
 
 				let wo = normalize( surf.normalInvBasis * worldWo );
-				let woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
+
+				// the view direction in the clearcoat's frame, or the base frame's without clearcoat
+				var woClearcoat = wo;
+				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
+					woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
+				` }
 
 				// TODO: mirror bsdfEval's layer structure - the glass layer should own both its
 				// reflection and refraction halves
@@ -363,10 +414,12 @@ export class GLTFShadingModel extends ShadingModel {
 
 				// TODO: see if we can clean up these flags so they're not necessary
 				var isTransmissionLobe = false;
-				var isDeltaTransmission = false;
-				var deltaTransmittance = vec3f( 1.0 );
-				var deltaProbability = 1.0;
 				var isDead = false;
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					var isDeltaTransmission = false;
+					var deltaTransmittance = vec3f( 1.0 );
+					var deltaProbability = 1.0;
+				` }
 
 				// without clearcoat the lobe chain starts at the specular lobe, so the gated "else" chains onto its "if"
 				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
@@ -414,68 +467,72 @@ export class GLTFShadingModel extends ShadingModel {
 
 					}
 
-				} else if ( lobeSample <= cdfTransmission ) {
+				} else
+				// without transmission the specular "else" chains onto the diffuse "if"
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					if ( lobeSample <= cdfTransmission ) {
 
-					// transmission
-					isTransmissionLobe = true;
+						// transmission
+						isTransmissionLobe = true;
 
-					// anisotropic roughness along tangent, bitangent
-					let alphaB = surf.roughness * surf.roughness;
-					let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
-					let alpha = vec2( alphaT, alphaB );
+						// anisotropic roughness along tangent, bitangent
+						let alphaB = surf.roughness * surf.roughness;
+						let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
+						let alpha = vec2( alphaT, alphaB );
 
-					// sample the half vector first and select reflection or refraction by the
-					// facet fresnel, matching Cycles - total internal reflection drives the
-					// fresnel to 1 so TIR facets always reflect with a matching pdf
-					wh = ${ ggxDirectionFunc }( wo, alpha, directionUV );
+						// sample the half vector first and select reflection or refraction by the
+						// facet fresnel, matching Cycles - total internal reflection drives the
+						// fresnel to 1 so TIR facets always reflect with a matching pdf
+						wh = ${ ggxDirectionFunc }( wo, alpha, directionUV );
 
-					let fresnelCosine = select( dot( wo, wh ), wo.z, surf.thinWall );
-					let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
+						let fresnelCosine = select( dot( wo, wh ), wo.z, surf.thinWall );
+						let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
 
-					let fresnelSample = ( lobeSample - cdfSpecular ) / ( cdfTransmission - cdfSpecular );
-					let doReflect = fresnelSample < fresnel.reflectProbability;
-					if ( doReflect ) {
-
-						wi = - normalize( reflect( wo, wh ) );
-
-					} else if ( ${ isMatchedIorFunc }( surf.eta ) ) {
-
-						// With no IOR boundary, rough transmission collapses to straight-through
-						// delta transmission independent of the sampled microfacet.
-						wi = - wo;
-						wh = vec3f( 0.0, 0.0, 1.0 );
-						isDeltaTransmission = true;
-						deltaTransmittance = fresnel.transmittance;
-						deltaProbability = 1.0 - fresnel.reflectProbability;
-
-					} else if ( surf.thinWall ) {
-
-						// model the double refraction as a single reflection flipped through the
-						// surface at the remapped thin wall roughness
-						let thinWallAlpha = vec2f( ${ thinWallTransmissionRoughnessFunc }( alphaB, surf.ior ) );
-						wh = ${ ggxDirectionFunc }( wo, thinWallAlpha, directionUV );
-						wi = - normalize( reflect( wo, wh ) );
-						wi = vec3f( wi.xy, - wi.z );
-
-					} else {
-
-						wi = refract( - wo, wh, surf.eta );
-
-						// "refract" returns zero on total internal reflection, so reflect instead and let "isDead" drop it
-						if ( dot( wi, wi ) == 0.0 ) {
+						let fresnelSample = ( lobeSample - cdfSpecular ) / ( cdfTransmission - cdfSpecular );
+						let doReflect = fresnelSample < fresnel.reflectProbability;
+						if ( doReflect ) {
 
 							wi = - normalize( reflect( wo, wh ) );
 
+						} else if ( ${ isMatchedIorFunc }( surf.eta ) ) {
+
+							// With no IOR boundary, rough transmission collapses to straight-through
+							// delta transmission independent of the sampled microfacet.
+							wi = - wo;
+							wh = vec3f( 0.0, 0.0, 1.0 );
+							isDeltaTransmission = true;
+							deltaTransmittance = fresnel.transmittance;
+							deltaProbability = 1.0 - fresnel.reflectProbability;
+
+						} else if ( surf.thinWall ) {
+
+							// model the double refraction as a single reflection flipped through the
+							// surface at the remapped thin wall roughness
+							let thinWallAlpha = vec2f( ${ thinWallTransmissionRoughnessFunc }( alphaB, surf.ior ) );
+							wh = ${ ggxDirectionFunc }( wo, thinWallAlpha, directionUV );
+							wi = - normalize( reflect( wo, wh ) );
+							wi = vec3f( wi.xy, - wi.z );
+
+						} else {
+
+							wi = refract( - wo, wh, surf.eta );
+
+							// "refract" returns zero on total internal reflection, so reflect instead and let "isDead" drop it
+							if ( dot( wi, wi ) == 0.0 ) {
+
+								wi = - normalize( reflect( wo, wh ) );
+
+							}
+
 						}
 
-					}
+						// the facet choice must agree with the resulting hemisphere - reflection above,
+						// transmission below. Mismatched samples are dropped since their loss is
+						// refunded by the energy compensation tables
+						isDead = doReflect != ( wi.z > 0.0 );
 
-					// the facet choice must agree with the resulting hemisphere - reflection above,
-					// transmission below. Mismatched samples are dropped since their loss is
-					// refunded by the energy compensation tables
-					isDead = doReflect != ( wi.z > 0.0 );
-
-				} else if ( lobeSample <= cdfTotal ) {
+					} else
+				` } if ( lobeSample <= cdfTotal ) {
 
 					// diffuse
 					// all diffuse BRDF variants share the EON sampling proposal
@@ -496,18 +553,20 @@ export class GLTFShadingModel extends ShadingModel {
 				}
 
 				let worldWi = normalize( surf.normalBasis * wi );
-				if ( isDeltaTransmission ) {
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					if ( isDeltaTransmission ) {
 
-					// Cycles represents a singular event with a large matching BSDF and PDF. Their
-					// ratio preserves throughput while forward MIS correctly gives the event full weight.
-					let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
-					result.color = ( 1.0 - surf.metalness ) * surf.transmission * transmissionTint *
-						deltaTransmittance * ${ SINGULAR_EVENT_SCALE };
-					result.direction = worldWi;
-					result.pdf = weights.transmission * deltaProbability * ${ SINGULAR_EVENT_SCALE };
-					result.isTransmissive = dot( worldWi, surf.faceNormal ) < 0.0;
+						// Cycles represents a singular event with a large matching BSDF and PDF. Their
+						// ratio preserves throughput while forward MIS correctly gives the event full weight.
+						let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
+						result.color = ( 1.0 - surf.metalness ) * surf.transmission * transmissionTint *
+							deltaTransmittance * ${ SINGULAR_EVENT_SCALE };
+						result.direction = worldWi;
+						result.pdf = weights.transmission * deltaProbability * ${ SINGULAR_EVENT_SCALE };
+						result.isTransmissive = dot( worldWi, surf.faceNormal ) < 0.0;
 
-				} else {
+					} else
+				` } {
 
 					// evaluate the shared eval / pdf function for the sampled direction so the sample
 					// and light-sampling paths can never disagree on color or pdf
@@ -541,7 +600,6 @@ export class GLTFShadingModel extends ShadingModel {
 
 				let wo = normalize( surf.normalInvBasis * worldWo );
 				let wi = normalize( surf.normalInvBasis * worldWi );
-				let woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
 
 				let isTransmission = wi.z < 0.0;
 				if ( isTransmission && ${ isMatchedIorFunc }( surf.eta ) ) {
@@ -560,17 +618,25 @@ export class GLTFShadingModel extends ShadingModel {
 
 					wh = normalize( wo + wi );
 
-				} else if ( surf.thinWall ) {
+				} else ${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					if ( surf.thinWall ) {
 
-					// thin wall transmission is modeled as a reflection flipped through the surface
-					wh = normalize( wo + vec3f( wi.xy, - wi.z ) );
+						// thin wall transmission is modeled as a reflection flipped through the surface
+						wh = normalize( wo + vec3f( wi.xy, - wi.z ) );
 
-				} else {
+					} else
+				` } {
 
 					wh = normalize( wi + wo * surf.eta );
 					wh *= sign( wh.z );
 
 				}
+
+				// the view direction in the clearcoat's frame, or the base frame's without clearcoat
+				var woClearcoat = wo;
+				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
+					woClearcoat = normalize( surf.clearcoatInvBasis * worldWo );
+				` }
 
 				let weights = ${ getLobeWeightsFunc }( wo, wo, woClearcoat, vec3( 0, 0, 1 ), ${ CLEARCOAT_IOR }, surf );
 
@@ -609,36 +675,38 @@ export class GLTFShadingModel extends ShadingModel {
 
 				}
 
-				// transmission
-				if ( weights.transmission > 0.0 ) {
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					// transmission
+					if ( weights.transmission > 0.0 ) {
 
-					// anisotropic roughness along tangent, bitangent
-					let alphaB = surf.roughness * surf.roughness;
-					let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
-					let alpha = vec2( alphaT, alphaB );
+						// anisotropic roughness along tangent, bitangent
+						let alphaB = surf.roughness * surf.roughness;
+						let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
+						let alpha = vec2( alphaT, alphaB );
 
-					// the glass lobe selects reflection or refraction by the facet fresnel so
-					// each side carries the corresponding share of the transmission pdf
-					let fresnelCosine = select( dot( wo, wh ), wo.z, surf.thinWall );
-					let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
+						// the glass lobe selects reflection or refraction by the facet fresnel so
+						// each side carries the corresponding share of the transmission pdf
+						let fresnelCosine = select( dot( wo, wh ), wo.z, surf.thinWall );
+						let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
 
-					if ( wi.z > 0.0 ) {
+						if ( wi.z > 0.0 ) {
 
-						result.pdf += weights.transmission * fresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
+							result.pdf += weights.transmission * fresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
 
-					} else if ( surf.thinWall ) {
+						} else if ( surf.thinWall ) {
 
-						// the flipped reflection shares the reflection pdf at the remapped roughness
-						let thinWallAlpha = vec2f( ${ thinWallTransmissionRoughnessFunc }( alphaB, surf.ior ) );
-						result.pdf += weights.transmission * ( 1.0 - fresnel.reflectProbability ) * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, thinWallAlpha );
+							// the flipped reflection shares the reflection pdf at the remapped roughness
+							let thinWallAlpha = vec2f( ${ thinWallTransmissionRoughnessFunc }( alphaB, surf.ior ) );
+							result.pdf += weights.transmission * ( 1.0 - fresnel.reflectProbability ) * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, thinWallAlpha );
 
-					} else {
+						} else {
 
-						result.pdf += weights.transmission * ( 1.0 - fresnel.reflectProbability ) * ${ ggxRefractionAdjustedPDFFunc }( wo, wi, wh, alpha, surf.eta );
+							result.pdf += weights.transmission * ( 1.0 - fresnel.reflectProbability ) * ${ ggxRefractionAdjustedPDFFunc }( wo, wi, wh, alpha, surf.eta );
+
+						}
 
 					}
-
-				}
+				` }
 
 				// diffuse
 				if ( weights.diffuse > 0.0 ) {
@@ -729,6 +797,8 @@ export class GLTFShadingModel extends ShadingModel {
 
 	detectFeatures( material, features ) {
 
+		super.detectFeatures( material, features );
+
 		if ( material.isFogVolumeMaterial ) {
 
 			features.setUsed( 'FOG' );
@@ -741,15 +811,59 @@ export class GLTFShadingModel extends ShadingModel {
 
 		}
 
+		if ( this.getField( material, 'sheen', 0.0 ) > 0.0 || material.sheenNode ) {
+
+			features.setUsed( 'SHEEN' );
+
+		}
+
+		if ( this.getField( material, 'iridescence', 0.0 ) > 0.0 || material.iridescenceNode ) {
+
+			features.setUsed( 'IRIDESCENCE' );
+
+		}
+
+		if ( this.getField( material, 'anisotropy', 0.0 ) > 0.0 || material.anisotropyNode ) {
+
+			features.setUsed( 'ANISOTROPY' );
+
+		}
+
+		if ( this.getField( material, 'transmission', 0.0 ) > 0.0 || material.transmissionNode ) {
+
+			features.setUsed( 'TRANSMISSION' );
+
+		}
+
+		// a superset of "isSubsurfaceMaterial", which also needs a scattering color and extinction
+		if ( this.getField( material, 'scatterStrength', 0.0 ) > 0.0 ) {
+
+			features.setUsed( 'SUBSURFACE' );
+
+		}
+
+		// a superset of what the emissive triangle light sampling picks up, which also skips hidden objects
+		if ( this.getEmissiveLuminance( material ) > 0 ) {
+
+			features.setUsed( 'EMISSIVE_TRIANGLES' );
+
+		}
+
 	}
 
-	// the emissive color and intensity, ignoring the emissive map. Fog boundaries don't emit
-	// TODO: sample emission graphs as lights
+	// the emissive color and intensity, ignoring the emissive map. Fog boundaries don't emit. An emission graph can't be
+	// evaluated here, so it's weighted as 1, which only affects the noise
 	getEmissiveLuminance( material ) {
 
-		if ( ! material || ! material.emissive || material.isFogVolumeMaterial || material.emissiveNode ) {
+		if ( ! material || material.isFogVolumeMaterial || ! ( material.emissive || material.emissiveNode ) ) {
 
 			return 0;
+
+		}
+
+		if ( material.emissiveNode ) {
+
+			return 1;
 
 		}
 
@@ -821,8 +935,8 @@ export class GLTFShadingModel extends ShadingModel {
 
 			intArray[ index ++ ] = this.getTextureDescriptor( m, 'emissiveMap' );
 
-			// normals - offset 16
-			intArray[ index ++ ] = this.getTextureDescriptor( m, 'normalMap' );
+			// normals - offset 16. A normal graph replaces the normal map
+			intArray[ index ++ ] = m.normalNode ? - 1 : this.getTextureDescriptor( m, 'normalMap' );
 			index ++; // because of vec2 alignment
 			if ( 'normalScale' in m ) {
 
@@ -839,7 +953,7 @@ export class GLTFShadingModel extends ShadingModel {
 			// clearcoat - offset 20
 			floatArray[ index ++ ] = this.getField( m, 'clearcoat', 0.0 );
 			intArray[ index ++ ] = this.getTextureDescriptor( m, 'clearcoatMap' );
-			intArray[ index ++ ] = this.getTextureDescriptor( m, 'clearcoatNormalMap' );
+			intArray[ index ++ ] = m.clearcoatNormalNode ? - 1 : this.getTextureDescriptor( m, 'clearcoatNormalMap' );
 			index ++; // because of vec2 alignment
 
 			// offset 24
@@ -932,11 +1046,10 @@ export class GLTFShadingModel extends ShadingModel {
 
 			// alphaMap - offset 48
 			intArray[ index ++ ] = this.getTextureDescriptor( m, 'alphaMap' );
-			intArray[ index ++ ] = Number( this.getField( m, 'castShadow', true ) ); // shadow
 			floatArray[ index ++ ] = m.opacity;
 			floatArray[ index ++ ] = m.alphaTest;
 
-			// side & matte - offset 52. Volumes are entered and left through both faces
+			// side - offset 51. Volumes are entered and left through both faces
 			if ( this.isVolumeMaterial( m ) ) {
 
 				floatArray[ index ++ ] = 0;
@@ -959,9 +1072,10 @@ export class GLTFShadingModel extends ShadingModel {
 
 			}
 
+			// matte - offset 52
 			intArray[ index ++ ] = Number( this.getField( m, 'matte', false ) ); // matte
 			floatArray[ index ++ ] = this.getField( m, 'sheen', 0.0 );
-			index ++; // vec3 alignment requirements
+			index += 2; // vec3 alignment requirements
 
 			// sheenColor - offset 56
 			if ( 'sheenColor' in m ) {
@@ -1064,7 +1178,7 @@ export class GLTFShadingModel extends ShadingModel {
 			floatArray[ index ++ ] = this.getField( m, 'scatterAnisotropy', 0.0 );
 
 			// graphIndex - offset 293
-			intArray[ index ++ ] = this.materialGraphs ? this.materialGraphs.getGraphIndex( m ) : - 1;
+			intArray[ index ++ ] = this.materialGraphs.getGraphIndex( m );
 
 			// padding to the struct's 16 byte alignment
 			index += 2;

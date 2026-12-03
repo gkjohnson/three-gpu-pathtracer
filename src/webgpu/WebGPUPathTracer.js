@@ -52,9 +52,9 @@ const _drawingBufferSize = /* @__PURE__ */ new Vector2();
 const COMPLETE_CHECK_INTERVAL = 250;
 
 // How the adaptive frame budget follows the measured frame time. The budget is only reconsidered once
-// a window of measurements has been taken at it, and only changes when their average is off the target
-// by the threshold ratio, since a wavefront budget change reallocates the path buffers. It moves at most
-// the step ratio per window.
+// a window of measurements, or that many target frames of gpu time, has been taken at it, and only changes when
+// their average is off the target by the threshold ratio, since a wavefront budget change reallocates the path
+// buffers. It moves at most the step ratio per window.
 // TODO: adapt more often, with a window of around 4, once the wavefront path buffers are grow-only so a budget
 // change only changes the active slot count rather than reallocating them
 const BUDGET_WINDOW = 16;
@@ -176,7 +176,9 @@ class TextureCache {
 		} else if ( value.isCubeTexture ) {
 
 			hash = null;
-			value = new CubeToEquirectGenerator( renderer ).generate( value );
+			const generator = new CubeToEquirectGenerator( renderer );
+			value = generator.generate( value );
+			generator.dispose();
 
 		} else if ( value.isRenderTargetTexture ) {
 
@@ -218,8 +220,9 @@ class TextureCache {
 		if ( needsUpdate ) {
 
 			// an equirect map wraps around horizontally and is clamped at the poles
-			value.wrapS = RepeatWrapping;
-			value.wrapT = ClampToEdgeWrapping;
+			const texture = value.isRenderTarget ? value.texture : value;
+			texture.wrapS = RepeatWrapping;
+			texture.wrapT = ClampToEdgeWrapping;
 
 			this.texture?.dispose();
 			this.texture = value;
@@ -242,10 +245,12 @@ class TextureCache {
  */
 
 /**
- * Fired as the render advances. `stage` is "building", "compiling", "rendering" or "denoising", and
- * `progress` is the fraction of it done, or null when unknown. "rendering" also gives the sample
- * counts as `samples`, reported a few times a second.
+ * Fired as the render advances. `progress` is the fraction of the stage done, or null when unknown.
+ * "rendering" also gives the sample counts as `samples`, reported a few times a second.
  * @event WebGPUPathTracer#progress
+ * @property {'building'|'compiling'|'rendering'|'denoising'} stage
+ * @property {number|null} progress
+ * @property {SampleCounts} [samples]
  */
 
 /**
@@ -255,6 +260,30 @@ class TextureCache {
  * The scene is captured when `setScene` is called, so changes to geometry, materials, lights, or
  * the environment afterward require the matching `update*` function. Any change that invalidates
  * the accumulated image restarts it.
+ *
+ * @note Node materials' TSL graphs are path traced, with these limitations:
+ * - `thicknessNode`, `attenuationDistanceNode`, `attenuationColorNode`, `retroreflectivityNode`, `positionNode`,
+ *   `vertexNode`, `fragmentNode`, `outputNode`, `maskNode`, `alphaTestNode`, `aoNode`, `lightsNode`, `envNode` and
+ *   the shadow nodes are ignored.
+ * - `opacityNode`, the alpha of `colorNode` and `Discard` don't affect shadows, which use the material's own opacity,
+ *   so lighting through them is incorrect.
+ * - Emissive graphs aren't sampled as lights, so they converge slower than emissive materials.
+ * - Transmission graphs don't make a material a volume.
+ * - Screen space derivatives are zero, so nodes relying on them, like `mx_heighttonormal`, add no relief.
+ * - Custom attributes, uv channels past `uv1`, per instance data like `instanceIndex`, and vertex stage values aren't
+ *   available, and custom nodes reading the rendered object while building fail.
+ * - Texture bias, gradients and explicit levels are ignored. 3D, cube and array textures count against the kernels'
+ *   texture bindings.
+ * - Every unique graph is compiled into the kernels, so scenes with many graphs take longer to compile.
+ *
+ * @note These fields on three.js objects are read in addition to their own:
+ * - `Object3D.visibleToShadowRays`: set to false so the object casts no shadows from sampled lights.
+ * - `Material.matte`: renders the object transparent against the rest of the scene, for compositing.
+ * - `MeshPhysicalMaterial.scatterStrength`, `multiscatterColor` and `scatterAnisotropy`: volume scattering inside
+ *   transmissive materials, following the proposed "KHR_materials_scatter" glTF extension.
+ * - `Light.visibleToCameraRays`: whether camera rays see the light's surface.
+ * - `SpotLight.radius`: the size of the light, for soft shadows.
+ * - `RectAreaLight.isCircular`: makes the light a disk inscribed in its rectangle.
  */
 export class WebGPUPathTracer extends EventDispatcher {
 
@@ -684,6 +713,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		// adaptive frame budget and preview state
 		this._timingCount = 0;
 		this._frameTimeTotal = 0;
+		this._frameWorkTotal = 0;
 		this._frameTimeCount = 0;
 		this._warnedTimestamps = false;
 
@@ -1142,12 +1172,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		} );
 
-		// the materials are written first since the bvh data writes their indices with the transforms
-		const { _shadingModel: shadingModel } = this;
-		shadingModel.updateMaterials( scene );
-		shadingModel.updateFeatures();
-
 		// Build TLAS and compute functions
+		const { _shadingModel: shadingModel } = this;
 		const bvhData = new PathtracerBVHComputeData( scene, shadingModel );
 		await bvhData.update();
 
@@ -1158,8 +1184,12 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
+		// the materials are read once the scene is built, since "updateMaterials" calls made while building still
+		// apply to the previous scene
+		shadingModel.updateMaterials( scene, this._renderer );
+		bvhData.updateMaterialIndices();
+
 		this._setStage( STAGE_COMPILING );
-		shadingModel.updateTextures( this._renderer );
 
 		if ( this._bvhData ) {
 
@@ -1202,9 +1232,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const { _bvhData, _renderer, scene } = this;
 		if ( _bvhData ) {
 
-			shadingModel.updateMaterials( scene );
-			shadingModel.updateFeatures();
-			shadingModel.updateTextures( _renderer );
+			shadingModel.updateMaterials( scene, _renderer );
 			_bvhData.setShadingModel( shadingModel );
 			this._updateEmissiveTriangles();
 
@@ -1304,15 +1332,11 @@ export class WebGPUPathTracer extends EventDispatcher {
 	updateMaterials() {
 
 		const { _bvhData, _renderer, _shadingModel, scene } = this;
-		const graphsChanged = _shadingModel.updateMaterials( scene );
+		const needsRebuild = _shadingModel.updateMaterials( scene, _renderer );
 		_bvhData.updateMaterialIndices();
 		this._updateEmissiveTriangles();
 
-		// the kernels size the texture info and compile in the used features and material graphs, so a change needs a
-		// rebuild
-		const featuresChanged = _shadingModel.updateFeatures();
-		const texturesChanged = _shadingModel.updateTextures( _renderer );
-		if ( featuresChanged || texturesChanged || graphsChanged ) {
+		if ( needsRebuild ) {
 
 			this._pathTracer.rebuild();
 
@@ -1432,14 +1456,16 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const { envInfo } = _lightsInfo;
 		if ( _environmentCache.setFromScene( scene ) ) {
 
-			envInfo.updateFrom( this._renderer, _environmentCache.texture );
+			const { texture } = _environmentCache;
+			envInfo.updateFrom( this._renderer, texture.isRenderTarget ? texture.texture : texture );
 
 		}
 
 		if ( _backgroundCache.setFromScene( scene ) ) {
 
 			_backgroundInfo.dispose();
-			_backgroundInfo.map = _backgroundCache.texture;
+			const { texture } = _backgroundCache;
+			_backgroundInfo.map = texture.isRenderTarget ? texture.texture : texture;
 
 		}
 
@@ -1462,15 +1488,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	updateLights() {
 
-		const { _pathTracer, _lightsInfo, _renderer, scene } = this;
-
-		// a new number of ies profiles changes the kernels
-		if ( _lightsInfo.updateFrom( _renderer, getLights( scene ) ) ) {
-
-			_pathTracer.rebuild();
-
-		}
-
+		const { _lightsInfo, _renderer, scene } = this;
+		_lightsInfo.updateFrom( _renderer, getLights( scene ) );
 		this.reset();
 
 	}
@@ -1616,22 +1635,26 @@ export class WebGPUPathTracer extends EventDispatcher {
 		if ( ! this.adaptiveFrameBudget || frameBudget !== this.frameBudget ) {
 
 			this._frameTimeTotal = 0;
+			this._frameWorkTotal = 0;
 			this._frameTimeCount = 0;
 			return;
 
 		}
 
+		const { targetFrameTime } = this;
 		this._frameTimeTotal += timing.frameTime;
+		this._frameWorkTotal += timing.frameWork;
 		this._frameTimeCount ++;
-		if ( this._frameTimeCount < BUDGET_WINDOW ) {
+		if ( this._frameTimeCount < BUDGET_WINDOW && this._frameTimeTotal < BUDGET_WINDOW * targetFrameTime ) {
 
 			return;
 
 		}
 
-		const { targetFrameTime } = this;
 		const average = this._frameTimeTotal / this._frameTimeCount;
+		const workPerTime = this._frameWorkTotal / this._frameTimeTotal;
 		this._frameTimeTotal = 0;
+		this._frameWorkTotal = 0;
 		this._frameTimeCount = 0;
 
 		// leave the budget alone while it's close enough to the target
@@ -1642,8 +1665,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
-		// scale the budget to land the average on the target
-		const next = frameBudget * targetFrameTime / average;
+		// the work that fits in the target at the measured rate
+		const next = workPerTime * targetFrameTime;
 		const stepped = MathUtils.clamp( next, frameBudget / BUDGET_MAX_STEP, frameBudget * BUDGET_MAX_STEP );
 		this.frameBudget = Math.max( Math.round( stepped ), MIN_FRAME_BUDGET );
 
@@ -1689,6 +1712,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			pathTracer.compileKernels();
 			this._setStage( pathTracer.compiling ? STAGE_COMPILING : STAGE_RENDERING );
+
+			// the textures the material graphs sampled while the kernels built join the atlas
+			this._shadingModel.updateTextures( renderer );
 
 		}
 
@@ -1938,6 +1964,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		material.nearest = ! this.interpolateDisplay;
 		material.fromTexture = this._lowResTarget;
 		material.maxValue = renderer.getRenderTarget()?.texture.type === HalfFloatType ? 65504 : 0;
+		material.clampNegative = beauty;
 		quad.render( renderer );
 
 		renderer.autoClear = originalAutoClear;

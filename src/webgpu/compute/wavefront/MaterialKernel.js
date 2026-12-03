@@ -34,6 +34,7 @@ export class MaterialKernel extends ComputeKernel {
 			rayQueue: storage( new StorageBufferAttribute( 1, 1 ), traceQueuedRayStruct ),
 			shadowRayQueue: storage( new StorageBufferAttribute( 1, 1 ), traceQueuedRayStruct ),
 			queueCounters: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toAtomic(),
+			materialSortIndices: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toReadOnly(),
 
 			globalId: globalId,
 		};
@@ -122,12 +123,17 @@ export class MaterialKernel extends ComputeKernel {
 
 				// bound by "rayCount" rather than the pool length. The dispatch rounds up to the
 				// workgroup size and those extra slots hold a zeroed pixel index
-				let index = globalId.x;
+				var index = globalId.x;
 				if ( index >= rayCount ) {
 
 					return;
 
 				}
+
+				${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
+					// read the slots in their sorted order
+					index = ${ params.materialSortIndices }[ index ];
+				` }
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
 				let input = ${ params.rayDataStorage }[ index ];
@@ -283,14 +289,16 @@ export class MaterialKernel extends ComputeKernel {
 
 						// apply the hero wavelength to dispersive surfaces, folding the spectral weight
 						// into the throughput at the path's first dispersive interaction
-						let wavelength = abs( input.dispersionWavelength );
-						if ( ${ applyDispersionFn }( &surface, wavelength ) && input.dispersionWavelength < 0.0 ) {
+						${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+							let wavelength = abs( input.dispersionWavelength );
+							if ( ${ applyDispersionFn }( &surface, wavelength ) && input.dispersionWavelength < 0.0 ) {
 
-							rayDataStorage[ index ].dispersionWavelength = wavelength;
-							throughputColor *= ${ dispersionColorWeightFunc }( wavelength );
-							rayDataStorage[ index ].throughputColor = throughputColor;
+								rayDataStorage[ index ].dispersionWavelength = wavelength;
+								throughputColor *= ${ dispersionColorWeightFunc }( wavelength );
+								rayDataStorage[ index ].throughputColor = throughputColor;
 
-						}
+							}
+						` }
 
 						// emission, resolved by LogicKernel
 						emission = surface.emission * input.emissionWeight;
