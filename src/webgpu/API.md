@@ -346,8 +346,9 @@ independent of resolution. Raising it trades frame rate for convergence speed.
 readonly frameTime: number
 ```
 
-GPU time in milliseconds of a recent [WebGPUPathTracer#renderSample](WebGPUPathTracer#renderSample) call. Only measured
-when the renderer is created with `trackTimestamp: true`.
+GPU time in milliseconds of a recent [WebGPUPathTracer#renderSample](WebGPUPathTracer#renderSample) call. Only measured on a device
+with the "timestamp-query" feature and, before three.js r188, with a renderer created with
+`trackTimestamp: true`.
 
 
 ### .maxTransparentBounces
@@ -551,7 +552,8 @@ adaptiveFrameBudget: boolean = true
 
 Whether [WebGPUPathTracer#frameBudget](WebGPUPathTracer#frameBudget) is adjusted to keep each
 [WebGPUPathTracer#renderSample](WebGPUPathTracer#renderSample) call near [WebGPUPathTracer#targetFrameTime](WebGPUPathTracer#targetFrameTime) of
-GPU time. Requires a renderer created with `trackTimestamp: true`.
+GPU time. Requires a device with the "timestamp-query" feature and, before three.js r188, a renderer
+created with `trackTimestamp: true`.
 
 
 ### .targetFrameTime
