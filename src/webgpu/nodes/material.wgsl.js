@@ -789,9 +789,8 @@ export const getHitEmissionFunc = wgslTagFn/* wgsl */ `
 
 	fn getHitEmission( objectIndex: u32, indices: vec3u, barycoord: vec3f, side: f32, faceNormal: vec3f, view: vec3f ) -> vec3f {
 
-		let objectInfo = ${ objectsStorage }[ objectIndex ];
-		let materialIndex = objectInfo.materialIndex;
-		let attributesOffset = objectInfo.attributesOffset;
+		let materialIndex = ${ objectsStorage }[ objectIndex ].materialIndex;
+		let attributesOffset = ${ objectsStorage }[ objectIndex ].attributesOffset;
 		let material = &${ materialsStorage }[ materialIndex ];
 		if ( material.side != 0.0 && side != material.side ) {
 
@@ -811,11 +810,13 @@ export const getHitEmissionFunc = wgslTagFn/* wgsl */ `
 				hit.indices = indices;
 
 				var vertexData = ${ sampleTrianglePoint }( barycoord, indices, attributesOffset );
-				vertexData.normal = normalize( transpose( objectInfo.inverseMatrixWorld ) * vec4f( vertexData.normal.xyz, 0.0 ) );
-				vertexData.tangent = vec4f( ( objectInfo.matrixWorld * vec4f( vertexData.tangent.xyz, 0.0 ) ).xyz, vertexData.tangent.w );
-				vertexData.position = ( objectInfo.matrixWorld * vec4f( vertexData.position, 1.0 ) ).xyz;
+				let matrixWorld = ${ objectsStorage }[ objectIndex ].matrixWorld;
+				vertexData.normal = normalize( transpose( ${ objectsStorage }[ objectIndex ].inverseMatrixWorld ) * vec4f( vertexData.normal.xyz, 0.0 ) );
+				vertexData.tangent = vec4f( ( matrixWorld * vec4f( vertexData.tangent.xyz, 0.0 ) ).xyz, vertexData.tangent.w );
+				vertexData.position = ( matrixWorld * vec4f( vertexData.position, 1.0 ) ).xyz;
 
-				return ${ getSurfaceRecord }( ${ materialsStorage }[ materialIndex ], objectInfo.color, vertexData, hit, view, 0.0 ).emission;
+				let objectColor = ${ objectsStorage }[ objectIndex ].color;
+				return ${ getSurfaceRecord }( ${ materialsStorage }[ materialIndex ], objectColor, vertexData, hit, view, 0.0 ).emission;
 
 			}
 		` }
