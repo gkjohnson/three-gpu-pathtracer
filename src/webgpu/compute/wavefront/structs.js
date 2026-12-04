@@ -4,7 +4,7 @@ import { hitRecordStruct } from '../../nodes/structs.wgsl.js';
 import { DependentStructTypeNode } from '../../nodes/DependentStructTypeNode.js';
 
 // Persistent per-path-slot state. One slot per in-flight path, holding everything needed to resolve
-// the previous frame's trace results and stage the next bounce.
+// its trace results and stage the next bounce.
 const rayDataMembers = {
 
 	throughputColor: 'vec3f',
@@ -118,7 +118,7 @@ export const traceQueuedRayStruct = new StructTypeNode( {
 }, 'TraceQueuedRay' );
 
 // Compact trace result, written by the trace kernels at the ray's queue index and consumed by
-// LogicKernel the following frame. objectIndex < 0 encodes a miss.
+// LogicKernel later in the iteration. objectIndex < 0 encodes a miss.
 export const intersectionResultStruct = new StructTypeNode( {
 
 	barycoord: 'vec3f',
@@ -136,7 +136,7 @@ export const intersectionResultStruct = new StructTypeNode( {
 }, 'TraceResult' );
 
 // Shadow ray trace result, written by TraceShadowRayKernel at the ray's queue index and consumed by
-// LogicKernel the following frame. objectIndex >= 0 encodes an occluded light.
+// LogicKernel later in the iteration. objectIndex >= 0 encodes an occluded light.
 export const shadowTraceResultStruct = new StructTypeNode( {
 
 	// the light let through by the partially transparent surfaces and the volumes passed

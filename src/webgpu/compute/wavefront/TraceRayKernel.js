@@ -6,7 +6,7 @@ import { rngInit } from '../../nodes/random.wgsl.js';
 import { traceQueuedRayStruct, intersectionResultStruct, RAY_QUEUE_LENGTH } from './structs.js';
 
 // Pure BVH traversal over the queued bounce rays: one thread per queued ray, writing a compact
-// intersection result at the ray's queue index for LogicKernel to consume next frame.
+// intersection result at the ray's queue index for LogicKernel to consume.
 export class TraceRayKernel extends ComputeKernel {
 
 	constructor( ) {
