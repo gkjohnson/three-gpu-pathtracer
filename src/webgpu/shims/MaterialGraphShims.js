@@ -30,11 +30,14 @@ VaryingNode.prototype.setup = function ( builder ) {
 
 };
 
-// TODO: remove once three-mesh-bvh's "WGSLTagFnNode.getNodeFunction" works before setup. three-mesh-bvh's
-// "getNodeFunction", setting up the node first when three reads a call's type before it's set up
+// TODO: remove once three-mesh-bvh's "WGSLTagFnNode.getNodeFunction" works before setup (three-mesh-bvh #1030).
+// three-mesh-bvh's "getNodeFunction", setting up the node first when three reads a call's type before it's set up.
+// Versions with the fix no longer set "_normalizedArgs", so their own function runs
+const { getNodeFunction } = WGSLTagFnNode.prototype;
 WGSLTagFnNode.prototype.getNodeFunction = function ( builder ) {
 
 	if ( this._normalizedArgs === undefined ) this.setup( builder );
+	if ( this._normalizedArgs === undefined ) return getNodeFunction.call( this, builder );
 
 	const { tokens, _normalizedArgs } = this;
 	const nodeData = builder.getDataFromNode( this );
