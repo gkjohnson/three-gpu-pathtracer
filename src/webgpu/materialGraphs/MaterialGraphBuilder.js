@@ -106,7 +106,7 @@ const getGraphTangent = wgslTagFn/* wgsl */`
 	fn getGraphTangent() -> vec4f {
 
 		${ [ graphGlobals ] }
-		let normal = ${ getGraphNormal() };
+		let normal = ${ getGraphNormal }();
 		let vertexTangent = vec4f( ( graphMatrixWorldInverse * vec4f( graphVertexData.tangent.xyz, 0.0 ) ).xyz, graphVertexData.tangent.w );
 		if ( length( vertexTangent.xyz ) > 0.0 && vertexTangent.w != 0.0 ) {
 
@@ -285,6 +285,13 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 
 		const { kernelBuilder } = this;
 		return kernelBuilder.getStructTypeFromNode( node, membersLayout, name, kernelBuilder.shaderStage );
+
+	}
+
+	// equal nodes the kernel has built, such as functions, are shared so they're declared once
+	getNodeFromHash( hash ) {
+
+		return this.kernelBuilder.getNodeFromHash( hash ) ?? super.getNodeFromHash( hash );
 
 	}
 
