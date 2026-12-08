@@ -765,9 +765,8 @@ export const getHitOpacityFunc = wgslTagFn/* wgsl */ `
 
 		}
 
-		// alpha tested surfaces below the cutoff and fully transparent ones are passed, and opaque alpha tested
-		// surfaces are fully opaque
-		if ( opacity < material.alphaTest || opacity <= 0.0 ) {
+		// alpha tested surfaces below the cutoff are passed, and opaque alpha tested surfaces are fully opaque
+		if ( opacity < material.alphaTest ) {
 
 			return 0.0;
 
