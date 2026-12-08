@@ -1,7 +1,6 @@
 import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { createAuxTarget, createOutputTarget, createSampleCountTarget } from '../targets.js';
-import { loadOutputFn, storeOutputFn } from '../../nodes/output.wgsl.js';
 import { blendAuxFn, AUX_LAYERS } from '../../nodes/auxiliary.wgsl.js';
 import { uniform, storage, textureStore, globalId } from 'three/tsl';
 import { proxy, proxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
@@ -349,12 +348,21 @@ export class LogicKernel extends ComputeKernel {
 				if ( isTerminated ) {
 
 					// blend the finished sample into the output and free the slot for a new camera ray
-					// the color is updated in place
+					// the color is updated in place, a layer per channel. Firefox doesn't accept storage textures as
+					// function arguments, so the binding is accessed directly
 					let sampleCount = storedSamples + 1;
-					let prevColor = ${ loadOutputFn }( ${ params.outputTarget }, colorIndex );
+					let prevColor = vec4f(
+						textureLoad( ${ params.outputTarget }, colorIndex, 0 ).r,
+						textureLoad( ${ params.outputTarget }, colorIndex, 1 ).r,
+						textureLoad( ${ params.outputTarget }, colorIndex, 2 ).r,
+						textureLoad( ${ params.outputTarget }, colorIndex, 3 ).r,
+					);
 					let blendedColor = ${ weightedAlphaBlendFn }( prevColor, resultColor, 1.0 / f32( sampleCount ) );
 					textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ${ SAMPLE_DISPATCHED_FLAG }u | sampleCount ) );
-					${ storeOutputFn }( ${ params.outputTarget }, colorIndex, blendedColor );
+					textureStore( ${ params.outputTarget }, colorIndex, 0, vec4f( blendedColor.r ) );
+					textureStore( ${ params.outputTarget }, colorIndex, 1, vec4f( blendedColor.g ) );
+					textureStore( ${ params.outputTarget }, colorIndex, 2, vec4f( blendedColor.b ) );
+					textureStore( ${ params.outputTarget }, colorIndex, 3, vec4f( blendedColor.a ) );
 
 					// the auxiliary images are blended the same way, in the same row order
 					if ( accumulateAux != 0u ) {
@@ -385,7 +393,10 @@ export class LogicKernel extends ComputeKernel {
 					// the low res preview shows the path so far, which the first sample overwrites
 					if ( lowResMode != 0u && storedSamples == 0u ) {
 
-						${ storeOutputFn }( ${ params.outputTarget }, colorIndex, resultColor );
+						textureStore( ${ params.outputTarget }, colorIndex, 0, vec4f( resultColor.r ) );
+						textureStore( ${ params.outputTarget }, colorIndex, 1, vec4f( resultColor.g ) );
+						textureStore( ${ params.outputTarget }, colorIndex, 2, vec4f( resultColor.b ) );
+						textureStore( ${ params.outputTarget }, colorIndex, 3, vec4f( resultColor.a ) );
 
 					}
 

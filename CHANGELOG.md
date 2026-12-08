@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+### Fixed
+- WebGPUPathTracer: Failing to compile in Firefox, which doesn't accept storage textures as function arguments.
+
 ## [0.0.30] - 2026.12.03
 ### Fixed
 - WebGPUPathTracer: "adaptiveFrameBudget" not adapting with three.js r188, which replaces the renderer's "trackTimestamp" with "GPUTimer".

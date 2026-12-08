@@ -1,8 +1,22 @@
 import { MeshBasicNodeMaterial, NoToneMapping } from 'three/webgpu';
-import { uv, varying, texture, storageTexture, vec4, toneMapping, uniform, wgslFn, Fn, materialOpacity } from 'three/tsl';
+import { uv, varying, texture, vec4, toneMapping, uniform, wgslFn, Fn, materialOpacity } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { createOutputTarget } from '../compute/targets.js';
-import { loadOutputFn } from '../nodes/output.wgsl.js';
+
+// the color at a texel of the path tracer's output target, which stores a channel per layer. It's sampled rather than
+// bound as a storage texture since Firefox doesn't accept storage textures as function arguments
+const loadArrayTexelFn = wgslFn( /* wgsl */`
+	fn loadArrayTexel( tex: texture_2d_array<f32>, pixel: vec2u ) -> vec4f {
+
+		return vec4f(
+			textureLoad( tex, pixel, 0, 0 ).r,
+			textureLoad( tex, pixel, 1, 0 ).r,
+			textureLoad( tex, pixel, 2, 0 ).r,
+			textureLoad( tex, pixel, 3, 0 ).r,
+		);
+
+	}
+` );
 
 // the color at a texel of an RGBA texture, such as the denoised or upscaled result
 const loadTexelFn = wgslFn( /* wgsl */`
@@ -55,8 +69,7 @@ function createSampleTexelFn( name, textureType, loadFn ) {
 
 }
 
-// the output target is read as in the kernels
-const sampleArrayTexelFn = createSampleTexelFn( 'sampleArrayTexel', 'texture_storage_2d_array<r32float, read_write>', loadOutputFn );
+const sampleArrayTexelFn = createSampleTexelFn( 'sampleArrayTexel', 'texture_2d_array<f32>', loadArrayTexelFn );
 const sampleTexelFn = createSampleTexelFn( 'sampleTexel', 'texture_2d<f32>', loadTexelFn );
 
 // keeps half float targets from overflowing to inf, and optionally clamps negative values. A "maxValue" of 0 disables
@@ -101,7 +114,6 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 		}
 
 		this._texNode.value = v;
-		this._outputTexNode.value = v;
 
 	}
 
@@ -230,15 +242,10 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 
 		super();
 
-		// the output target is bound as a storage texture
-		const outputTarget = createOutputTarget();
-		const texNode = texture( outputTarget );
+		const texNode = texture( createOutputTarget() );
 		this._texNode = texNode;
 
-		const outputTexNode = storageTexture( outputTarget ).toReadWrite();
-		this._outputTexNode = outputTexNode;
-
-		const fromTexNode = storageTexture( createOutputTarget() ).toReadWrite();
+		const fromTexNode = texture( createOutputTarget() );
 		this._fromTexNode = fromTexNode;
 
 		const texUV = varying( uv() );
@@ -263,7 +270,7 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 		const sampleColor = Fn( () => {
 
 			return this.texture.isArrayTexture
-				? sampleArrayTexelFn( outputTexNode, texUV, nearestUniform )
+				? sampleArrayTexelFn( texNode, texUV, nearestUniform )
 				: sampleTexelFn( texNode, texUV, nearestUniform );
 
 		} );
