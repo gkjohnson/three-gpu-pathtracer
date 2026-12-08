@@ -270,7 +270,8 @@ class TextureCache {
  *   the shadow nodes are ignored.
  * - `opacityNode`, the alpha of `colorNode` and `Discard` don't affect shadows, which use the material's own opacity,
  *   so lighting through them is incorrect.
- * - Emissive graphs aren't sampled as lights, so they converge slower than emissive materials.
+ * - Emissive graphs are sampled as lights weighted as if their emission were 1, since the graph can't be evaluated
+ *   when the light tree is built, so emission much brighter or dimmer than that converges slower.
  * - Transmission graphs don't make a material a volume.
  * - Screen space derivatives are zero, so nodes relying on them, like `mx_heighttonormal`, add no relief.
  * - Custom attributes, uv channels past `uv1`, per instance data like `instanceIndex`, and vertex stage values aren't

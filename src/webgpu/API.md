@@ -275,8 +275,8 @@ the camera moves.
 
 ## WebGPUPathTracer
 
-Progressive path tracer running on WebGPU. Call [WebGPUPathTracer#setScene](WebGPUPathTracer#setScene) once,
-then [WebGPUPathTracer#renderSample](WebGPUPathTracer#renderSample) every frame to accumulate samples into the canvas.
+Progressive path tracer running on WebGPU. Call [WebGPUPathTracer#setScene](#setscene) once,
+then [WebGPUPathTracer#renderSample](#rendersample) every frame to accumulate samples into the canvas.
 
 The scene is captured when `setScene` is called, so changes to geometry, materials, lights, or
 the environment afterward require the matching `update*` function. Any change that invalidates
@@ -289,7 +289,8 @@ the accumulated image restarts it.
 >   the shadow nodes are ignored.
 > - `opacityNode`, the alpha of `colorNode` and `Discard` don't affect shadows, which use the material's own opacity,
 >   so lighting through them is incorrect.
-> - Emissive graphs aren't sampled as lights, so they converge slower than emissive materials.
+> - Emissive graphs are sampled as lights weighted as if their emission were 1, since the graph can't be evaluated
+>   when the light tree is built, so emission much brighter or dimmer than that converges slower.
 > - Transmission graphs don't make a material a volume.
 > - Screen space derivatives are zero, so nodes relying on them, like `mx_heighttonormal`, add no relief.
 > - Custom attributes, uv channels past `uv1`, per instance data like `instanceIndex`, and vertex stage values aren't
@@ -336,7 +337,7 @@ resolve more indirect light at the cost of speed.
 frameBudget: number = 250000
 ```
 
-Number of path steps dispatched per [WebGPUPathTracer#renderSample](WebGPUPathTracer#renderSample) call,
+Number of path steps dispatched per [WebGPUPathTracer#renderSample](#rendersample) call,
 independent of resolution. Raising it trades frame rate for convergence speed.
 
 
@@ -346,7 +347,7 @@ independent of resolution. Raising it trades frame rate for convergence speed.
 readonly frameTime: number
 ```
 
-GPU time in milliseconds of a recent [WebGPUPathTracer#renderSample](WebGPUPathTracer#renderSample) call. Only measured on a device
+GPU time in milliseconds of a recent [WebGPUPathTracer#renderSample](#rendersample) call. Only measured on a device
 with the "timestamp-query" feature and, before three.js r188, with a renderer created with
 `trackTimestamp: true`.
 
@@ -358,7 +359,7 @@ maxTransparentBounces: number = 15
 ```
 
 Maximum number of alpha tested surfaces a ray can pass through. Counted separately from
-[WebGPUPathTracer#maxBounces](WebGPUPathTracer#maxBounces) so foliage and cutouts cannot exhaust the bounce budget.
+[WebGPUPathTracer#maxBounces](#maxbounces) so foliage and cutouts cannot exhaust the bounce budget.
 
 
 ### .maxSubsurfaceBounces
@@ -368,7 +369,7 @@ maxSubsurfaceBounces: number = 256
 ```
 
 Maximum number of scatter events a path can take inside a subsurface scattering volume. Counted
-separately from [WebGPUPathTracer#maxBounces](WebGPUPathTracer#maxBounces). Paths that reach it end, darkening dense volumes.
+separately from [WebGPUPathTracer#maxBounces](#maxbounces). Paths that reach it end, darkening dense volumes.
 
 
 ### .maxFogBounces
@@ -379,7 +380,7 @@ maxFogBounces: number = 0
 
 Maximum number of times a path continues after scattering in fog. Light is still sampled at the
 scatter that reaches it, so 0 renders single scattering, as Cycles' volume bounces do. Fog scatters
-also count toward [WebGPUPathTracer#maxBounces](WebGPUPathTracer#maxBounces).
+also count toward [WebGPUPathTracer#maxBounces](#maxbounces).
 
 
 ### .maxSamples
@@ -400,7 +401,7 @@ render has stopped, so it has no effect while this is `0`.
 complete: boolean
 ```
 
-Whether every pixel has reached [WebGPUPathTracer#maxSamples](WebGPUPathTracer#maxSamples) and an attached denoiser
+Whether every pixel has reached [WebGPUPathTracer#maxSamples](#maxsamples) and an attached denoiser
 has finished, as of the last measurement. Always false while rendering indefinitely.
 
 
@@ -475,7 +476,7 @@ Progress of the fade from the low resolution preview to the full render, from 0 
 readonly lowResTarget: Texture
 ```
 
-The low resolution preview rendered while [WebGPUPathTracer#renderDelay](WebGPUPathTracer#renderDelay) elapses.
+The low resolution preview rendered while [WebGPUPathTracer#renderDelay](#renderdelay) elapses.
 
 
 ### .lowResMode
@@ -541,7 +542,7 @@ dynamicLowRes: boolean = true
 ```
 
 Whether to render a low resolution preview while the camera is moving, sized to the pixels a frame of
-[WebGPUPathTracer#frameBudget](WebGPUPathTracer#frameBudget) can render.
+[WebGPUPathTracer#frameBudget](#framebudget) can render.
 
 
 ### .adaptiveFrameBudget
@@ -550,8 +551,8 @@ Whether to render a low resolution preview while the camera is moving, sized to 
 adaptiveFrameBudget: boolean = true
 ```
 
-Whether [WebGPUPathTracer#frameBudget](WebGPUPathTracer#frameBudget) is adjusted to keep each
-[WebGPUPathTracer#renderSample](WebGPUPathTracer#renderSample) call near [WebGPUPathTracer#targetFrameTime](WebGPUPathTracer#targetFrameTime) of
+Whether [WebGPUPathTracer#frameBudget](#framebudget) is adjusted to keep each
+[WebGPUPathTracer#renderSample](#rendersample) call near [WebGPUPathTracer#targetFrameTime](#targetframetime) of
 GPU time. Requires a device with the "timestamp-query" feature and, before three.js r188, a renderer
 created with `trackTimestamp: true`.
 
@@ -562,7 +563,7 @@ created with `trackTimestamp: true`.
 targetFrameTime: number = 16
 ```
 
-GPU time in milliseconds per frame targeted by [WebGPUPathTracer#adaptiveFrameBudget](WebGPUPathTracer#adaptiveFrameBudget).
+GPU time in milliseconds per frame targeted by [WebGPUPathTracer#adaptiveFrameBudget](#adaptiveframebudget).
 
 
 ### .renderScale
@@ -582,7 +583,7 @@ interpolateDisplay: boolean = true
 ```
 
 Whether the render is interpolated when drawn to a canvas of a different size, such as with a
-[WebGPUPathTracer#renderScale](WebGPUPathTracer#renderScale) below one or during the low resolution preview. Set to `false` to show
+[WebGPUPathTracer#renderScale](#renderscale) below one or during the low resolution preview. Set to `false` to show
 each rendered pixel as is. Not used by an upscaler.
 
 
@@ -593,7 +594,7 @@ synchronizeRenderSize: boolean = true
 ```
 
 Whether to track the canvas size automatically. Set to `false` to drive the render
-size with [WebGPUPathTracer#setSize](WebGPUPathTracer#setSize).
+size with [WebGPUPathTracer#setSize](#setsize).
 
 
 ### .renderToCanvas
@@ -602,9 +603,9 @@ size with [WebGPUPathTracer#setSize](WebGPUPathTracer#setSize).
 renderToCanvas: boolean = true
 ```
 
-Whether [WebGPUPathTracer#renderSample](WebGPUPathTracer#renderSample) draws the result to the current render
+Whether [WebGPUPathTracer#renderSample](#rendersample) draws the result to the current render
 target, the canvas by default. Set to `false` to only accumulate, as when baking to a
-texture written with [WebGPUPathTracer#renderTo](WebGPUPathTracer#renderTo).
+texture written with [WebGPUPathTracer#renderTo](#renderto).
 
 
 ### .generateMissingAttributes
@@ -613,7 +614,7 @@ texture written with [WebGPUPathTracer#renderTo](WebGPUPathTracer#renderTo).
 generateMissingAttributes: boolean = true
 ```
 
-Whether to generate the attributes in [WebGPUPathTracer#commonAttributes](WebGPUPathTracer#commonAttributes) on
+Whether to generate the attributes in [WebGPUPathTracer#commonAttributes](#commonattributes) on
 geometry that is missing them when the scene is set.
 
 
@@ -701,7 +702,7 @@ against. Call this once, then use the `update*` functions for later changes. Ren
 on the last frame until the scene is ready.
 
 > [!NOTE]
-> Missing geometry BVHs are built in the workers set with [WebGPUPathTracer#setBVHWorker](WebGPUPathTracer#setBVHWorker), or else on
+> Missing geometry BVHs are built in the workers set with [WebGPUPathTracer#setBVHWorker](#setbvhworker), or else on
 >   the main thread, which blocks for large scenes. Skinned mesh BVHs are always built on the main thread.
 
 ### .setBVHWorker
@@ -710,7 +711,7 @@ on the last frame until the scene is ready.
 setBVHWorker( WorkerConstructor: function | null ): void
 ```
 
-Sets the worker class [WebGPUPathTracer#setScene](WebGPUPathTracer#setScene) builds the mesh geometry BVHs with, such as
+Sets the worker class [WebGPUPathTracer#setScene](#setscene) builds the mesh geometry BVHs with, such as
 `GenerateMeshBVHWorker` from three-mesh-bvh, so the page is not blocked. Several are created and
 disposed per call so geometries build in parallel. They're built on the main thread without one.
 
@@ -757,7 +758,7 @@ updateTransforms(): void
 Re-reads the world matrices from the scene. Call after moving any object.
 
 > [!NOTE]
-> Changing geometry requires [WebGPUPathTracer#setScene](WebGPUPathTracer#setScene) instead, since the BVH
+> Changing geometry requires [WebGPUPathTracer#setScene](#setscene) instead, since the BVH
 >   must be rebuilt.
 
 ### .updateCamera
@@ -795,7 +796,7 @@ setSize( x: number, y: number ): void
 ```
 
 Sets the resolution the path tracer renders at. Only used when
-[WebGPUPathTracer#synchronizeRenderSize](WebGPUPathTracer#synchronizeRenderSize) is `false`.
+[WebGPUPathTracer#synchronizeRenderSize](#synchronizerendersize) is `false`.
 
 
 ### .reset
@@ -829,7 +830,7 @@ renderTo(
 ```
 
 Draws the render into a render target, or the canvas when `null`. "beauty" is the image as
-[WebGPUPathTracer#renderSample](WebGPUPathTracer#renderSample) presents it, and "accumulated" is the averaged samples alone.
+[WebGPUPathTracer#renderSample](#rendersample) presents it, and "accumulated" is the averaged samples alone.
 Targets are resized to the output's size unless "resize" is false, in which case an upscaler
 upscales to the target's size. Targets receive linear values, clamped in half float targets.
 
