@@ -75,6 +75,22 @@ const STAGE_RENDERING = 2;
 // separately, since a single BVH would mix their triangles, and are keyed by their geometry info.
 function getMissingBVHs( scene ) {
 
+	// the geometries using each index array. A regular build reorders the index in place, so geometries sharing one, as
+	// GLTFLoader does for a shared accessor, are built "indirect" instead
+	const indexUsers = new Map();
+	scene.traverse( child => {
+
+		const index = child.isMesh && ! child.isBatchedMesh ? child.geometry.index : null;
+		if ( index ) {
+
+			const geometries = indexUsers.get( index.array ) || new Set();
+			geometries.add( child.geometry );
+			indexUsers.set( index.array, geometries );
+
+		}
+
+	} );
+
 	const result = new Map();
 	scene.traverse( child => {
 
@@ -104,9 +120,10 @@ function getMissingBVHs( scene ) {
 
 		} else if ( child.isMesh && ! child.isSkinnedMesh && ! geometry.boundsTree ) {
 
+			const isIndexShared = geometry.index && indexUsers.get( geometry.index.array ).size > 1;
 			result.set( geometry, {
 				geometry,
-				options: MESH_BVH_OPTIONS,
+				options: isIndexShared ? { ...MESH_BVH_OPTIONS, indirect: true } : MESH_BVH_OPTIONS,
 				triangles: ( geometry.index ? geometry.index.count : geometry.attributes.position.count ) / 3,
 				setBVH: bvh => {
 

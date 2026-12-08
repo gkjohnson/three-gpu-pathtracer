@@ -833,8 +833,10 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 			if ( bvh instanceof SkinnedMeshBVH ) {
 
 				const sourceMesh = bvh.mesh;
-				const clonedMesh = new SkinnedMesh( proxyGeometry );
+				// "copy" takes the source's geometry, whose index the build would reorder, so the proxy is set after
+				const clonedMesh = new SkinnedMesh();
 				clonedMesh.copy( sourceMesh );
+				clonedMesh.geometry = proxyGeometry;
 				clonedMesh.matrixWorld
 					.copy( sourceMesh.matrixWorld )
 					.decompose( clonedMesh.position, clonedMesh.quaternion, clonedMesh.scale );
