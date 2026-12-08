@@ -485,7 +485,7 @@ export const getSurfaceRecordFunc = ( {
 		// discarded and alpha tested surfaces below the cutoff are passed, like in "getHitOpacity"
 		surf.color *= tint.rgb;
 		let opacity = surf.opacity * tint.a;
-		let alphaTested = discarded || opacity < material.alphaTest || opacity <= 0.0;
+		let alphaTested = discarded || opacity < material.alphaTest;
 		surf.opacity = select( select( 1.0, opacity, material.transparent != 0 ), 0.0, alphaTested );
 		surf.matte = material.matte != 0;
 
@@ -765,9 +765,8 @@ export const getHitOpacityFunc = wgslTagFn/* wgsl */ `
 
 		}
 
-		// alpha tested surfaces below the cutoff and fully transparent ones are passed, and opaque alpha tested
-		// surfaces are fully opaque
-		if ( opacity < material.alphaTest || opacity <= 0.0 ) {
+		// alpha tested surfaces below the cutoff are passed, and opaque alpha tested surfaces are fully opaque
+		if ( opacity < material.alphaTest ) {
 
 			return 0.0;
 
