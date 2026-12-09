@@ -1,4 +1,4 @@
-import { Box3, DataTexture, RGBAFormat, EventDispatcher, LinearFilter, RepeatWrapping, ClampToEdgeWrapping, MathUtils, Vector2, Vector3, Scene, PerspectiveCamera, Color, NoToneMapping, HalfFloatType, Timer, MeshBasicNodeMaterial, Matrix3, Matrix4, WebGPUCoordinateSystem, RenderTarget, NormalBlending, NoBlending } from 'three/webgpu';
+import { Box3, BufferGeometry, SkinnedMesh, DataTexture, RGBAFormat, EventDispatcher, LinearFilter, RepeatWrapping, ClampToEdgeWrapping, MathUtils, Vector2, Vector3, Scene, PerspectiveCamera, Color, NoToneMapping, HalfFloatType, Timer, MeshBasicNodeMaterial, Matrix3, Matrix4, WebGPUCoordinateSystem, RenderTarget, NormalBlending, NoBlending } from 'three/webgpu';
 import { uv, uniform, varying } from 'three/tsl';
 import { SkinnedMeshBVH, MeshBVH, SAH } from 'three-mesh-bvh';
 import { ndcToCameraRay, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
@@ -71,12 +71,31 @@ const STAGE_BUILDING = 0;
 const STAGE_COMPILING = 1;
 const STAGE_RENDERING = 2;
 
+// a geometry using the source's attributes and groups with a copy of its index, so a BVH build can reorder the index
+// without affecting the other geometries or meshes using it
+function getIndexCopyGeometry( geometry ) {
+
+	const result = new BufferGeometry();
+	result.attributes = geometry.attributes;
+	result.morphAttributes = geometry.morphAttributes;
+	result.morphTargetsRelative = geometry.morphTargetsRelative;
+	result.groups = geometry.groups;
+	if ( geometry.index ) {
+
+		result.index = geometry.index.clone();
+
+	}
+
+	return result;
+
+}
+
 // Returns the BVHs to build for the scene's meshes, keyed by the geometry. The geometries of a BatchedMesh are built
 // separately, since a single BVH would mix their triangles, and are keyed by their geometry info.
 function getMissingBVHs( scene ) {
 
-	// the geometries using each index array. A regular build reorders the index in place, so geometries sharing one, as
-	// GLTFLoader does for a shared accessor, are built "indirect" instead
+	// the geometries using each index array. A build reorders the index in place, so geometries sharing one, as
+	// GLTFLoader does for a shared accessor, are built over a copy of it instead
 	const indexUsers = new Map();
 	scene.traverse( child => {
 
@@ -122,8 +141,8 @@ function getMissingBVHs( scene ) {
 
 			const isIndexShared = geometry.index && indexUsers.get( geometry.index.array ).size > 1;
 			result.set( geometry, {
-				geometry,
-				options: isIndexShared ? { ...MESH_BVH_OPTIONS, indirect: true } : MESH_BVH_OPTIONS,
+				geometry: isIndexShared ? getIndexCopyGeometry( geometry ) : geometry,
+				options: MESH_BVH_OPTIONS,
 				triangles: ( geometry.index ? geometry.index.count : geometry.attributes.position.count ) / 3,
 				setBVH: bvh => {
 
@@ -1171,7 +1190,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 				if ( ! child.boundsTree ) {
 
-					child.boundsTree = new SkinnedMeshBVH( child, { strategy: SAH, targetLeafSize: 5, indirect: true } );
+					// built over a copy of the index since the geometry may be shared. The copied mesh shares the skeleton
+					// and morph target influences so refitting follows the mesh's pose
+					const indexCopyMesh = new SkinnedMesh();
+					indexCopyMesh.copy( child, false );
+					indexCopyMesh.geometry = getIndexCopyGeometry( child.geometry );
+					indexCopyMesh.morphTargetInfluences = child.morphTargetInfluences;
+					child.boundsTree = new SkinnedMeshBVH( indexCopyMesh, MESH_BVH_OPTIONS );
 
 				} else {
 

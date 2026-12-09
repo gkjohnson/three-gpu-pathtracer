@@ -1,8 +1,8 @@
 /** @import { Box3, Mesh } from 'three/webgpu' */
-import { BufferAttribute, BufferGeometry, StructTypeNode, Vector4, SkinnedMesh, Matrix3, Matrix4, Raycaster, Triangle, Vector3, MeshBasicMaterial, DoubleSide } from 'three/webgpu';
+import { StructTypeNode, Vector4, Matrix3, Matrix4, Raycaster, Triangle, Vector3, MeshBasicMaterial, DoubleSide } from 'three/webgpu';
 import { BVHComputeData, intersectRayTriangle, bvhNodeBoundsStruct, bvhNodeStruct, rayStruct, wgslTagFn, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { float, uint } from 'three/tsl';
-import { SkinnedMeshBVH, MeshBVH, SAH, NOT_INTERSECTED, INTERSECTED, STOP_TRAVERSAL, OrientedBox } from 'three-mesh-bvh';
+import { NOT_INTERSECTED, INTERSECTED, STOP_TRAVERSAL, OrientedBox } from 'three-mesh-bvh';
 import { getFogShadowDistanceFn } from './medium.wgsl.js';
 import { ifFeature } from './features.js';
 
@@ -109,7 +109,6 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		// the shading model owns the materials, the traversal reads them through the node context
 		this.shadingModel = shadingModel;
 		this.structs.objectRecord = objectRecordStruct;
-		this.bvhMap = new Map();
 
 	}
 
@@ -654,7 +653,6 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		this.updateUvSampleFunction();
 		this.updateColorSampleFn();
 
-		this.bvhMap.clear();
 		this.useTransparencyRaycastFn();
 
 	}
@@ -795,70 +793,15 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 	getBVH( object, instanceId, rangeTarget ) {
 
-		const { bvhMap } = this;
+		// an "indirect" bvh has a single root over every group, so only the first group's material is used
 		const bvh = super.getBVH( object, instanceId, rangeTarget );
-		if ( bvhMap.has( bvh ) ) {
+		if ( bvh && bvh.indirect && Array.isArray( object.material ) ) {
 
-			const data = bvhMap.get( bvh );
-			Object.assign( rangeTarget, data.range );
-			return data.bvh;
-
-		} else if ( bvh.indirect && Array.isArray( object.material ) ) {
-
-			// an "indirect" bvh has a single root over every group, so a mesh with a material per group is rebuilt with a
-			// root per group
-			const proxyGeometry = new BufferGeometry();
-			proxyGeometry.attributes = bvh.geometry.attributes;
-			proxyGeometry.groups = bvh.geometry.groups;
-
-			let array;
-			if ( bvh.geometry.index ) {
-
-				array = bvh.geometry.index.array.slice( rangeTarget.start, rangeTarget.count + rangeTarget.start );
-
-			} else {
-
-				const { start, count } = rangeTarget;
-				array = new Uint32Array( count );
-				for ( let i = 0, l = rangeTarget.count; i < l; i ++ ) {
-
-					array[ i ] = start + i;
-
-				}
-
-			}
-
-			proxyGeometry.index = new BufferAttribute( array, 1 );
-			rangeTarget.start = 0;
-
-			let newBVH;
-			if ( bvh instanceof SkinnedMeshBVH ) {
-
-				const sourceMesh = bvh.mesh;
-				// "copy" takes the source's geometry, whose index the build would reorder, so the proxy is set after
-				const clonedMesh = new SkinnedMesh();
-				clonedMesh.copy( sourceMesh );
-				clonedMesh.geometry = proxyGeometry;
-				clonedMesh.matrixWorld
-					.copy( sourceMesh.matrixWorld )
-					.decompose( clonedMesh.position, clonedMesh.quaternion, clonedMesh.scale );
-
-				newBVH = new SkinnedMeshBVH( clonedMesh, { strategy: SAH, targetLeafSize: 5 } );
-
-			} else {
-
-				newBVH = new MeshBVH( proxyGeometry, { strategy: SAH, targetLeafSize: 5 } );
-
-			}
-
-			bvhMap.set( bvh, { bvh: newBVH, range: { ...rangeTarget } } );
-			return newBVH;
-
-		} else {
-
-			return bvh;
+			console.warn( 'PathtracerBVHComputeData: Indirect BVHs render every geometry group with the first group\'s material.' );
 
 		}
+
+		return bvh;
 
 	}
 
