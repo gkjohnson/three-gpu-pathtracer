@@ -470,9 +470,11 @@ export class AtlasTexture {
 
 				// a render target's content only lives on the GPU, so draw it directly
 				const prevAutoUpdate = texture.matrixAutoUpdate;
+				const prevChannel = texture.channel;
 				_prevMatrix.copy( texture.matrix );
 				texture.matrix.identity();
 				texture.matrixAutoUpdate = false;
+				texture.channel = 0;
 
 				if ( texture.colorSpace === SRGBColorSpace ) {
 
@@ -488,6 +490,7 @@ export class AtlasTexture {
 
 				texture.matrixAutoUpdate = prevAutoUpdate;
 				texture.matrix.copy( _prevMatrix );
+				texture.channel = prevChannel;
 
 			} else {
 
@@ -495,6 +498,7 @@ export class AtlasTexture {
 				const clone = texture.clone();
 				clone.matrixAutoUpdate = false;
 				clone.matrix.identity();
+				clone.channel = 0;
 				if ( clone.colorSpace === SRGBColorSpace ) {
 
 					clone.colorSpace = NoColorSpace;
