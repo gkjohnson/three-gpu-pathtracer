@@ -92,11 +92,10 @@ function getIndexCopyGeometry( geometry ) {
 
 // Returns the BVHs to build for the scene's meshes, keyed by the geometry. The geometries of a BatchedMesh are built
 // separately, since a single BVH would mix their triangles, and are keyed by their geometry info.
-function getMissingBVHs( scene, indexCopyBVHs ) {
+function getMissingBVHs( scene ) {
 
 	// the geometries using each index array. A build reorders the index in place, so geometries sharing one, as
-	// GLTFLoader does for a shared accessor, are built over a copy of it instead. Those BVHs are kept in
-	// "indexCopyBVHs" rather than set as "boundsTree", which has to match the geometry's own index
+	// GLTFLoader does for a shared accessor, are built over a copy of it instead
 	const indexUsers = new Map();
 	scene.traverse( child => {
 
@@ -138,7 +137,7 @@ function getMissingBVHs( scene, indexCopyBVHs ) {
 
 			} );
 
-		} else if ( child.isMesh && ! child.isSkinnedMesh && ! geometry.boundsTree && ! indexCopyBVHs.has( geometry ) ) {
+		} else if ( child.isMesh && ! child.isSkinnedMesh && ! geometry.boundsTree ) {
 
 			const isIndexShared = geometry.index && indexUsers.get( geometry.index.array ).size > 1;
 			result.set( geometry, {
@@ -147,15 +146,7 @@ function getMissingBVHs( scene, indexCopyBVHs ) {
 				triangles: ( geometry.index ? geometry.index.count : geometry.attributes.position.count ) / 3,
 				setBVH: bvh => {
 
-					if ( isIndexShared ) {
-
-						indexCopyBVHs.set( geometry, bvh );
-
-					} else {
-
-						geometry.boundsTree = bvh;
-
-					}
+					geometry.boundsTree = bvh;
 
 				},
 			} );
@@ -951,9 +942,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this.setShadingModel( this._shadingModel );
 		this.setRandom( this._random );
 
-		// the BVHs built over a copy of a shared index, by geometry or skinned mesh
-		this._indexCopyBVHs = new Map();
-
 		// an empty scene and a basic camera until "setScene" resolves, which nothing renders before
 		this.scene = new Scene();
 		this._bvhData = new PathtracerBVHComputeData( this.scene, this._shadingModel );
@@ -1079,28 +1067,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._setStage( STAGE_BUILDING );
 		this._denoiser?.reset();
 
-		// drop the index copy BVHs of meshes and geometries no longer in the scene
-		const sceneItems = new Set();
-		scene.traverse( child => {
-
-			sceneItems.add( child );
-			sceneItems.add( child.geometry );
-
-		} );
-
-		this._indexCopyBVHs.forEach( ( bvh, item ) => {
-
-			if ( ! sceneItems.has( item ) ) {
-
-				this._indexCopyBVHs.delete( item );
-
-			}
-
-		} );
-
 		try {
 
-			const missingBVHs = getMissingBVHs( scene, this._indexCopyBVHs );
+			const missingBVHs = getMissingBVHs( scene );
 			if ( this._BVHWorker && missingBVHs.size > 0 ) {
 
 				await this._buildBVHsInWorkers( missingBVHs, signal );
@@ -1219,23 +1188,20 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			if ( child.isSkinnedMesh ) {
 
-				let bvh = child.boundsTree || this._indexCopyBVHs.get( child );
-				if ( ! bvh ) {
+				if ( ! child.boundsTree ) {
 
 					// the geometry may be shared between skinned meshes and each one needs a unique BVH for its own pose, so
-					// the BVH is built over a copy of the index, which the build reorders, and kept by the path tracer
-					// rather than set as "boundsTree". The copied mesh uses the mesh's skeleton and morph target
-					// influences so refitting follows its pose
+					// the BVH is built over a copy of the index, which the build reorders. The copied mesh uses the mesh's
+					// skeleton and morph target influences so refitting follows its pose
 					const indexCopyMesh = new SkinnedMesh();
 					indexCopyMesh.copy( child, false );
 					indexCopyMesh.geometry = getIndexCopyGeometry( child.geometry );
 					indexCopyMesh.morphTargetInfluences = child.morphTargetInfluences;
-					bvh = new SkinnedMeshBVH( indexCopyMesh, MESH_BVH_OPTIONS );
-					this._indexCopyBVHs.set( child, bvh );
+					child.boundsTree = new SkinnedMeshBVH( indexCopyMesh, MESH_BVH_OPTIONS );
 
 				} else {
 
-					bvh.refit();
+					child.boundsTree.refit();
 
 				}
 
@@ -1245,7 +1211,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 				}
 
-				bvh.getBoundingBox( child.boundingBox );
+				child.boundsTree.getBoundingBox( child.boundingBox );
 
 			}
 
@@ -1253,7 +1219,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		// Build TLAS and compute functions
 		const { _shadingModel: shadingModel } = this;
-		const bvhData = new PathtracerBVHComputeData( scene, shadingModel, { indexCopyBVHs: this._indexCopyBVHs } );
+		const bvhData = new PathtracerBVHComputeData( scene, shadingModel );
 		await bvhData.update();
 
 		if ( signal.aborted ) {
@@ -2249,7 +2215,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._pathTracer.dispose();
 		this._bvhData.dispose();
-		this._indexCopyBVHs.clear();
 		this._lightsInfo.dispose();
 		this._shadingModel.dispose();
 		this._environmentCache.dispose();
