@@ -859,7 +859,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		// its geometry. These are kept here rather than set as "boundsTree", which has to match the geometry's own index.
 		const { bvhMap, sharedIndexGeometries } = this;
 		const { geometry } = object;
-		const isPosed = object.isSkinnedMesh || Boolean( object.isMesh && object.morphTargetInfluences );
+		const isPosed = object.isSkinnedMesh || Boolean( object.morphTargetInfluences );
 		if ( isPosed ? ! object.boundsTree : sharedIndexGeometries.has( geometry ) ) {
 
 			const key = isPosed ? object : geometry;
