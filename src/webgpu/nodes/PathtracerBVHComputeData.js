@@ -1,4 +1,4 @@
-/** @import { Box3, Mesh } from 'three/webgpu' */
+/** @import { Box3, Mesh, Object3D } from 'three/webgpu' */
 import { BufferAttribute, BufferGeometry, StructTypeNode, Vector4, SkinnedMesh, Matrix3, Matrix4, Raycaster, Triangle, Vector3, MeshBasicMaterial, DoubleSide } from 'three/webgpu';
 import { BVHComputeData, intersectRayTriangle, bvhNodeBoundsStruct, bvhNodeStruct, rayStruct, wgslTagFn, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { float, uint } from 'three/tsl';
@@ -67,6 +67,63 @@ function isObjectVisible( object, instanceId ) {
 
 }
 
+/**
+ * Returns the geometries under the objects whose index array is used by another geometry. A BVH build reorders the
+ * index in place, so these are built over a copy of it.
+ *
+ * @param {Array<Object3D>} objects
+ * @returns {Set<BufferGeometry>}
+ */
+export function getSharedIndexGeometries( objects ) {
+
+	const indexUsers = new Map();
+	objects.forEach( root => root.traverse( child => {
+
+		const index = child.geometry?.index;
+		if ( index ) {
+
+			const geometries = indexUsers.get( index.array ) || new Set();
+			geometries.add( child.geometry );
+			indexUsers.set( index.array, geometries );
+
+		}
+
+	} ) );
+
+	const result = new Set();
+	indexUsers.forEach( geometries => {
+
+		if ( geometries.size > 1 ) {
+
+			geometries.forEach( geometry => result.add( geometry ) );
+
+		}
+
+	} );
+
+	return result;
+
+}
+
+// a geometry using the source's attributes and groups with a copy of its index, so a BVH build can reorder the index
+// without affecting the other geometries or meshes using it
+function getIndexCopyGeometry( geometry ) {
+
+	const result = new BufferGeometry();
+	result.attributes = geometry.attributes;
+	result.morphAttributes = geometry.morphAttributes;
+	result.morphTargetsRelative = geometry.morphTargetsRelative;
+	result.groups = geometry.groups;
+	if ( geometry.index ) {
+
+		result.index = geometry.index.clone();
+
+	}
+
+	return result;
+
+}
+
 // three-mesh-bvh's ray hit result. Shadow rays also record the share of bsdf rays the faces they skipped
 // would stop, the share of light the partially transparent surfaces they passed block, and the optical
 // depth of the fog volume boundaries they passed
@@ -110,6 +167,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		this.shadingModel = shadingModel;
 		this.structs.objectRecord = objectRecordStruct;
 		this.bvhMap = new Map();
+		this.sharedIndexGeometries = new Set();
 
 	}
 
@@ -637,6 +695,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 	async update() {
 
 		this.updateUvAttributesFromScene();
+		this.sharedIndexGeometries = getSharedIndexGeometries( this.objects );
 
 		// the material indices are written with the object records from the shading model's current materials.
 		// Call "updateMaterialIndices" after updating its materials
@@ -795,7 +854,53 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 	getBVH( object, instanceId, rangeTarget ) {
 
-		const { bvhMap } = this;
+		// Skinned meshes without a BVH, and geometries sharing their index, are built here over a copy of the index,
+		// which the build reorders. Each skinned mesh needs its own BVH for its pose even when it shares its geometry.
+		// These are kept here rather than set as "boundsTree", which has to match the geometry's own index.
+		const { bvhMap, sharedIndexGeometries } = this;
+		const { geometry } = object;
+		const isSkinned = object.isSkinnedMesh && ! object.boundsTree;
+		const isIndexShared = ! object.isSkinnedMesh && ! object.isBatchedMesh && sharedIndexGeometries.has( geometry ) && ! geometry.boundsTree;
+		if ( isSkinned || isIndexShared ) {
+
+			const key = isSkinned ? object : geometry;
+			if ( ! bvhMap.has( key ) ) {
+
+				const indexCopyGeometry = getIndexCopyGeometry( geometry );
+				let indexCopyBVH;
+				if ( isSkinned ) {
+
+					// "copy" takes the source's geometry, so the index copy is set after. The copy uses the mesh's
+					// skeleton, so the BVH is built in its current pose
+					const indexCopyMesh = new SkinnedMesh();
+					indexCopyMesh.copy( object, false );
+					indexCopyMesh.geometry = indexCopyGeometry;
+					indexCopyBVH = new SkinnedMeshBVH( indexCopyMesh, { strategy: SAH, targetLeafSize: 5 } );
+
+				} else {
+
+					indexCopyBVH = new MeshBVH( indexCopyGeometry, { strategy: SAH, targetLeafSize: 5 } );
+
+				}
+
+				bvhMap.set( key, {
+					bvh: indexCopyBVH,
+					range: {
+						start: 0,
+						count: indexCopyGeometry.index.count,
+						vertexStart: 0,
+						vertexCount: indexCopyGeometry.attributes.position.count,
+					},
+				} );
+
+			}
+
+			const data = bvhMap.get( key );
+			Object.assign( rangeTarget, data.range );
+			return data.bvh;
+
+		}
+
 		const bvh = super.getBVH( object, instanceId, rangeTarget );
 		if ( bvhMap.has( bvh ) ) {
 

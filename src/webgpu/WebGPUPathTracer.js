@@ -1,6 +1,6 @@
-import { Box3, BufferGeometry, SkinnedMesh, DataTexture, RGBAFormat, EventDispatcher, LinearFilter, RepeatWrapping, ClampToEdgeWrapping, MathUtils, Vector2, Vector3, Scene, PerspectiveCamera, Color, NoToneMapping, HalfFloatType, Timer, MeshBasicNodeMaterial, Matrix3, Matrix4, WebGPUCoordinateSystem, RenderTarget, NormalBlending, NoBlending } from 'three/webgpu';
+import { Box3, DataTexture, RGBAFormat, EventDispatcher, LinearFilter, RepeatWrapping, ClampToEdgeWrapping, MathUtils, Vector2, Vector3, Scene, PerspectiveCamera, Color, NoToneMapping, HalfFloatType, Timer, MeshBasicNodeMaterial, Matrix3, Matrix4, WebGPUCoordinateSystem, RenderTarget, NormalBlending, NoBlending } from 'three/webgpu';
 import { uv, uniform, varying } from 'three/tsl';
-import { SkinnedMeshBVH, MeshBVH, SAH } from 'three-mesh-bvh';
+import { MeshBVH, SAH } from 'three-mesh-bvh';
 import { ndcToCameraRay, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { RenderToScreenNodeMaterial } from './materials/RenderToScreenMaterial.js';
@@ -12,7 +12,7 @@ import { EquirectBackgroundInfo } from './EquirectBackgroundInfo.js';
 import { CubeToEquirectGenerator } from '../utils/CubeToEquirectGenerator.js';
 import { toHalfFloatArray } from '../utils/TextureUtils.js';
 import { FrameWatchdog } from '../utils/FrameWatchdog.js';
-import { PathtracerBVHComputeData } from './nodes/PathtracerBVHComputeData.js';
+import { PathtracerBVHComputeData, getSharedIndexGeometries } from './nodes/PathtracerBVHComputeData.js';
 import { AtlasDebugMaterial } from './materials/debug/AtlasDebugMaterial.js';
 import { SampleDensityMaterial } from './materials/debug/SampleDensityMaterial.js';
 import { AuxDebugMaterial } from './materials/debug/AuxDebugMaterial.js';
@@ -71,45 +71,13 @@ const STAGE_BUILDING = 0;
 const STAGE_COMPILING = 1;
 const STAGE_RENDERING = 2;
 
-// a geometry using the source's attributes and groups with a copy of its index, so a BVH build can reorder the index
-// without affecting the other geometries or meshes using it
-function getIndexCopyGeometry( geometry ) {
-
-	const result = new BufferGeometry();
-	result.attributes = geometry.attributes;
-	result.morphAttributes = geometry.morphAttributes;
-	result.morphTargetsRelative = geometry.morphTargetsRelative;
-	result.groups = geometry.groups;
-	if ( geometry.index ) {
-
-		result.index = geometry.index.clone();
-
-	}
-
-	return result;
-
-}
-
 // Returns the BVHs to build for the scene's meshes, keyed by the geometry. The geometries of a BatchedMesh are built
 // separately, since a single BVH would mix their triangles, and are keyed by their geometry info.
 function getMissingBVHs( scene ) {
 
-	// the geometries using each index array. A build reorders the index in place, so geometries sharing one, as
-	// GLTFLoader does for a shared accessor, are built over a copy of it instead
-	const indexUsers = new Map();
-	scene.traverse( child => {
-
-		const index = child.geometry?.index;
-		if ( index ) {
-
-			const geometries = indexUsers.get( index.array ) || new Set();
-			geometries.add( child.geometry );
-			indexUsers.set( index.array, geometries );
-
-		}
-
-	} );
-
+	// geometries sharing an index, as GLTFLoader creates for a shared accessor, are built by PathtracerBVHComputeData
+	// over a copy of the index instead
+	const sharedIndexGeometries = getSharedIndexGeometries( [ scene ] );
 	const result = new Map();
 	scene.traverse( child => {
 
@@ -137,11 +105,10 @@ function getMissingBVHs( scene ) {
 
 			} );
 
-		} else if ( child.isMesh && ! child.isSkinnedMesh && ! geometry.boundsTree ) {
+		} else if ( child.isMesh && ! child.isSkinnedMesh && ! geometry.boundsTree && ! sharedIndexGeometries.has( geometry ) ) {
 
-			const isIndexShared = geometry.index && indexUsers.get( geometry.index.array ).size > 1;
 			result.set( geometry, {
-				geometry: isIndexShared ? getIndexCopyGeometry( geometry ) : geometry,
+				geometry,
 				options: MESH_BVH_OPTIONS,
 				triangles: ( geometry.index ? geometry.index.count : geometry.attributes.position.count ) / 3,
 				setBVH: bvh => {
@@ -1186,32 +1153,27 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			}
 
+			// skinned meshes without a BVH get one from PathtracerBVHComputeData in their current pose, so only their
+			// bounds are updated here
 			if ( child.isSkinnedMesh ) {
 
-				if ( ! child.boundsTree ) {
-
-					// the geometry may be shared between skinned meshes and each one needs a unique BVH for its own pose, so
-					// the BVH is built over a copy of the index, which the build reorders. The copied mesh uses the mesh's
-					// skeleton and morph target influences so refitting follows its pose
-					const indexCopyMesh = new SkinnedMesh();
-					indexCopyMesh.copy( child, false );
-					indexCopyMesh.geometry = getIndexCopyGeometry( child.geometry );
-					indexCopyMesh.morphTargetInfluences = child.morphTargetInfluences;
-					child.boundsTree = new SkinnedMeshBVH( indexCopyMesh, MESH_BVH_OPTIONS );
-
-				} else {
+				if ( child.boundsTree ) {
 
 					child.boundsTree.refit();
 
+					if ( child.boundingBox === null ) {
+
+						child.boundingBox = new Box3();
+
+					}
+
+					child.boundsTree.getBoundingBox( child.boundingBox );
+
+				} else {
+
+					child.computeBoundingBox();
+
 				}
-
-				if ( child.boundingBox === null ) {
-
-					child.boundingBox = new Box3();
-
-				}
-
-				child.boundsTree.getBoundingBox( child.boundingBox );
 
 			}
 
