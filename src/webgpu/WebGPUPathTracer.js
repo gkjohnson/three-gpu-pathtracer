@@ -118,7 +118,7 @@ function getMissingBVHs( scene ) {
 
 			} );
 
-		} else if ( child.isMesh && ! child.isSkinnedMesh && ! child.morphTargetInfluences && ! geometry.boundsTree ) {
+		} else if ( child.isMesh && ! child.isSkinnedMesh && ! geometry.boundsTree ) {
 
 			const isIndexShared = geometry.index && indexUsers.get( geometry.index.array ).size > 1;
 			result.set( geometry, {
@@ -1167,8 +1167,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			}
 
-			// meshes posed by bones or morph targets get a BVH of their own
-			if ( child.isSkinnedMesh || ( child.isMesh && ! child.isBatchedMesh && child.morphTargetInfluences ) ) {
+			if ( child.isSkinnedMesh ) {
 
 				if ( ! child.boundsTree ) {
 
@@ -1180,17 +1179,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 				}
 
-				if ( child.isSkinnedMesh ) {
+				if ( child.boundingBox === null ) {
 
-					if ( child.boundingBox === null ) {
-
-						child.boundingBox = new Box3();
-
-					}
-
-					child.boundsTree.getBoundingBox( child.boundingBox );
+					child.boundingBox = new Box3();
 
 				}
+
+				child.boundsTree.getBoundingBox( child.boundingBox );
 
 			}
 

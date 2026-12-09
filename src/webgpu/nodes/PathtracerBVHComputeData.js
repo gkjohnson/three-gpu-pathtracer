@@ -67,60 +67,6 @@ function isObjectVisible( object, instanceId ) {
 
 }
 
-// the mesh's attributes with its morph targets applied, as "Mesh.getVertexPosition" applies them to positions
-// TODO: use three.js's function once added, see mrdoob/three.js#35895
-function getMorphedAttributes( mesh ) {
-
-	const { geometry, morphTargetInfluences } = mesh;
-	const { morphAttributes, morphTargetsRelative } = geometry;
-	const attributes = { ...geometry.attributes };
-	for ( const name in morphAttributes ) {
-
-		const attribute = geometry.attributes[ name ];
-		const morphTargets = morphAttributes[ name ];
-		if ( ! attribute ) {
-
-			continue;
-
-		}
-
-		const { itemSize, count } = attribute;
-		const array = new Float32Array( count * itemSize );
-		for ( let i = 0; i < count; i ++ ) {
-
-			for ( let c = 0; c < itemSize; c ++ ) {
-
-				const value = attribute.getComponent( i, c );
-				let morphed = value;
-				for ( let m = 0, l = morphTargets.length; m < l; m ++ ) {
-
-					// morph targets can have fewer components, like glTF tangent targets without the handedness
-					const influence = morphTargetInfluences[ m ];
-					const morphTarget = morphTargets[ m ];
-					if ( influence !== 0 && c < morphTarget.itemSize ) {
-
-						// absolute morph targets store the morphed value rather than the offset
-						const targetValue = morphTarget.getComponent( i, c );
-						morphed += influence * ( morphTargetsRelative ? targetValue : targetValue - value );
-
-					}
-
-				}
-
-				array[ i * itemSize + c ] = morphed;
-
-			}
-
-		}
-
-		attributes[ name ] = new BufferAttribute( array, itemSize );
-
-	}
-
-	return attributes;
-
-}
-
 // three-mesh-bvh's ray hit result. Shadow rays also record the share of bsdf rays the faces they skipped
 // would stop, the share of light the partially transparent surfaces they passed block, and the optical
 // depth of the fog volume boundaries they passed
@@ -860,9 +806,8 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		} else if ( bvh.indirect ) {
 
 			// "indirect" bvhs are not supported since they cannot be unpacked in a way tht will allow for coherent material indices
-			const sourceMesh = bvh instanceof SkinnedMeshBVH ? bvh.mesh : null;
 			const proxyGeometry = new BufferGeometry();
-			proxyGeometry.attributes = sourceMesh && sourceMesh.morphTargetInfluences ? getMorphedAttributes( sourceMesh ) : bvh.geometry.attributes;
+			proxyGeometry.attributes = bvh.geometry.attributes;
 
 			// batched geometry ranges have no groups
 			if ( ! object.isBatchedMesh ) {
@@ -892,8 +837,9 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 			rangeTarget.start = 0;
 
 			let newBVH;
-			if ( sourceMesh && sourceMesh.isSkinnedMesh ) {
+			if ( bvh instanceof SkinnedMeshBVH ) {
 
+				const sourceMesh = bvh.mesh;
 				// "copy" takes the source's geometry, whose index the build would reorder, so the proxy is set after
 				const clonedMesh = new SkinnedMesh();
 				clonedMesh.copy( sourceMesh );
