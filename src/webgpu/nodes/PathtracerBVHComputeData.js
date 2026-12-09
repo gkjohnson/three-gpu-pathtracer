@@ -808,6 +808,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 			// "indirect" bvhs are not supported since they cannot be unpacked in a way tht will allow for coherent material indices
 			const proxyGeometry = new BufferGeometry();
 			proxyGeometry.attributes = bvh.geometry.attributes;
+			proxyGeometry.groups = bvh.geometry.groups;
 
 			let array;
 			if ( bvh.geometry.index ) {
