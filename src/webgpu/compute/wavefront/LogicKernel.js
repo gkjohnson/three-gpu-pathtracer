@@ -19,8 +19,8 @@ import { getMediumSegmentWeightFn } from '../../nodes/medium.wgsl.js';
 import { ifFeature } from '../../nodes/features.js';
 import { SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 
-// Path logic over the persistent slot pool: resolves the previous frame's shadow and bounce trace
-// results, accumulates emission and NEE / forward MIS contributions, terminates finished paths into
+// Path logic over the persistent slot pool: resolves the shadow and bounce trace results of the
+// iteration, accumulates emission and NEE / forward MIS contributions, terminates finished paths into
 // the output, and samples the next NEE light for MaterialKernel. Touches no BVH data.
 export class LogicKernel extends ComputeKernel {
 
@@ -116,7 +116,7 @@ export class LogicKernel extends ComputeKernel {
 				var cameraHitLight = input.cameraHitLight != 0u;
 
 				// resolve the previous surface's NEE shadow ray (pre-scatter throughput). The index
-				// is negative when no shadow ray was enqueued last frame
+				// is negative when the last material step enqueued no shadow ray
 				if ( input.shadowRayIntersectionIndex >= 0 && input.lightPdf > 0.0 ) {
 
 					let shadowHit = ${ params.shadowRayIntersectionsStorage }[ u32( input.shadowRayIntersectionIndex ) ];
