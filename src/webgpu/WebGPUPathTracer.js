@@ -1,6 +1,6 @@
 import { Box3, DataTexture, RGBAFormat, EventDispatcher, LinearFilter, RepeatWrapping, ClampToEdgeWrapping, MathUtils, Vector2, Vector3, Scene, PerspectiveCamera, Color, NoToneMapping, HalfFloatType, Timer, MeshBasicNodeMaterial, Matrix3, Matrix4, WebGPUCoordinateSystem, RenderTarget, NormalBlending, NoBlending } from 'three/webgpu';
 import { uv, uniform, varying } from 'three/tsl';
-import { SkinnedMeshBVH, MeshBVH, SAH } from 'three-mesh-bvh';
+import { MeshBVH, SAH } from 'three-mesh-bvh';
 import { ndcToCameraRay, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { RenderToScreenNodeMaterial } from './materials/RenderToScreenMaterial.js';
@@ -12,7 +12,7 @@ import { EquirectBackgroundInfo } from './EquirectBackgroundInfo.js';
 import { CubeToEquirectGenerator } from '../utils/CubeToEquirectGenerator.js';
 import { toHalfFloatArray } from '../utils/TextureUtils.js';
 import { FrameWatchdog } from '../utils/FrameWatchdog.js';
-import { PathtracerBVHComputeData } from './nodes/PathtracerBVHComputeData.js';
+import { PathtracerBVHComputeData, getSharedIndexGeometries } from './nodes/PathtracerBVHComputeData.js';
 import { AtlasDebugMaterial } from './materials/debug/AtlasDebugMaterial.js';
 import { SampleDensityMaterial } from './materials/debug/SampleDensityMaterial.js';
 import { AuxDebugMaterial } from './materials/debug/AuxDebugMaterial.js';
@@ -75,6 +75,9 @@ const STAGE_RENDERING = 2;
 // separately, since a single BVH would mix their triangles, and are keyed by their geometry info.
 function getMissingBVHs( scene ) {
 
+	// geometries sharing an index, as GLTFLoader creates for a shared accessor, are built by PathtracerBVHComputeData
+	// over a copy of the index instead
+	const sharedIndexGeometries = getSharedIndexGeometries( [ scene ] );
 	const result = new Map();
 	scene.traverse( child => {
 
@@ -102,7 +105,7 @@ function getMissingBVHs( scene ) {
 
 			} );
 
-		} else if ( child.isMesh && ! child.isSkinnedMesh && ! geometry.boundsTree ) {
+		} else if ( child.isMesh && ! child.isSkinnedMesh && ! geometry.boundsTree && ! sharedIndexGeometries.has( geometry ) ) {
 
 			result.set( geometry, {
 				geometry,
@@ -1150,25 +1153,27 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			}
 
+			// skinned meshes without a BVH get one from PathtracerBVHComputeData in their current pose, so only their
+			// bounds are updated here
 			if ( child.isSkinnedMesh ) {
 
-				if ( ! child.boundsTree ) {
-
-					child.boundsTree = new SkinnedMeshBVH( child, { strategy: SAH, targetLeafSize: 5, indirect: true } );
-
-				} else {
+				if ( child.boundsTree ) {
 
 					child.boundsTree.refit();
 
+					if ( child.boundingBox === null ) {
+
+						child.boundingBox = new Box3();
+
+					}
+
+					child.boundsTree.getBoundingBox( child.boundingBox );
+
+				} else {
+
+					child.computeBoundingBox();
+
 				}
-
-				if ( child.boundingBox === null ) {
-
-					child.boundingBox = new Box3();
-
-				}
-
-				child.boundsTree.getBoundingBox( child.boundingBox );
 
 			}
 
