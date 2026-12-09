@@ -468,7 +468,7 @@ export class AtlasTexture {
 
 			if ( texture.isRenderTargetTexture ) {
 
-				// a render target's content only lives on the GPU, so draw it directly, read from the quad's only uv channel
+				// a render target's content only lives on the GPU, so draw it directly
 				const prevAutoUpdate = texture.matrixAutoUpdate;
 				const prevChannel = texture.channel;
 				_prevMatrix.copy( texture.matrix );
@@ -494,7 +494,7 @@ export class AtlasTexture {
 
 			} else {
 
-				// Clone the source so we get an independent texture handle, read from the quad's only uv channel
+				// Clone the source so we get an independent texture handle
 				const clone = texture.clone();
 				clone.matrixAutoUpdate = false;
 				clone.matrix.identity();
