@@ -60,6 +60,7 @@ Produces a PMREM prefiltered, optionally downsampled equirectangular copy of an 
 map. Blurring removes the small bright details that make an environment slow to converge.
 
 
+
 ### .constructor
 
 ```js
@@ -75,13 +76,21 @@ dispose(): void
 Frees every GPU resource held by the generator.
 
 
+
 ### .generate
 
 ```js
 async generate(
+	// Equirectangular environment map to blur.
 	texture: Texture,
+
+	// Blur amount, from 0 to 1.
 	blur = 0: number,
+
+	// Output width. Defaults to the source width.
 	width = null: number,
+
+	// Output height. Defaults to the source height.
 	height = null: number
 ): Promise<Texture>
 ```
@@ -90,6 +99,7 @@ Renders a blurred copy of the given environment map. The source texture is left 
 
 > [!NOTE]
 > The returned texture is owned by the caller and must be disposed.
+
 
 ## FSRUpscaler
 
@@ -104,6 +114,7 @@ pathTracer.setUpscaler( new FSRUpscaler( { Upscaler } ) );
 ```
 
 
+
 ### .texture
 
 ```js
@@ -111,6 +122,7 @@ texture: Texture | null
 ```
 
 The last upscaled result, or null until the first upscale.
+
 
 
 ### .constructor
@@ -134,6 +146,7 @@ init( renderer: WebGPURenderer ): void
 ```
 
 
+
 ### .upscale
 
 ```js
@@ -146,6 +159,7 @@ upscale(
 ```
 
 Upscales a texture to the given size.
+
 
 
 ## OIDNDenoiser
@@ -163,6 +177,7 @@ pathTracer.setDenoiser( new OIDNDenoiser( { initUNetFromURL, auxWeightsUrl } ) )
 
 Weights come from the oidn-weights repository, where the "_small" and "_large" variants trade
 quality against download size and per tile cost.
+
 
 
 ### events
@@ -185,6 +200,7 @@ texture: ExternalTexture | null
 The denoised result, or null until the first tile has been produced.
 
 
+
 ### .complete
 
 ```js
@@ -194,6 +210,7 @@ complete: boolean
 Whether a pass has finished. Stays true until reset.
 
 
+
 ### .running
 
 ```js
@@ -201,6 +218,7 @@ running: boolean
 ```
 
 Whether a pass is running. The work is spread over several frames.
+
 
 
 ### .constructor
@@ -235,11 +253,15 @@ init( renderer: WebGPURenderer ): void
 ```
 
 
+
 ### .update
 
 ```js
 update(
+	// The path traced result, in linear HDR.
 	target: Texture,
+
+	// The packed auxiliary buffers, see "auxiliary.wgsl.js".
 	aux = null: StorageArrayTexture | null
 ): Texture | null
 ```
@@ -248,12 +270,16 @@ Unpacks the auxiliary buffers the path tracer accumulated and starts a pass. Saf
 every frame.
 
 
+
 ### .denoise
 
 ```js
 async denoise(
+	// The path traced result, in linear HDR.
 	color: Texture,
+
 	albedo = null: Texture | null,
+
 	normal = null: Texture | null
 ): void
 ```
@@ -261,6 +287,7 @@ async denoise(
 Runs a pass unless one is already running or finished. The optional albedo and normal
 buffers guide the filter and select the guided model. Both hold [0,1] values, with normals
 mapped so a flat normal is (0.5, 0.5, 1).
+
 
 
 ### .reset
@@ -271,6 +298,7 @@ reset(): void
 
 Drops any running pass and the last result. Call it whenever the image changes, such as when
 the camera moves.
+
 
 
 ## WebGPUPathTracer
@@ -309,6 +337,7 @@ the accumulated image restarts it.
 > - `SpotLight.radius`: the size of the light, for soft shadows.
 > - `RectAreaLight.isCircular`: makes the light a disk inscribed in its rectangle.
 
+
 ### events
 
 ```js
@@ -331,6 +360,7 @@ Maximum number of times a ray can scatter before the path is terminated. Higher 
 resolve more indirect light at the cost of speed.
 
 
+
 ### .frameBudget
 
 ```js
@@ -339,6 +369,7 @@ frameBudget: number = 250000
 
 Number of path steps dispatched per [WebGPUPathTracer#renderSample](#rendersample) call,
 independent of resolution. Raising it trades frame rate for convergence speed.
+
 
 
 ### .frameTime
@@ -352,6 +383,7 @@ with the "timestamp-query" feature and, before three.js r188, with a renderer cr
 `trackTimestamp: true`.
 
 
+
 ### .maxTransparentBounces
 
 ```js
@@ -360,6 +392,7 @@ maxTransparentBounces: number = 15
 
 Maximum number of alpha tested surfaces a ray can pass through. Counted separately from
 [WebGPUPathTracer#maxBounces](#maxbounces) so foliage and cutouts cannot exhaust the bounce budget.
+
 
 
 ### .maxSubsurfaceBounces
@@ -372,6 +405,7 @@ Maximum number of scatter events a path can take inside a subsurface scattering 
 separately from [WebGPUPathTracer#maxBounces](#maxbounces). Paths that reach it end, darkening dense volumes.
 
 
+
 ### .maxFogBounces
 
 ```js
@@ -381,6 +415,7 @@ maxFogBounces: number = 0
 Maximum number of times a path continues after scattering in fog. Light is still sampled at the
 scatter that reaches it, so 0 renders single scattering, as Cycles' volume bounces do. Fog scatters
 also count toward [WebGPUPathTracer#maxBounces](#maxbounces).
+
 
 
 ### .maxSamples
@@ -395,6 +430,7 @@ render has stopped, so it has no effect while this is `0`.
 > [!NOTE]
 > `0` renders indefinitely.
 
+
 ### .complete
 
 ```js
@@ -403,6 +439,7 @@ complete: boolean
 
 Whether every pixel has reached [WebGPUPathTracer#maxSamples](#maxsamples) and an attached denoiser
 has finished, as of the last measurement. Always false while rendering indefinitely.
+
 
 
 ### .transmissiveBackground
@@ -414,6 +451,7 @@ transmissiveBackground: number = TRANSMISSIVE_BACKGROUND_OVERLAY
 How the background is treated behind transmissive surfaces. One of
 `TRANSMISSIVE_BACKGROUND_OVERLAY`, `TRANSMISSIVE_BACKGROUND_ENVIRONMENT`, or
 `TRANSMISSIVE_BACKGROUND_TRANSPARENT`.
+
 
 
 ### .filterGlossyFactor
@@ -428,6 +466,7 @@ remove more noise and more detail.
 > [!NOTE]
 > `0` disables the filter.
 
+
 ### .multipleImportanceSampling
 
 ```js
@@ -436,6 +475,7 @@ multipleImportanceSampling: boolean = true
 
 Whether to combine light sampling and bsdf sampling with MIS. Disabling it makes lights
 noticeably noisier.
+
 
 
 ### .clampDirect
@@ -449,6 +489,7 @@ Upper bound on the contribution of a directly lit path segment, for suppressing 
 > [!NOTE]
 > `0` disables the clamp. Clamping darkens the image and biases the result.
 
+
 ### .clampIndirect
 
 ```js
@@ -461,6 +502,7 @@ fireflies.
 > [!NOTE]
 > `0` disables the clamp. Clamping darkens the image and biases the result.
 
+
 ### .fadeState
 
 ```js
@@ -468,6 +510,7 @@ readonly fadeState: number
 ```
 
 Progress of the fade from the low resolution preview to the full render, from 0 to 1.
+
 
 
 ### .lowResTarget
@@ -479,6 +522,7 @@ readonly lowResTarget: Texture
 The low resolution preview rendered while [WebGPUPathTracer#renderDelay](#renderdelay) elapses.
 
 
+
 ### .lowResMode
 
 ```js
@@ -486,6 +530,7 @@ readonly lowResMode: boolean
 ```
 
 Whether the tracer is currently rendering the low resolution preview.
+
 
 
 ### .compiling
@@ -499,6 +544,7 @@ renders until they finish and the canvas keeps the last frame, so an app may dra
 preview in the meantime.
 
 
+
 ### .textureAtlas
 
 ```js
@@ -506,6 +552,7 @@ readonly textureAtlas: AtlasTexture
 ```
 
 The atlas every scene texture is packed into for the kernels to sample.
+
 
 
 ### .minSamples
@@ -517,6 +564,7 @@ minSamples: number = 1
 Average samples per pixel the full resolution render must reach before it is faded in.
 
 
+
 ### .renderDelay
 
 ```js
@@ -524,6 +572,7 @@ renderDelay: number = 16
 ```
 
 Milliseconds to show the low resolution preview for after a reset.
+
 
 
 ### .fadeDuration
@@ -535,6 +584,7 @@ fadeDuration: number = 250
 Milliseconds taken to cross fade from the preview to the full render.
 
 
+
 ### .dynamicLowRes
 
 ```js
@@ -543,6 +593,7 @@ dynamicLowRes: boolean = true
 
 Whether to render a low resolution preview while the camera is moving, sized to the pixels a frame of
 [WebGPUPathTracer#frameBudget](#framebudget) can render.
+
 
 
 ### .adaptiveFrameBudget
@@ -557,6 +608,7 @@ GPU time. Requires a device with the "timestamp-query" feature and, before three
 created with `trackTimestamp: true`.
 
 
+
 ### .targetFrameTime
 
 ```js
@@ -564,6 +616,7 @@ targetFrameTime: number = 16
 ```
 
 GPU time in milliseconds per frame targeted by [WebGPUPathTracer#adaptiveFrameBudget](#adaptiveframebudget).
+
 
 
 ### .renderScale
@@ -574,6 +627,7 @@ renderScale: number = 1
 
 Resolution the path tracer renders at, as a fraction of the canvas size. Lowering it
 converges faster at the cost of detail, and pairs with an upscaler.
+
 
 
 ### .interpolateDisplay
@@ -587,6 +641,7 @@ Whether the render is interpolated when drawn to a canvas of a different size, s
 each rendered pixel as is. Not used by an upscaler.
 
 
+
 ### .synchronizeRenderSize
 
 ```js
@@ -595,6 +650,7 @@ synchronizeRenderSize: boolean = true
 
 Whether to track the canvas size automatically. Set to `false` to drive the render
 size with [WebGPUPathTracer#setSize](#setsize).
+
 
 
 ### .renderToCanvas
@@ -608,6 +664,7 @@ target, the canvas by default. Set to `false` to only accumulate, as when baking
 texture written with [WebGPUPathTracer#renderTo](#renderto).
 
 
+
 ### .generateMissingAttributes
 
 ```js
@@ -618,6 +675,7 @@ Whether to generate the attributes in [WebGPUPathTracer#commonAttributes](#commo
 geometry that is missing them when the scene is set.
 
 
+
 ### .commonAttributes
 
 ```js
@@ -625,6 +683,7 @@ commonAttributes: Array<string> = [ 'normal', 'tangent' ]
 ```
 
 Vertex attributes every geometry is expected to provide.
+
 
 
 ### .stableNoise
@@ -637,6 +696,7 @@ Whether to restart the random sequence on reset so a given camera always produce
 same image.
 
 
+
 ### .pause
 
 ```js
@@ -644,6 +704,7 @@ pause: boolean = false
 ```
 
 Whether to stop accumulating samples. The last image keeps being presented.
+
 
 
 ### .constructor
@@ -663,11 +724,13 @@ Measures the per pixel sample counts. Use `finished` for convergence checks and 
 > [!NOTE]
 > The counts are reduced on the GPU and read back, so only call this when the numbers are needed.
 
+
 ### .setMultipleImportanceSampling
 
 ```js
 setMultipleImportanceSampling( value: boolean ): void
 ```
+
 
 
 ### .setDenoiser
@@ -681,6 +744,7 @@ Settings live on the instance. Pass null to remove it. The render restarts when 
 buffers it needs are added or dropped.
 
 
+
 ### .setUpscaler
 
 ```js
@@ -689,6 +753,7 @@ setUpscaler( upscaler: FSRUpscaler | null ): void
 
 Attaches an upscaler, run before the image is presented so the render can happen below the
 canvas resolution. Settings live on the instance. Pass null to remove it.
+
 
 
 ### .setScene
@@ -705,6 +770,7 @@ on the last frame until the scene is ready.
 > Missing geometry BVHs are built in the workers set with [WebGPUPathTracer#setBVHWorker](#setbvhworker), or else on
 >   the main thread, which blocks for large scenes. Skinned mesh BVHs are always built on the main thread.
 
+
 ### .setBVHWorker
 
 ```js
@@ -716,13 +782,19 @@ Sets the worker class [WebGPUPathTracer#setScene](#setscene) builds the mesh geo
 disposed per call so geometries build in parallel. They're built on the main thread without one.
 
 
+
 ### .setRandom
 
 ```js
-setRandom( random: Object ): void
+setRandom(
+	// One of the Random Strategies constants, such as
+	// `RANDOM_BLUE_DITHER`.
+	random: Object
+): void
 ```
 
 Replaces the random number generator and recompiles the kernels.
+
 
 
 ### .setCamera
@@ -739,6 +811,7 @@ pixel to render and a `[ 0, 1 )` random sample for the point within it, and retu
 the pixel.
 
 
+
 ### .updateMaterials
 
 ```js
@@ -747,6 +820,7 @@ updateMaterials(): void
 
 Re-reads the material properties and textures from the scene. Call after changing any
 material.
+
 
 
 ### .updateTransforms
@@ -761,6 +835,7 @@ Re-reads the world matrices from the scene. Call after moving any object.
 > Changing geometry requires [WebGPUPathTracer#setScene](#setscene) instead, since the BVH
 >   must be rebuilt.
 
+
 ### .updateCamera
 
 ```js
@@ -768,6 +843,7 @@ updateCamera(): void
 ```
 
 Re-reads the camera transform and projection. Call after moving the camera.
+
 
 
 ### .updateEnvironment
@@ -780,6 +856,7 @@ Re-reads `scene.environment` and `scene.background`, along with their intensity,
 and blur.
 
 
+
 ### .updateLights
 
 ```js
@@ -787,6 +864,7 @@ updateLights(): void
 ```
 
 Re-collects the lights in the scene. Call after adding, removing, or changing one.
+
 
 
 ### .setSize
@@ -799,6 +877,7 @@ Sets the resolution the path tracer renders at. Only used when
 [WebGPUPathTracer#synchronizeRenderSize](#synchronizerendersize) is `false`.
 
 
+
 ### .reset
 
 ```js
@@ -808,6 +887,7 @@ reset(): void
 Discards the accumulated image and starts over. The `update*` functions call this for you.
 
 
+
 ### .renderSample
 
 ```js
@@ -815,6 +895,7 @@ renderSample(): void
 ```
 
 Accumulates one round of samples and presents the result to the canvas. Call once per frame.
+
 
 
 ### .renderTo
@@ -836,6 +917,7 @@ upscales to the target's size. Targets receive linear values, clamped in half fl
 
 > [!NOTE]
 > "beauty" blends, so it needs a blendable target format such as half float.
+
 
 ### .renderDebugBounds
 
@@ -863,6 +945,7 @@ Draws a heatmap of how many BVH bounding boxes each camera ray intersects, for d
 box overlap and traversal cost. Hotter pixels traverse more nodes.
 
 
+
 ### .renderTextureAtlas
 
 ```js
@@ -870,6 +953,7 @@ renderTextureAtlas( layer = 0: number ): void
 ```
 
 Draws one layer of the texture atlas to the canvas, for debugging texture packing.
+
 
 
 ### .renderSampleDensity
@@ -884,6 +968,7 @@ Draws a heatmap of the per pixel sample counts, for spotting pixels that converg
 > Measures on every call and draws with the previous result, since the readback lands a
 >   frame later.
 
+
 ### .renderAuxBuffer
 
 ```js
@@ -892,6 +977,7 @@ renderAuxBuffer( buffer = 'albedo': 'albedo' | 'normal' ): void
 
 Draws the albedo or normal auxiliary buffer accumulated for the denoiser, for checking what
 it is given. Nothing is drawn until a denoiser that uses them is attached.
+
 
 
 ### .dispose
@@ -903,6 +989,7 @@ dispose(): void
 Frees every GPU resource held by the tracer. An attached denoiser or upscaler isn't disposed.
 
 
+
 ### .getRenderTime
 
 ```js
@@ -912,7 +999,9 @@ getRenderTime(): number
 Milliseconds spent rendering samples since the last reset.
 
 
+
 ## SampleCounts
+
 
 
 ### .min

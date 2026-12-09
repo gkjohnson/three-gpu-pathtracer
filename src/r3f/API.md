@@ -120,3 +120,4 @@ WebGPUPathTracer class from "three-gpu-pathtracer/webgpu", or null if there is n
 notify the path tracer of scene changes with `setScene`, `updateMaterials`, `updateTransforms`,
 `updateLights`, `updateEnvironment`, or `reset`.
 
+
