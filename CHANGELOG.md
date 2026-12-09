@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ## Unreleased
 ### Fixed
 - WebGPUPathTracer: Failing to compile in Firefox, which doesn't accept storage textures as function arguments.
+- WebGPUPathTracer: Textures on the "uv1" channel sampling as a single texel.
 
 ## [0.0.30] - 2026.12.03
 ### Fixed
