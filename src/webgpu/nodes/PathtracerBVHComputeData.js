@@ -97,17 +97,22 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 	constructor( bvh, shadingModel, options = {} ) {
 
+		const { indexCopyBVHs = new Map(), ...rest } = options;
 		super( bvh, {
 			attributes: {
 				position: 'vec3f',
 				normal: 'oct16',
 				tangent: 'oct16',
 			},
-			...options,
+			...rest,
 		} );
 
 		// the shading model owns the materials, the traversal reads them through the node context
 		this.shadingModel = shadingModel;
+
+		// the path tracer's BVHs built over a copy of a shared index, by geometry or skinned mesh, used in place of
+		// "boundsTree"
+		this.indexCopyBVHs = indexCopyBVHs;
 		this.structs.objectRecord = objectRecordStruct;
 		this.bvhMap = new Map();
 
@@ -795,7 +800,19 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 	getBVH( object, instanceId, rangeTarget ) {
 
-		const { bvhMap } = this;
+		const { bvhMap, indexCopyBVHs } = this;
+		const indexCopyBVH = indexCopyBVHs.get( object ) || indexCopyBVHs.get( object.geometry );
+		if ( indexCopyBVH ) {
+
+			const { geometry } = indexCopyBVH;
+			rangeTarget.start = 0;
+			rangeTarget.count = geometry.index.count;
+			rangeTarget.vertexStart = 0;
+			rangeTarget.vertexCount = geometry.attributes.position.count;
+			return indexCopyBVH;
+
+		}
+
 		const bvh = super.getBVH( object, instanceId, rangeTarget );
 		if ( bvhMap.has( bvh ) ) {
 
