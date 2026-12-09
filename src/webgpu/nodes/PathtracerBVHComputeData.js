@@ -803,9 +803,10 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 			Object.assign( rangeTarget, data.range );
 			return data.bvh;
 
-		} else if ( bvh.indirect ) {
+		} else if ( bvh.indirect && Array.isArray( object.material ) ) {
 
-			// "indirect" bvhs are not supported since they cannot be unpacked in a way tht will allow for coherent material indices
+			// an "indirect" bvh has a single root over every group, so a mesh with a material per group is rebuilt with a
+			// root per group
 			const proxyGeometry = new BufferGeometry();
 			proxyGeometry.attributes = bvh.geometry.attributes;
 			proxyGeometry.groups = bvh.geometry.groups;
