@@ -105,7 +105,7 @@ function getMissingBVHs( scene ) {
 
 			} );
 
-		} else if ( child.isMesh && ! child.isSkinnedMesh && ! geometry.boundsTree && ! sharedIndexGeometries.has( geometry ) ) {
+		} else if ( child.isMesh && ! child.isSkinnedMesh && ! child.morphTargetInfluences && ! geometry.boundsTree && ! sharedIndexGeometries.has( geometry ) ) {
 
 			result.set( geometry, {
 				geometry,
