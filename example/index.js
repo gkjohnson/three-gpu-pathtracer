@@ -911,7 +911,7 @@ async function updateModel() {
 	const scaledMaterials = new Set();
 	model.traverse( c => {
 
-		if ( c.material && ! scaledMaterials.has( c.material ) ) {
+		if ( c.material && 'attenuationDistance' in c.material && ! scaledMaterials.has( c.material ) ) {
 
 			scaledMaterials.add( c.material );
 			c.material.attenuationDistance *= scale;
