@@ -99,7 +99,7 @@ function getMissingBVHs( scene ) {
 	const indexUsers = new Map();
 	scene.traverse( child => {
 
-		const index = child.isMesh && ! child.isBatchedMesh ? child.geometry.index : null;
+		const index = child.geometry?.index;
 		if ( index ) {
 
 			const geometries = indexUsers.get( index.array ) || new Set();
