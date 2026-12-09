@@ -73,6 +73,7 @@ function isObjectVisible( object, instanceId ) {
  *
  * @param {Array<Object3D>} objects
  * @returns {Set<BufferGeometry>}
+ * @private
  */
 export function getSharedIndexGeometries( objects ) {
 
