@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ## Unreleased
 ### Fixed
 - WebGPUPathTracer: Failing to compile in Firefox, which doesn't accept storage textures as function arguments.
+- WebGPUPathTracer: Meshes sharing an index buffer rendering with missing geometry.
 - WebGPUPathTracer: Skinned meshes and meshes sharing an index buffer with multiple materials rendering with only their first material.
 
 ## [0.0.30] - 2026.12.03
