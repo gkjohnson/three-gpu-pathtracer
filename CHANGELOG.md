@@ -5,7 +5,11 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
+### Changed
+- WebGPUPathTracer: Requires three-mesh-bvh 0.10.1.
+
 ### Fixed
+- WebGPUPathTracer: Morph targets being ignored on meshes that aren't skinned.
 - WebGPUPathTracer: Failing to compile in Firefox, which doesn't accept storage textures as function arguments.
 - WebGPUPathTracer: Textures on the "uv1" channel sampling as a single texel.
 - WebGPUPathTracer: Meshes sharing an index buffer rendering with missing geometry.

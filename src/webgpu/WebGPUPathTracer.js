@@ -1,4 +1,4 @@
-import { Box3, BufferGeometry, SkinnedMesh, DataTexture, RGBAFormat, EventDispatcher, LinearFilter, RepeatWrapping, ClampToEdgeWrapping, MathUtils, Vector2, Vector3, Scene, PerspectiveCamera, Color, NoToneMapping, HalfFloatType, Timer, MeshBasicNodeMaterial, Matrix3, Matrix4, WebGPUCoordinateSystem, RenderTarget, NormalBlending, NoBlending } from 'three/webgpu';
+import { Box3, BufferGeometry, Mesh, SkinnedMesh, DataTexture, RGBAFormat, EventDispatcher, LinearFilter, RepeatWrapping, ClampToEdgeWrapping, MathUtils, Vector2, Vector3, Scene, PerspectiveCamera, Color, NoToneMapping, HalfFloatType, Timer, MeshBasicNodeMaterial, Matrix3, Matrix4, WebGPUCoordinateSystem, RenderTarget, NormalBlending, NoBlending } from 'three/webgpu';
 import { uv, uniform, varying } from 'three/tsl';
 import { SkinnedMeshBVH, MeshBVH, SAH } from 'three-mesh-bvh';
 import { ndcToCameraRay, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
@@ -137,7 +137,7 @@ function getMissingBVHs( scene ) {
 
 			} );
 
-		} else if ( child.isMesh && ! child.isSkinnedMesh && ! geometry.boundsTree ) {
+		} else if ( child.isMesh && ! child.isSkinnedMesh && ! child.morphTargetInfluences && ! geometry.boundsTree ) {
 
 			const isIndexShared = geometry.index && indexUsers.get( geometry.index.array ).size > 1;
 			result.set( geometry, {
@@ -1186,13 +1186,14 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			}
 
-			if ( child.isSkinnedMesh ) {
+			// meshes posed by bones or morph targets get a BVH of their own, as three-mesh-bvh's BVHComputeData expects
+			if ( child.isSkinnedMesh || ( child.isMesh && child.morphTargetInfluences ) ) {
 
 				if ( ! child.boundsTree ) {
 
 					// built over a copy of the index since the geometry may be shared. The copied mesh shares the skeleton
 					// and morph target influences so refitting follows the mesh's pose
-					const indexCopyMesh = new SkinnedMesh();
+					const indexCopyMesh = child.isSkinnedMesh ? new SkinnedMesh() : new Mesh();
 					indexCopyMesh.copy( child, false );
 					indexCopyMesh.geometry = getIndexCopyGeometry( child.geometry );
 					indexCopyMesh.morphTargetInfluences = child.morphTargetInfluences;
@@ -1204,13 +1205,17 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 				}
 
-				if ( child.boundingBox === null ) {
+				if ( child.isSkinnedMesh ) {
 
-					child.boundingBox = new Box3();
+					if ( child.boundingBox === null ) {
+
+						child.boundingBox = new Box3();
+
+					}
+
+					child.boundsTree.getBoundingBox( child.boundingBox );
 
 				}
-
-				child.boundsTree.getBoundingBox( child.boundingBox );
 
 			}
 
