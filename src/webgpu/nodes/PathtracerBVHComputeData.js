@@ -858,17 +858,15 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		// which the build reorders. Each skinned mesh needs its own BVH for its pose even when it shares its geometry.
 		// These are kept here rather than set as "boundsTree", which has to match the geometry's own index.
 		const { bvhMap, sharedIndexGeometries } = this;
-		const { geometry } = object;
-		const isSkinned = object.isSkinnedMesh && ! object.boundsTree;
-		const isIndexShared = ! object.isSkinnedMesh && ! object.isBatchedMesh && sharedIndexGeometries.has( geometry ) && ! geometry.boundsTree;
-		if ( isSkinned || isIndexShared ) {
+		const { geometry, isSkinnedMesh } = object;
+		if ( isSkinnedMesh ? ! object.boundsTree : sharedIndexGeometries.has( geometry ) ) {
 
-			const key = isSkinned ? object : geometry;
+			const key = isSkinnedMesh ? object : geometry;
 			if ( ! bvhMap.has( key ) ) {
 
 				const indexCopyGeometry = getIndexCopyGeometry( geometry );
 				let indexCopyBVH;
-				if ( isSkinned ) {
+				if ( isSkinnedMesh ) {
 
 					// "copy" takes the source's geometry, so the index copy is set after. The copy uses the mesh's
 					// skeleton, so the BVH is built in its current pose
