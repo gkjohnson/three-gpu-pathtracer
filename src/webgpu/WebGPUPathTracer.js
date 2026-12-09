@@ -1191,8 +1191,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 				if ( ! child.boundsTree ) {
 
-					// built over a copy of the index since the geometry may be shared. The copied mesh shares the skeleton
-					// and morph target influences so refitting follows the mesh's pose
+					// the geometry may be shared between posed meshes and each one needs a unique BVH for its own pose, so
+					// the BVH is built over a copy of the index, which the build reorders. The copied mesh uses the mesh's
+					// skeleton and morph target influences so refitting follows its pose
 					const indexCopyMesh = child.isSkinnedMesh ? new SkinnedMesh() : new Mesh();
 					indexCopyMesh.copy( child, false );
 					indexCopyMesh.geometry = getIndexCopyGeometry( child.geometry );
