@@ -468,11 +468,13 @@ export class AtlasTexture {
 
 			if ( texture.isRenderTargetTexture ) {
 
-				// a render target's content only lives on the GPU, so draw it directly
+				// a render target's content only lives on the GPU, so draw it directly, read from the quad's only uv channel
 				const prevAutoUpdate = texture.matrixAutoUpdate;
+				const prevChannel = texture.channel;
 				_prevMatrix.copy( texture.matrix );
 				texture.matrix.identity();
 				texture.matrixAutoUpdate = false;
+				texture.channel = 0;
 
 				if ( texture.colorSpace === SRGBColorSpace ) {
 
@@ -488,13 +490,15 @@ export class AtlasTexture {
 
 				texture.matrixAutoUpdate = prevAutoUpdate;
 				texture.matrix.copy( _prevMatrix );
+				texture.channel = prevChannel;
 
 			} else {
 
-				// Clone the source so we get an independent texture handle
+				// Clone the source so we get an independent texture handle, read from the quad's only uv channel
 				const clone = texture.clone();
 				clone.matrixAutoUpdate = false;
 				clone.matrix.identity();
+				clone.channel = 0;
 				if ( clone.colorSpace === SRGBColorSpace ) {
 
 					clone.colorSpace = NoColorSpace;
