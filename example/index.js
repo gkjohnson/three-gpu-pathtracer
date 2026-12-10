@@ -32,7 +32,7 @@ import { generateRadialFloorTexture } from './src/generateRadialFloorTexture.js'
 import { GradientEquirectTexture, PhysicalCamera } from 'three-gpu-pathtracer';
 import { WebGPUPathTracer, OIDNDenoiser, FSRUpscaler, RANDOM_PCG, RANDOM_SOBOL, RANDOM_BLUE_DITHER } from 'three-gpu-pathtracer/webgpu';
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
-import { initUNetFromURL } from 'oidn-webgpu';
+import { loadDenoiser } from 'oidn-webgpu';
 import { Upscaler } from '@pmndrs/upscaler';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { getScaledSettings } from './src/getScaledSettings.js';
@@ -280,10 +280,8 @@ async function init() {
 
 	// the library ships neither "oidn-webgpu" nor the network weights, so the app provides both
 	denoiser = new OIDNDenoiser( {
-		initUNetFromURL,
+		loadDenoiser,
 		auxWeightsUrl: new URL( './src/denoise/rt_hdr_alb_nrm.tza', import.meta.url ).toString(),
-		maxTileSize: 512,
-		dynamicTile: false,
 	} );
 
 	upscaler = new FSRUpscaler( { Upscaler } );

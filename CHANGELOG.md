@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+### Changed
+- OIDNDenoiser: Requires "oidn-webgpu" 0.7.1. Takes "loadDenoiser" in place of the deprecated "initUNetFromURL", and the "maxTileSize" and "dynamicTile" options are removed since the library now sizes its own tiles.
+
 ## [0.0.31] - 2026.12.10
 ### Changed
 - WebGPUPathTracer: Requires three-mesh-bvh 0.10.1.

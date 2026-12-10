@@ -115,12 +115,10 @@ export class FSRUpscaler {
 
 export interface OIDNDenoiserOptions {
 
-	initUNetFromURL: Function;
+	loadDenoiser: Function;
 	auxWeightsUrl: string;
 	colorWeightsUrl?: string;
 	useAuxiliaryBuffers?: boolean;
-	maxTileSize?: number | null;
-	dynamicTile?: boolean | object | null;
 
 }
 
@@ -135,12 +133,10 @@ export class OIDNDenoiser extends EventDispatcher<OIDNDenoiserEventMap> {
 
 	constructor( options: OIDNDenoiserOptions );
 
-	initUNetFromURL: Function;
+	loadDenoiser: Function;
 	auxWeightsUrl: string;
 	colorWeightsUrl: string | undefined;
 	useAuxiliaryBuffers: boolean;
-	maxTileSize: number | null;
-	dynamicTile: boolean | object | null;
 
 	readonly texture: ExternalTexture | null;
 	readonly complete: boolean;
