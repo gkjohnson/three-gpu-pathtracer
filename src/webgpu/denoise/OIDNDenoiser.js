@@ -3,7 +3,6 @@ import { UnpackAuxKernel } from '../compute/UnpackAuxKernel.js';
 import { createAuxImageTarget } from '../compute/targets.js';
 
 /** @import { StorageArrayTexture, Texture, WebGPURenderer } from 'three/webgpu' */
-/** @import { DynamicTileSetting } from 'oidn-webgpu' */
 
 /**
  * Fired when a pass started by `update` fails, such as the weights failing to download. No other pass
@@ -22,12 +21,12 @@ import { createAuxImageTarget } from '../compute/targets.js';
  * Runs Open Image Denoise over a path traced image. Pass one to
  * "WebGPUPathTracer.setDenoiser", or drive it directly with "denoise".
  *
- * "initUNetFromURL" and the weights are passed in rather than imported so neither the library
+ * "loadDenoiser" and the weights are passed in rather than imported so neither the library
  * nor the network files become a dependency.
  *
  * ```js
- * import { initUNetFromURL } from 'oidn-webgpu';
- * pathTracer.setDenoiser( new OIDNDenoiser( { initUNetFromURL, auxWeightsUrl } ) );
+ * import { loadDenoiser } from 'oidn-webgpu';
+ * pathTracer.setDenoiser( new OIDNDenoiser( { loadDenoiser, auxWeightsUrl } ) );
  * ```
  *
  * Weights come from the oidn-weights repository, where the "_small" and "_large" variants trade
@@ -72,51 +71,42 @@ export class OIDNDenoiser extends EventDispatcher {
 	 * Every field below can also be assigned after construction.
 	 *
 	 * @param {Object} options
-	 * @param {Function} options.initUNetFromURL
+	 * @param {Function} options.loadDenoiser
 	 * @param {string} options.auxWeightsUrl - Weights for the guided model.
 	 * @param {string} [options.colorWeightsUrl] - Weights for the color only model, needed only
 	 * when `useAuxiliaryBuffers` is `false`.
 	 * @param {boolean} [options.useAuxiliaryBuffers]
-	 * @param {number|null} [options.maxTileSize]
-	 * @param {DynamicTileSetting|null} [options.dynamicTile] - `false` pins every tile to
-	 * `maxTileSize`. An object tunes the adaptive sizing.
 	 */
 	constructor( options = {} ) {
 
 		super();
 
 		const {
-			initUNetFromURL,
+			loadDenoiser,
 			auxWeightsUrl,
 			colorWeightsUrl,
 			useAuxiliaryBuffers = true,
-			maxTileSize = null,
-			dynamicTile = null,
 		} = options;
 
-		if ( ! initUNetFromURL ) {
+		if ( ! loadDenoiser ) {
 
-			throw new Error( 'OIDNDenoiser: "initUNetFromURL" from "oidn-webgpu" must be provided.' );
+			throw new Error( 'OIDNDenoiser: "loadDenoiser" from "oidn-webgpu" must be provided.' );
 
 		}
 
-		this.initUNetFromURL = initUNetFromURL;
+		this.loadDenoiser = loadDenoiser;
 		this.auxWeightsUrl = auxWeightsUrl;
 		this.colorWeightsUrl = colorWeightsUrl;
 
 		// `false` falls back to the color only model, which is blurrier but needs no auxiliary buffers
 		this.useAuxiliaryBuffers = useAuxiliaryBuffers;
 
-		// tiling, passed through to oidn-webgpu. Null keeps its defaults
-		this.maxTileSize = maxTileSize;
-		this.dynamicTile = dynamicTile;
-
 		this.renderer = null;
 
 		this._texture = null;
 		this._running = false;
 		this._complete = false;
-		this._abort = null;
+		this._abortController = null;
 		this._requestId = 0;
 
 		// set when a pass started by "update" fails, so the render loop doesn't start another until a reset
@@ -232,25 +222,6 @@ export class OIDNDenoiser extends EventDispatcher {
 		const { width, height } = color;
 		const inputs = {
 			color: { data: backend.get( color ).texture, width, height },
-
-			// pace the tiles to display frames so the path tracer keeps rendering between them
-			scheduling: 'animation-frame',
-
-			// the output is seeded with the raw color, so copying per tile shows a progressive wipe
-			progress: ( output, tileData, tile, tileIndex, tileCount ) => {
-
-				this._copyOutputToTexture( output, width, height );
-				this.dispatchEvent( { type: 'progress', progress: ( tileIndex + 1 ) / tileCount } );
-
-			},
-			done: output => {
-
-				this._running = false;
-				this._complete = true;
-				this._abort = null;
-				this._disposeAuxImages();
-
-			},
 		};
 
 		// the guided model needs both buffers, and the color only model must not be given them
@@ -263,7 +234,45 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		}
 
-		this._abort = unet.tileExecute( inputs );
+		const abortController = new AbortController();
+		this._abortController = abortController;
+
+		try {
+
+			await unet.denoise( inputs, {
+				signal: abortController.signal,
+
+				// pace the parts to display frames so the path tracer keeps rendering between them
+				scheduling: 'animation-frame',
+
+				// the output is seeded with the raw color, so copying per part shows a progressive wipe
+				progress: ( { output, index, count } ) => {
+
+					this._copyOutputToTexture( output, width, height );
+					this.dispatchEvent( { type: 'progress', progress: ( index + 1 ) / count } );
+
+				},
+			} );
+
+		} catch ( error ) {
+
+			// a reset aborts the pass and has already cleared the state
+			if ( abortController.signal.aborted ) {
+
+				return;
+
+			}
+
+			this._running = false;
+			this._abortController = null;
+			throw error;
+
+		}
+
+		this._running = false;
+		this._complete = true;
+		this._abortController = null;
+		this._disposeAuxImages();
 
 	}
 
@@ -273,8 +282,8 @@ export class OIDNDenoiser extends EventDispatcher {
 	 */
 	reset() {
 
-		this._abort?.();
-		this._abort = null;
+		this._abortController?.abort();
+		this._abortController = null;
 
 		this._texture?.dispose();
 		this._texture = null;
@@ -347,11 +356,7 @@ export class OIDNDenoiser extends EventDispatcher {
 
 				}
 
-				const options = { aux, hdr: true };
-				if ( this.maxTileSize !== null ) options.maxTileSize = this.maxTileSize;
-				if ( this.dynamicTile !== null ) options.dynamicTile = this.dynamicTile;
-
-				return this.initUNetFromURL( url, { device }, options );
+				return this.loadDenoiser( url, { device, hdr: true } );
 
 			} )();
 
