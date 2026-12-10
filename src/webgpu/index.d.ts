@@ -118,6 +118,8 @@ export interface OIDNDenoiserOptions {
 	initUNetFromURL: Function;
 	auxWeightsUrl: string;
 	colorWeightsUrl?: string;
+	albedoWeightsUrl?: string;
+	normalWeightsUrl?: string;
 	useAuxiliaryBuffers?: boolean;
 	maxTileSize?: number | null;
 	dynamicTile?: boolean | object | null;
@@ -138,6 +140,8 @@ export class OIDNDenoiser extends EventDispatcher<OIDNDenoiserEventMap> {
 	initUNetFromURL: Function;
 	auxWeightsUrl: string;
 	colorWeightsUrl: string | undefined;
+	albedoWeightsUrl: string | undefined;
+	normalWeightsUrl: string | undefined;
 	useAuxiliaryBuffers: boolean;
 	maxTileSize: number | null;
 	dynamicTile: boolean | object | null;
