@@ -82,11 +82,24 @@ export class OIDNDenoiser extends EventDispatcher {
 		super();
 
 		const {
-			loadDenoiser,
 			auxWeightsUrl,
 			colorWeightsUrl,
 			useAuxiliaryBuffers = true,
 		} = options;
+
+		let { loadDenoiser } = options;
+		if ( options.initUNetFromURL ) {
+
+			console.warn( 'OIDNDenoiser: "initUNetFromURL" has been deprecated. Pass "loadDenoiser" from "oidn-webgpu" instead.' );
+			loadDenoiser = loadDenoiser || options.initUNetFromURL;
+
+		}
+
+		if ( 'maxTileSize' in options || 'dynamicTile' in options ) {
+
+			console.warn( 'OIDNDenoiser: "maxTileSize" and "dynamicTile" have been removed. "oidn-webgpu" now sizes its own tiles.' );
+
+		}
 
 		if ( ! loadDenoiser ) {
 
