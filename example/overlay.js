@@ -15,7 +15,7 @@ import {
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { WebGPUPathTracer, OIDNDenoiser } from 'three-gpu-pathtracer/webgpu';
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
-import { initUNetFromURL } from 'oidn-webgpu';
+import { loadDenoiser } from 'oidn-webgpu';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -70,10 +70,8 @@ async function init() {
 
 	// the library ships neither "oidn-webgpu" nor the network weights, so the app provides both
 	const denoiser = new OIDNDenoiser( {
-		initUNetFromURL,
+		loadDenoiser,
 		auxWeightsUrl: new URL( './src/denoise/rt_hdr_alb_nrm.tza', import.meta.url ).toString(),
-		maxTileSize: 512,
-		dynamicTile: false,
 	} );
 	pathTracer.setDenoiser( denoiser );
 

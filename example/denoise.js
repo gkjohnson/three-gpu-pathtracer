@@ -14,7 +14,7 @@ import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { LoaderElement } from './src/LoaderElement.js';
 import { Backdrop } from './src/Backdrop.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
-import { initUNetFromURL } from 'oidn-webgpu';
+import { loadDenoiser } from 'oidn-webgpu';
 import { Upscaler } from '@pmndrs/upscaler';
 import { WebGPUPathTracer, OIDNDenoiser, FSRUpscaler } from 'three-gpu-pathtracer/webgpu';
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
@@ -67,7 +67,7 @@ async function init() {
 	// Denoising and upscaling are opt in - construct the instance, set anything it exposes, and
 	// hand it to the path tracer. It runs both as part of "renderSample".
 	denoiser = new OIDNDenoiser( {
-		initUNetFromURL,
+		loadDenoiser,
 		auxWeightsUrl: WEIGHTS_AUX_URL,
 		colorWeightsUrl: WEIGHTS_COLOR_URL,
 	} );
