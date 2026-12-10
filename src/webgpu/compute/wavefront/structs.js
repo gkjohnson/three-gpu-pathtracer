@@ -41,6 +41,10 @@ const rayDataMembers = {
 	shadowRayIntersectionIndex: 'int',
 	lightType: 'int',
 
+	// the scatter pdf light hits are MIS weighted with, kept from the previous vertex through surfaces hidden from
+	// shadow rays
+	misPdf: 'float',
+
 	// alpha test pass throughs, counted separately from the bounce count, and how far along the ray they
 	// moved the start of its traversal. The ray keeps the origin it scattered from
 	alphaDepth: 'uint',
@@ -75,6 +79,9 @@ const rayDataMembers = {
 
 	// the scatter distance sampled for the queued segment in fog, which it's traced up to, or zero outside of fog
 	scatterDist: 'float',
+
+	// the MIS weight of the staged hit's emission against sampling it as a light from the previous vertex
+	emissionWeight: 'float',
 
 };
 
@@ -123,7 +130,8 @@ export const intersectionResultStruct = new StructTypeNode( {
 	normal: 'vec3f',
 	side: 'float',
 
-	indices: 'vec3u',
+	// the vertex indices and the triangle's index in its object, as in the raycast's result
+	indices: 'vec4u',
 
 }, 'TraceResult' );
 

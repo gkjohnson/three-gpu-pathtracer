@@ -1,3 +1,4 @@
+import * as THREE from 'three/webgpu';
 import { StorageBufferAttribute, TimestampQuery } from 'three/webgpu';
 import { uniform } from 'three/tsl';
 import { ZeroOutKernel } from './compute/ZeroOutKernel.js';
@@ -36,6 +37,7 @@ export class PathTracerBackend {
 		this.maxSubsurfaceBounces = 256;
 		this.maxFogBounces = 0;
 		this.lowResMode = false;
+		this.stableNoise = true;
 
 		// whether camera rays may start inside a volume
 		this.cameraInVolume = true;
@@ -52,11 +54,11 @@ export class PathTracerBackend {
 		this.adaptiveThreshold = 0;
 		this.adaptiveMinSamples = 0;
 
-		// whether the render task is waiting on its kernels to compile, during which nothing renders
+		// whether the kernels are compiling, during which nothing renders
 		this.compiling = false;
 
-		// the gpu time of the last timed update and the budget it ran with. "count" increments per measurement
-		this.timing = { count: 0, frameTime: 0, frameBudget: 0 };
+		// the gpu time, budget and work of the last timed update. "count" increments per measurement
+		this.timing = { count: 0, frameTime: 0, frameBudget: 0, frameWork: 0 };
 
 		this._renderTask = null;
 		this._compileState = new WeakMap();
@@ -65,6 +67,10 @@ export class PathTracerBackend {
 		// still reading back
 		this._timestampUIDs = null;
 		this._timingFrame = false;
+
+		// times the updates from three.js r188, which replaces the renderer's "trackTimestamp" with GPUTimer. Read
+		// as a member since older versions don't export it, which a named import would fail to load
+		this.gpuTimer = THREE.GPUTimer ? new THREE.GPUTimer( renderer ) : null;
 
 		this.outputTarget = createOutputTarget( 'Output' );
 		this.sampleCountTarget = createSampleCountTarget( 'Sample Count' );
@@ -148,6 +154,11 @@ export class PathTracerBackend {
 
 	}
 
+	// the camera uniforms the material graphs read
+	setCameraUniforms( cameraUniforms ) {
+
+	}
+
 	setFilterGlossy( value ) {
 
 	}
@@ -168,15 +179,14 @@ export class PathTracerBackend {
 
 	}
 
-	// Compiles the kernels asynchronously and yields until they're ready so the first dispatch doesn't
-	// block on a synchronous compile. A kernel is only requested once, so a render task started by a
-	// reset waits on a compile already in flight rather than dispatching before its pipeline exists.
-	*compileKernels( kernels ) {
+	// Compiles the kernels asynchronously, with "compiling" set until they're ready, so the first dispatch
+	// doesn't block on a synchronous compile. Called every frame before rendering.
+	compileKernels( kernels ) {
 
 		const { renderer, _compileState } = this;
 
 		// three.js <= r185 has no async compute compile
-		if ( ! renderer.compileComputeAsync ) {
+		if ( ! renderer.compileComputeAsync || this._renderTask ) {
 
 			return;
 
@@ -186,12 +196,9 @@ export class PathTracerBackend {
 		// immediately. If it returned the pending compile instead, this state tracking could be removed.
 		const computeNodes = kernels.map( kernel => kernel.kernel );
 		const requested = computeNodes.filter( computeNode => ! _compileState.has( computeNode ) );
-		if ( requested.length > 0 ) {
+		if ( this.compiling && requested.length > 0 ) {
 
-			// let a frame present before the compile blocks the main thread
-			this.compiling = true;
-			yield;
-
+			// requested on the second call to let a frame present before the compile blocks the main thread
 			requested.forEach( computeNode => _compileState.set( computeNode, COMPILE_STARTED ) );
 			renderer.compileComputeAsync( requested )
 				.catch( () => {
@@ -207,14 +214,7 @@ export class PathTracerBackend {
 
 		}
 
-		while ( computeNodes.some( computeNode => _compileState.get( computeNode ) !== COMPILE_COMPLETE ) ) {
-
-			this.compiling = true;
-			yield;
-
-		}
-
-		this.compiling = false;
+		this.compiling = computeNodes.some( computeNode => _compileState.get( computeNode ) !== COMPILE_COMPLETE );
 
 	}
 
@@ -285,18 +285,39 @@ export class PathTracerBackend {
 		}
 
 		// time this update unless the last measurement is still reading back
-		const timed = renderer.backend.trackTimestamp && ! this._timingFrame;
+		const { gpuTimer } = this;
+		const timed = this.canMeasureFrameTime() && ! this._timingFrame;
 		this._timestampUIDs = timed ? [] : null;
-		this._renderTask.next();
+		if ( timed && gpuTimer ) {
+
+			gpuTimer.begin();
+
+		}
+
+		// the task yields the work the update dispatched
+		const work = this._renderTask.next().value;
+		const timerResult = timed && gpuTimer ? gpuTimer.end() : null;
 
 		// an update that dispatched nothing, such as one waiting on kernels to compile, isn't kept
 		if ( timed && this._timestampUIDs.length > 0 ) {
 
-			this._measureFrameTime( this._timestampUIDs );
+			const frameTime = gpuTimer
+				? timerResult.then( result => result ? result.delta : null )
+				: this._readTimestamps( this._timestampUIDs );
+
+			this._measureFrameTime( frameTime, work );
 
 		}
 
 		this._timestampUIDs = null;
+
+	}
+
+	// Whether the gpu time of an update can be measured, which the adaptive frame budget needs
+	canMeasureFrameTime() {
+
+		const { renderer } = this;
+		return this.gpuTimer ? renderer.hasFeature( 'timestamp-query' ) : renderer.backend.trackTimestamp;
 
 	}
 
@@ -309,27 +330,44 @@ export class PathTracerBackend {
 
 	}
 
-	// Reads back the gpu time of an update's dispatches into "timing"
-	async _measureFrameTime( uids ) {
+	// Reads the gpu time of an update, a promise of milliseconds or null, into "timing"
+	async _measureFrameTime( frameTimePromise, work ) {
 
 		// what the update ran with, read before the readback since it may change meanwhile
-		const { renderer, timing, frameBudget } = this;
-		const { backend } = renderer;
+		const { timing, frameBudget } = this;
 
 		this._timingFrame = true;
-		await renderer.resolveTimestampsAsync( TimestampQuery.COMPUTE );
+		const frameTime = await frameTimePromise;
 		this._timingFrame = false;
 
-		// a resolve already in flight when the update dispatched won't hold its queries
-		if ( ! uids.every( uid => backend.hasTimestampQuery( uid ) ) ) {
+		if ( frameTime === null ) {
 
 			return;
 
 		}
 
-		timing.frameTime = uids.reduce( ( sum, uid ) => sum + backend.getTimestamp( uid ), 0 );
+		timing.frameTime = frameTime;
 		timing.frameBudget = frameBudget;
+		timing.frameWork = work;
 		timing.count ++;
+
+	}
+
+	// Resolves the "trackTimestamp" queries of an update's dispatches, before three.js r188, to their summed gpu time
+	async _readTimestamps( uids ) {
+
+		const { renderer } = this;
+		const { backend } = renderer;
+		await renderer.resolveTimestampsAsync( TimestampQuery.COMPUTE );
+
+		// a resolve already in flight when the update dispatched won't hold its queries
+		if ( ! uids.every( uid => backend.hasTimestampQuery( uid ) ) ) {
+
+			return null;
+
+		}
+
+		return uids.reduce( ( sum, uid ) => sum + backend.getTimestamp( uid ), 0 );
 
 	}
 
@@ -414,8 +452,6 @@ export class PathTracerBackend {
 		};
 
 	}
-
-	resetSeed() {}
 
 	reset() {
 

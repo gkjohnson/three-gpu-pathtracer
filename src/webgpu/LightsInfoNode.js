@@ -1,12 +1,14 @@
-import { storage, uniform, uniformArray, texture } from 'three/tsl';
+import { storage, uniform } from 'three/tsl';
 import { StorageBufferAttribute, HalfFloatType } from 'three/webgpu';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { AtlasTexture } from './AtlasTexture.js';
 import { EquirectHdrInfoNode } from './EquirectHdrInfoNode.js';
+import { EmissiveTrianglesInfo } from './EmissiveTrianglesInfo.js';
 import { LightsInfoUniformStruct } from '../uniforms/LightsInfoUniformStruct.js';
 import { lightStruct, lightRecordStruct } from './nodes/structs.wgsl.js';
-import { sampleTexelFunc, clampPathContributionFunc } from './nodes/utils.wgsl.js';
+import { clampPathContributionFunc } from './nodes/utils.wgsl.js';
 import { luminanceFn, misHeuristicFn } from './nodes/sampling.wgsl.js';
+import { ifFeature } from './nodes/features.js';
 import {
 	RECT_AREA_LIGHT_TYPE,
 	CIRC_AREA_LIGHT_TYPE,
@@ -19,6 +21,7 @@ import {
 	intersectsCircleFn,
 	randomAreaLightSampleFn,
 	randomSpotLightSampleFn,
+	writeLightPointFn,
 	getSpotAttenuationFn,
 	getDistanceAttenuationFn,
 	getSpotLightNearestFn,
@@ -35,31 +38,28 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 		// TODO: own the environment's escape radiance here too
 		this.envInfo = new EquirectHdrInfoNode();
 
+		// the scene's emissive triangles, sampled as one more light
+		this.emissiveTriangles = new EmissiveTrianglesInfo();
+
 		// lights packed into a storage buffer of Light structs
 		this.countNode = uniform( this.count, 'uint' );
 		this.buffer = new StorageBufferAttribute( new Float32Array( 2 * lightStruct.getLength() ), lightStruct.getLength() );
 		this.bufferNode = storage( this.buffer, lightStruct ).toReadOnly().setName( 'lights' );
 
 		// ies profiles packed into an atlas alongside their placement rects
-		this.iesAtlas = new AtlasTexture( { type: HalfFloatType } );
-		this.iesProfilesNode = texture( this.iesAtlas.texture );
-		this.iesInfoNode = uniformArray( this.iesAtlas.textureInfo, 'uvec4' ).setName( 'iesInfo' );
+		this.iesAtlas = new AtlasTexture( { type: HalfFloatType }, 'Ies' );
 
 		this._initFns();
 
 	}
 
-	// Returns whether the number of ies profiles changed, so the kernels need rebuilding
 	updateFrom( renderer, lights ) {
 
 		// the unique set of ies textures referenced by the lights' "iesMap" fields
 		const iesTextures = Array.from( new Set( lights.map( l => l.iesMap ).filter( t => t ) ) );
 		super.updateFrom( lights, iesTextures );
 
-		// the atlas refills its texture info array in place, but the kernels size it when they're built
-		const { length } = this.iesAtlas.textureInfo;
 		this.iesAtlas.setTextures( renderer, iesTextures );
-		this.iesProfilesNode.value = this.iesAtlas.texture;
 
 		const stride = lightStruct.getLength();
 		const count = this.count;
@@ -92,16 +92,11 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 		this.buffer.needsUpdate = true;
 		this.countNode.value = this.count;
 
-		return this.iesAtlas.textureInfo.length !== length;
-
 	}
 
 	_initFns() {
 
-		const { bufferNode, countNode, iesProfilesNode, iesInfoNode, envInfo } = this;
-
-		// profiles are sampled out of an atlas so filtering must resolve tile-relative wrapping
-		const sampleIesTexelFn = sampleTexelFunc( iesInfoNode, iesProfilesNode, 'sampleIesTexel' );
+		const { bufferNode, countNode, iesAtlas, envInfo, emissiveTriangles } = this;
 
 		this.isLightVisibleToCamera = wgslTagFn/* wgsl */`
 			fn isLightVisibleToCamera( index: u32 ) -> bool {
@@ -165,11 +160,12 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 			}
 		`;
 
-		// the total estimated weight of the lights and the environment at the position
+		// the total estimated weight of the lights, the environment and the emissive triangles at the position
 		this.getLightsWeight = wgslTagFn/* wgsl */`
 			fn getLightsWeight( position: vec3f ) -> f32 {
 
 				var total = ${ envInfo.getWeight }();
+				${ ifFeature( 'EMISSIVE_TRIANGLES' )/* wgsl */`total += ${ emissiveTriangles.getWeight }( position );` }
 				for ( var i = 0u; i < ${ countNode }; i ++ ) {
 
 					total += ${ this.getLightWeight }( i, position );
@@ -198,8 +194,9 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 			}
 		`;
 
-		// Chooses a light, or the environment when the returned index equals the light count, in
-		// proportion to the estimated weights. The pdf is zero when nothing can light the position.
+		// Chooses a light in proportion to the estimated weights. Returns the light's index, the light count for the
+		// environment, or the light count plus one for the emissive triangles. The pdf is zero when nothing can light the
+		// position.
 		this.selectLight = wgslTagFn/* wgsl */`
 			fn selectLight( position: vec3f, r: f32, selectionPdf: ptr<function, f32> ) -> u32 {
 
@@ -215,6 +212,20 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 
 				let targetWeight = r * totalWeight;
 				var accumulated = 0.0;
+
+				// choose the emissive triangles
+				${ ifFeature( 'EMISSIVE_TRIANGLES' )/* wgsl */`
+					let emissiveWeight = ${ emissiveTriangles.getWeight }( position );
+					if ( targetWeight < emissiveWeight ) {
+
+						*selectionPdf = emissiveWeight / totalWeight;
+						return count + 1u;
+
+					}
+
+					accumulated = emissiveWeight;
+				` }
+
 				var lastWeighted = 0u;
 				var index = count;
 				for ( var i = 0u; i < count; i ++ ) {
@@ -273,14 +284,13 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 					if ( light.iesProfile >= 0 ) {
 
 						// half a texel of the profile's tile in the atlas
-						let profileInfo = ${ iesInfoNode }[ u32( light.iesProfile ) ];
-						let texelInset = 0.5 / vec2f( vec2u( profileInfo.y & 0xFFFFu, profileInfo.y >> 16u ) );
+						let texelInset = 0.5 / ${ iesAtlas.getTextureSize }( light.iesProfile );
 
 						// tilt spans [ 0, 180 ]deg inset to the texel centers, twist covers [ 0, 359 ]deg and wraps
 						let tiltAngle = mix( texelInset.x, 1.0 - texelInset.x, acos( cosTheta ) / PI );
 						let twistAngle = ( atan2( dot( result.direction, light.v ), dot( result.direction, light.u ) ) + PI ) / ( 2.0 * PI ) + texelInset.y;
-						let packedProfile = ( 1 << 26 ) | light.iesProfile;
-						spotAttenuation = ${ sampleIesTexelFn }( vec2f( tiltAngle, twistAngle ), packedProfile, 0.0 ).r;
+						let packedProfile = ( 1 << 25 ) | light.iesProfile;
+						spotAttenuation = ${ iesAtlas.sampleTexel }( vec2f( tiltAngle, twistAngle ), packedProfile, 0.0 ).r;
 
 					} else {
 
@@ -304,8 +314,7 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 
 					}
 
-					result.direction = normalize( lightRay );
-					result.dist = lightDist;
+					${ writeLightPointFn }( &result, rayOrigin, light.u, lightRay );
 					result.pdf = 1.0;
 					result.emission = light.color * light.intensity * distanceFalloff;
 					result.lightType = light.lightType;
@@ -330,24 +339,34 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 			}
 		`;
 
-		// Picks one light or the environment by its estimated contribution at the position, and samples a direction
-		// to it. The record's pdf includes the selection's, and is zero when nothing is picked
+		// Picks one light, the environment or the emissive triangles by their estimated contribution at the position,
+		// and samples a direction to it. "random.x" picks the light, "random.y" the emissive triangle and "random.zw"
+		// the point on it. The record's pdf includes the selection's, and is zero when nothing is picked
 		this.sampleLight = wgslTagFn/* wgsl */`
-			fn sampleLight( position: vec3f, ruv: vec3f ) -> ${ lightRecordStruct } {
+			fn sampleLight( position: vec3f, random: vec4f ) -> ${ lightRecordStruct } {
 
 				var lightRec: ${ lightRecordStruct };
 				var selectionPdf = 0.0;
-				let lightIndex = ${ this.selectLight }( position, ruv.x, &selectionPdf );
+				let lightIndex = ${ this.selectLight }( position, random.x, &selectionPdf );
 				if ( selectionPdf <= 0.0 ) {
 
 					return lightRec;
 
 				}
 
-				if ( lightIndex == ${ countNode } ) {
+				let environmentIndex = ${ countNode };
+				${ ifFeature( 'EMISSIVE_TRIANGLES' )/* wgsl */`
+					let emissiveTrianglesIndex = ${ countNode } + 1u;
+					if ( lightIndex == emissiveTrianglesIndex ) {
+
+						lightRec = ${ emissiveTriangles.sample }( position, random.yzw );
+
+					} else
+				` }
+				if ( lightIndex == environmentIndex ) {
 
 					// the environment, sampled from its CDF, as a light of kind ENVIRONMENT
-					let envSample = ${ envInfo.sampleDir }( ruv.yz );
+					let envSample = ${ envInfo.sampleDir }( random.zw );
 					lightRec.direction = envSample.direction;
 					lightRec.emission = envSample.color;
 					lightRec.pdf = envSample.pdf;
@@ -356,7 +375,7 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 
 				} else {
 
-					lightRec = ${ this.randomLightSample }( lightIndex, position, ruv.yz );
+					lightRec = ${ this.randomLightSample }( lightIndex, position, random.zw );
 
 				}
 
@@ -483,6 +502,28 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 			}
 		`;
 
+		// Returns the MIS weight of emission hit by a bsdf ray against sampling the same point as a light, or one if the
+		// point can't be sampled
+		this.getEmissiveHitWeight = wgslTagFn/* wgsl */`
+			fn getEmissiveHitWeight(
+				origin: vec3f, position: vec3f, normal: vec3f, objectIndex: u32, triangleIndex: u32, scatterPdf: f32,
+			) -> f32 {
+
+				${ ifFeature( 'EMISSIVE_TRIANGLES' )/* wgsl */`
+					let trianglePdf = ${ emissiveTriangles.getPdf }( origin, position, normal, objectIndex, triangleIndex );
+					if ( trianglePdf > 0.0 ) {
+
+						let selectionPdf = ${ emissiveTriangles.getWeight }( origin ) / ${ this.getLightsWeight }( origin );
+						return ${ misHeuristicFn }( scatterPdf, trianglePdf * selectionPdf );
+
+					}
+				` }
+
+				return 1.0;
+
+			}
+		`;
+
 	}
 
 	dispose() {
@@ -491,6 +532,7 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 		this.buffer.dispose();
 		this.iesAtlas.dispose();
 		this.envInfo.dispose();
+		this.emissiveTriangles.dispose();
 
 	}
 

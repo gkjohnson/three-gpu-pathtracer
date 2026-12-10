@@ -111,6 +111,8 @@ See the [docs site](https://gkjohnson.github.io/tools/docs/three-gpu-pathtracer/
 
 The same documentation is also available as markdown in [API.md](./src/webgpu/API.md).
 
+The [@react-three/fiber](https://r3f.docs.pmnd.rs/) components from "three-gpu-pathtracer/r3f" are documented in their own [README](./src/r3f/README.md) and [API.md](./src/r3f/API.md).
+
 # Gotchas
 
 - The project requires WebGPU.

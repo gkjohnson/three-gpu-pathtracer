@@ -1,62 +1,26 @@
 import {
-	DataTexture,
-	DataUtils,
 	EquirectangularReflectionMapping,
 	FloatType,
-	HalfFloatType,
 	LinearFilter,
 	LinearMipMapLinearFilter,
-	RGBAFormat,
 	RepeatWrapping,
-	ShaderMaterial,
-	WebGLRenderTarget,
-} from 'three';
-import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
-import * as CommonGLSL from '../shader/common/index.js';
+	NodeMaterial,
+	QuadMesh,
+	RenderTarget,
+} from 'three/webgpu';
+import { cubeTexture, uv } from 'three/tsl';
+import { equirectUvToDirection } from '../webgpu/BlurredEnvMapGenerator.js';
 
-class CubeToEquirectMaterial extends ShaderMaterial {
+class CubeToEquirectMaterial extends NodeMaterial {
 
 	constructor() {
 
-		super( {
+		super();
 
-			uniforms: {
-
-				envMap: { value: null },
-				flipEnvMap: { value: - 1 },
-
-			},
-
-			vertexShader: /* glsl */`
-				varying vec2 vUv;
-				void main() {
-
-					vUv = uv;
-					gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
-
-				}`,
-
-			fragmentShader: /* glsl */`
-				#define ENVMAP_TYPE_CUBE_UV
-
-				uniform samplerCube envMap;
-				uniform float flipEnvMap;
-				varying vec2 vUv;
-
-				#include <common>
-				#include <cube_uv_reflection_fragment>
-
-				${ CommonGLSL.util_functions }
-
-				void main() {
-
-					vec3 rayDirection = equirectUvToDirection( vUv );
-					rayDirection.x *= flipEnvMap;
-					gl_FragColor = textureCube( envMap, rayDirection );
-
-				}`
-		} );
-
+		// the cube texture node flips the x axis for non render target cube maps itself
+		this.envMapNode = cubeTexture( null, equirectUvToDirection( uv() ) );
+		this.colorNode = this.envMapNode;
+		this.toneMapped = false;
 		this.depthWrite = false;
 		this.depthTest = false;
 
@@ -69,7 +33,7 @@ export class CubeToEquirectGenerator {
 	constructor( renderer ) {
 
 		this._renderer = renderer;
-		this._quad = new FullScreenQuad( new CubeToEquirectMaterial() );
+		this._quad = new QuadMesh( new CubeToEquirectMaterial() );
 
 	}
 
@@ -98,23 +62,13 @@ export class CubeToEquirectGenerator {
 
 		}
 
-		const target = new WebGLRenderTarget( width, height, {
+		const target = new RenderTarget( width, height, {
 			type: FloatType,
 			colorSpace: image.colorSpace,
+			depthBuffer: false,
 		} );
 
-		// prep the cube map data
-		const imageHeight = image.height;
-		const maxMip = Math.log2( imageHeight ) - 2;
-		const texelHeight = 1.0 / imageHeight;
-		const texelWidth = 1.0 / ( 3 * Math.max( Math.pow( 2, maxMip ), 7 * 16 ) );
-
-		quad.material.defines.CUBEUV_MAX_MIP = `${ maxMip }.0`;
-		quad.material.defines.CUBEUV_TEXEL_WIDTH = texelWidth;
-		quad.material.defines.CUBEUV_TEXEL_HEIGHT = texelHeight;
-		quad.material.uniforms.envMap.value = source;
-		quad.material.uniforms.flipEnvMap.value = source.isRenderTargetTexture ? 1 : - 1;
-		quad.material.needsUpdate = true;
+		quad.material.envMapNode.value = source;
 
 		// save state and render the contents
 		const currentTarget = renderer.getRenderTarget();
@@ -125,34 +79,21 @@ export class CubeToEquirectGenerator {
 		renderer.setRenderTarget( currentTarget );
 		renderer.autoClear = currentAutoClear;
 
-		// read the data back
-		const buffer = new Uint16Array( width * height * 4 );
-		const readBuffer = new Float32Array( width * height * 4 );
-		renderer.readRenderTargetPixels( target, 0, 0, width, height, readBuffer );
-		target.dispose();
-
-		for ( let i = 0, l = readBuffer.length; i < l; i ++ ) {
-
-			buffer[ i ] = DataUtils.toHalfFloat( readBuffer[ i ] );
-
-		}
-
-		// produce the data texture
-		const result = new DataTexture( buffer, width, height, RGBAFormat, HalfFloatType );
+		// produce the texture
+		const result = target.texture;
 		result.minFilter = LinearMipMapLinearFilter;
 		result.magFilter = LinearFilter;
 		result.wrapS = RepeatWrapping;
 		result.wrapT = RepeatWrapping;
 		result.mapping = EquirectangularReflectionMapping;
-		result.needsUpdate = true;
 
-		return result;
+		return target;
 
 	}
 
 	dispose() {
 
-		this._quad.dispose();
+		this._quad.material.dispose();
 
 	}
 

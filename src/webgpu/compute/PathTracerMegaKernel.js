@@ -1,10 +1,9 @@
 import { DataTexture, Vector2 } from 'three/webgpu';
 import { ComputeKernel } from './ComputeKernel.js';
 import { createAuxTarget, createOutputTarget, createSampleCountTarget } from './targets.js';
-import { loadOutputFn, storeOutputFn } from '../nodes/output.wgsl.js';
 import { texture, sampler, uniform, globalId, textureStore } from 'three/tsl';
-import { blendAuxFn, isAuxSurfaceFn, AUX_LAYERS } from '../nodes/auxiliary.wgsl.js';
-import { rngInit, rngNextBounce, rand1, rand2, rand3, RNG_INDEX_RAY_JITTER, RNG_INDEX_BACKGROUND_SAMPLE, RNG_INDEX_DIRECT_LIGHT_SAMPLE, RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_DISPERSION_WAVELENGTH, RNG_INDEX_ALPHA_TEST, RNG_INDEX_MEDIUM_DISTANCE, RNG_INDEX_MEDIUM_DIRECTION } from '../nodes/random.wgsl.js';
+import { blendAuxFn, AUX_LAYERS } from '../nodes/auxiliary.wgsl.js';
+import { rngInit, rngNextBounce, rand1, rand2, rand4, RNG_INDEX_RAY_JITTER, RNG_INDEX_BACKGROUND_SAMPLE, RNG_INDEX_DIRECT_LIGHT_SAMPLE, RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_DISPERSION_WAVELENGTH, RNG_INDEX_ALPHA_TEST, RNG_INDEX_MEDIUM_DISTANCE, RNG_INDEX_MEDIUM_DIRECTION } from '../nodes/random.wgsl.js';
 import { misHeuristicFn, weightedAlphaBlendFn, sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../nodes/sampling.wgsl.js';
 import {
 	mediumStackStruct, addToMediumStackFn, removeFromMediumStackFn, getCombinedMediumFn, getSubsurfaceMediumFn, isSubsurfaceMaterialFn,
@@ -14,8 +13,9 @@ import {
 import { proxy, proxyFn, contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
 import { lightRecordStruct, hitRecordStruct, scatterRecordStruct } from '../nodes/structs.wgsl.js';
+import { ifFeature } from '../nodes/features.js';
 import { LIGHT_FAR_DISTANCE, getShadowRayFn } from '../nodes/lights.wgsl.js';
-import { applyDispersionFunc, dispersionColorWeightFunc, DISPERSION_MIN_WAVELENGTH, DISPERSION_MAX_WAVELENGTH } from '../nodes/material.wgsl.js';
+import { dispersionColorWeightFunc, sampleDispersionWavelengthFunc } from '../nodes/material.wgsl.js';
 import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_OVERLAY, TRANSMISSIVE_BACKGROUND_TRANSPARENT, SAMPLE_CONVERGED_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../constants.js';
 import { accumulateAdaptiveFn, isPixelConvergedReadWriteFn } from '../nodes/adaptive.wgsl.js';
 
@@ -74,8 +74,12 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const getCameraRayFn = contextProxyFn( 'bvhData.fns.getCameraRay' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
+		const getMaterialMediumFn = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
+		const applyDispersionFn = contextProxyFn( 'shadingModel.fns.applyDispersion' );
+		const isAuxSurfaceFn = contextProxyFn( 'shadingModel.fns.isAuxSurface' );
+		const isMatteFn = contextProxyFn( 'shadingModel.fns.isMatte' );
 		const materialsStorage = contextProxy( 'shadingModel.storage.materials' );
-		const transformsStorage = contextProxy( 'bvhData.storage.transforms' );
+		const objectsStorage = contextProxy( 'bvhData.storage.objects' );
 
 		// environment resources
 		const getEnvTotalSum = proxy( 'envInfo.value.getTotalSum', params );
@@ -88,6 +92,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const getDirectLightFn = proxyFn( 'lightsInfo.value.getDirectLight', params );
 		const getLightHitsFn = proxyFn( 'lightsInfo.value.getLightHits', params );
 		const getEnvironmentPdfFn = proxyFn( 'lightsInfo.value.getEnvironmentPdf', params );
+		const getEmissiveHitWeightFn = proxyFn( 'lightsInfo.value.getEmissiveHitWeight', params );
 		const sampleLightFn = proxyFn( 'lightsInfo.value.sampleLight', params );
 
 		// Returns the light a light sample adds at a path vertex, given the vertex evaluated toward the light: the
@@ -217,7 +222,9 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				var traceOrigin = ray.origin;
 
 				// negative until the first dispersive hit applies its weight
-				var dispersionWavelength = - mix( ${ DISPERSION_MIN_WAVELENGTH }.0, ${ DISPERSION_MAX_WAVELENGTH }.0, ${ rand1 }( ${ RNG_INDEX_DISPERSION_WAVELENGTH } ) );
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					var dispersionWavelength = - ${ sampleDispersionWavelengthFunc }( ${ rand1 }( ${ RNG_INDEX_DISPERSION_WAVELENGTH } ) );
+				` }
 
 				// scatter events in subsurface walks and fog, counted apart from bounces
 				var subsurfaceBounces = 0u;
@@ -251,12 +258,16 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					// TraceRayKernel
 					// trace the queued segment, in fog up to a sampled scatter distance as "queueRay" does
 					var traceRay = Ray( traceOrigin, ray.direction, 0.0 );
-					var hitResult: ${ raycastOutput };
+					// the records declared in this loop are initialized explicitly: Chrome on Linux keeps a struct's values from the
+					// previous iteration instead of zeroing it, and a stale hit would cull every surface farther than it
+					var hitResult = ${ raycastOutput }();
 					var didHitSurface = false;
 					var scatterDist = 0.0;
 					if ( medium.subsurface == 0u ) {
 
-						scatterDist = ${ sampleFogDistanceFn }( medium, throughputColor, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DISTANCE } ) );
+						${ ifFeature( 'FOG' )/* wgsl */`
+							scatterDist = ${ sampleFogDistanceFn }( medium, throughputColor, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DISTANCE } ) );
+						` }
 						traceRay.maxDist = select( maxDist, select( scatterDist, min( maxDist, scatterDist ), maxDist > 0.0 ), scatterDist > 0.0 );
 						didHitSurface = ${ raycastFirstHitFn }( traceRay, &hitResult );
 
@@ -313,10 +324,13 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 					// the segment's medium weight. In fog it scatters at its sampled distance unless a surface is nearer
 					throughputColor *= ${ getMediumSegmentWeightFn }( medium, throughputColor, scatterDist, surfaceDist );
-					let isFogScatter = scatterDist > 0.0 && scatterDist < surfaceDist;
-					let segmentDist = select( surfaceDist, scatterDist, isFogScatter );
-
-					let didHit = didHitSurface || isFogScatter;
+					var segmentDist = surfaceDist;
+					var didHit = didHitSurface;
+					${ ifFeature( 'FOG' )/* wgsl */`
+						let isFogScatter = scatterDist > 0.0 && scatterDist < surfaceDist;
+						segmentDist = select( surfaceDist, scatterDist, isFogScatter );
+						didHit = didHitSurface || isFogScatter;
+					` }
 
 					// MIS against the light sampling at the previous vertex. None for camera segments or subsurface scatters
 					let isMISWeighted = misEnabled != 0u && bounce > 0u && ! mediumScattered;
@@ -329,18 +343,28 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					// next event estimation. The vertex below evaluates the bsdf or phase function toward the light. A fog
 					// scatter has no surface, its position is measured along the ray from the origin
 					var position = traceOrigin + ray.direction * segmentDist;
-					if ( isFogScatter ) {
+					${ ifFeature( 'FOG' )/* wgsl */`
+						if ( isFogScatter ) {
 
-						position = ray.origin + ray.direction * ( rayStart + scatterDist );
+							position = ray.origin + ray.direction * ( rayStart + scatterDist );
+
+						}
+					` }
+
+					// the MIS weight of the hit's emission against sampling it as a light from the previous vertex
+					var emissionWeight = 1.0;
+					if ( isMISWeighted && didHitSurface ) {
+
+						emissionWeight = ${ getEmissiveHitWeightFn }( ray.origin, position, hitResult.normal, hitResult.objectIndex, hitResult.indices.w, scatterPdf );
 
 					}
 
-					var lightRec: ${ lightRecordStruct };
+					var lightRec = ${ lightRecordStruct }();
 					if ( didHit ) {
 
 						if ( misEnabled != 0u ) {
 
-							lightRec = ${ sampleLightFn }( position, ${ rand3 }( ${ RNG_INDEX_DIRECT_LIGHT_SAMPLE } ) );
+							lightRec = ${ sampleLightFn }( position, ${ rand4 }( ${ RNG_INDEX_DIRECT_LIGHT_SAMPLE } ) );
 
 						}
 
@@ -429,33 +453,37 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					// MaterialKernel
 					// the vertex: its light evaluation, next direction, and where the bounce and shadow rays start. The shadow
 					// ray leaves the hit point, offset off the surface along its normal, which stays zero in fog
-					var scatterRec: ${ scatterRecordStruct };
+					var scatterRec = ${ scatterRecordStruct }();
 					var lightEvalColor = vec3f( 0.0 );
 					var lightEvalPdf = 0.0;
 					var bounceOrigin = position;
 					var shadowHitPoint = position;
 					var shadowHitNormal = vec3f( 0.0 );
 					var shadowStack = medium.stack;
+					var keepsScatterPdf = false;
 					var emission = vec3f( 0.0 );
 					var isTerminated = false;
 
 					// the hit as staged by the wavefront. A fog scatter has no surface
-					var hit: ${ hitRecordStruct };
+					var hit = ${ hitRecordStruct }();
 					hit.bounce = bounce;
 
-					if ( isFogScatter ) {
+					// without fog the surface branch below is a plain block
+					${ ifFeature( 'FOG' )/* wgsl */`
+						if ( isFogScatter ) {
 
-						// a fog scatter. The phase function is its own pdf. Out of fog bounces the path ends here
-						lightEvalPdf = ${ henyeyGreensteinPdfFn }( dot( ray.direction, lightRec.direction ), medium.anisotropy );
-						lightEvalColor = vec3f( lightEvalPdf );
-						scatterRec.direction = ${ sampleHenyeyGreensteinFn }( ray.direction, medium.anisotropy, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DIRECTION } ) );
-						scatterRec.pdf = ${ henyeyGreensteinPdfFn }( dot( ray.direction, scatterRec.direction ), medium.anisotropy );
-						scatterRec.color = vec3f( scatterRec.pdf );
-						isTerminated = fogBounces >= maxFogBounces;
-						isFullyTransmissive = false;
-						fogBounces ++;
+							// a fog scatter. The phase function is its own pdf. Out of fog bounces the path ends here
+							lightEvalPdf = ${ henyeyGreensteinPdfFn }( dot( ray.direction, lightRec.direction ), medium.anisotropy );
+							lightEvalColor = vec3f( lightEvalPdf );
+							scatterRec.direction = ${ sampleHenyeyGreensteinFn }( ray.direction, medium.anisotropy, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DIRECTION } ) );
+							scatterRec.pdf = ${ henyeyGreensteinPdfFn }( dot( ray.direction, scatterRec.direction ), medium.anisotropy );
+							scatterRec.color = vec3f( scatterRec.pdf );
+							isTerminated = fogBounces >= maxFogBounces;
+							isFullyTransmissive = false;
+							fogBounces ++;
 
-					} else {
+						} else
+					` } {
 
 						hit.barycoord = hitResult.barycoord;
 						hit.objectIndex = i32( hitResult.objectIndex );
@@ -465,13 +493,13 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						hit.dist = hitResult.dist;
 
 						// whole structs, not pointer aliases, which Safari fails to compile
-						let objectInfo = ${ transformsStorage }[ hit.objectIndex ];
+						let objectInfo = ${ objectsStorage }[ hit.objectIndex ];
 						let materialInfo = ${ materialsStorage }[ objectInfo.materialIndex ];
 
-						var vertexData = ${ sampleTrianglePointFn }( hit.barycoord, hit.indices );
-						vertexData.normal = normalize( transpose( objectInfo.inverseMatrixWorld ) * vertexData.normal );
+						var vertexData = ${ sampleTrianglePointFn }( hit.barycoord, hit.indices, objectInfo.attributesOffset );
+						vertexData.normal = normalize( transpose( objectInfo.inverseMatrixWorld ) * vec4f( vertexData.normal.xyz, 0.0 ) );
 						vertexData.tangent = vec4f( ( objectInfo.matrixWorld * vec4f( vertexData.tangent.xyz, 0.0 ) ).xyz, vertexData.tangent.w );
-						vertexData.position = objectInfo.matrixWorld * vertexData.position;
+						vertexData.position = ( objectInfo.matrixWorld * vec4f( vertexData.position, 1.0 ) ).xyz;
 
 						let view = - ray.direction;
 
@@ -479,9 +507,10 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						let blurRoughness = sqrt( clamp( 1.0 - filterGlossy * minPdf, 0.0, 1.0 ) ) * 0.5;
 
 						var surface = ${ getSurfaceRecordFn }( materialInfo, objectInfo.color, vertexData, hit, view, blurRoughness );
+						let materialMedium = ${ getMaterialMediumFn }( objectInfo.materialIndex );
 
 						// a matte surface hit by the camera renders transparent. Lights passed stay, added after the loop
-						let isMatte = surface.matte && hit.bounce == 0u;
+						let isMatte = ${ isMatteFn }( surface ) && hit.bounce == 0u;
 						if ( isMatte ) {
 
 							resultColor = vec4f( 0.0 );
@@ -491,8 +520,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 						// pass through partially transparent surfaces by chance, and fog boundaries always, advancing the
 						// alpha depth but not the bounce
-						let isFogBoundary = materialInfo.fogVolume != 0;
-						let passesThrough = isFogBoundary || ${ rand1 }( ${ RNG_INDEX_ALPHA_TEST } ) > surface.opacity;
+						let passesThrough = ${ ifFeature( 'FOG' )/* wgsl */`materialMedium.fogVolume ||` } ${ rand1 }( ${ RNG_INDEX_ALPHA_TEST } ) > surface.opacity;
 						if ( passesThrough ) {
 
 							// out of transparent bounces
@@ -502,22 +530,24 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 							}
 
-							if ( isFogBoundary ) {
+							${ ifFeature( 'FOG' )/* wgsl */`
+								if ( materialMedium.fogVolume ) {
 
-								var stack = medium.stack;
-								if ( hit.side > 0.0 ) {
+									var stack = medium.stack;
+									if ( hit.side > 0.0 ) {
 
-									${ addToMediumStackFn }( &stack, objectInfo.materialIndex );
+										${ addToMediumStackFn }( &stack, objectInfo.materialIndex );
 
-								} else {
+									} else {
 
-									${ removeFromMediumStackFn }( &stack, objectInfo.materialIndex );
+										${ removeFromMediumStackFn }( &stack, objectInfo.materialIndex );
+
+									}
+
+									medium = ${ getCombinedMediumFn }( stack );
 
 								}
-
-								medium = ${ getCombinedMediumFn }( stack );
-
-							}
+							` }
 
 							// restart the traversal past the surface. The ray keeps its origin
 							traceOrigin = ${ offsetRayOriginFunc }( vertexData.position.xyz, ray.direction, hit.normal );
@@ -531,22 +561,27 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						}
 
 						// dispersion, with the hero wavelength's weight applied at the first dispersive hit
-						let isDispersive = surface.dispersion > 0.0 && surface.ior > 1.0 && surface.transmission > 0.0 && ! surface.thinWall;
-						if ( isDispersive ) {
-
+						${ ifFeature( 'TRANSMISSION' )/* wgsl */`
 							let wavelength = abs( dispersionWavelength );
-							${ applyDispersionFunc }( &surface, surface.dispersion, wavelength );
-							if ( dispersionWavelength < 0.0 ) {
+							if ( ${ applyDispersionFn }( &surface, wavelength ) && dispersionWavelength < 0.0 ) {
 
 								dispersionWavelength = wavelength;
 								throughputColor *= ${ dispersionColorWeightFunc }( wavelength );
 
 							}
-
-						}
+						` }
 
 						// emission, gathered below
-						emission = surface.emission;
+						emission = surface.emission * emissionWeight;
+
+						// the previous vertex's light sample already passed a surface hidden from shadow rays, so this one
+						// skips lights behind it. Camera rays have no previous light sample
+						let isShadowHidden = isMISWeighted && objectInfo.visibleToShadowRays == 0u;
+						if ( isShadowHidden && dot( lightRec.direction, hit.normal ) < 0.0 ) {
+
+							lightRec.pdf = 0.0;
+
+						}
 
 						// evaluate the bsdf toward the light. The pdf is 0 without NEE
 						if ( lightRec.pdf > 0.0 ) {
@@ -557,7 +592,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							shadowHitPoint = vertexData.position.xyz;
 							shadowHitNormal = hit.normal;
 							shadowStack = ${ getShadowMediumStackFn }(
-								medium.stack, objectInfo.materialIndex, hit.side, surface.thinWall,
+								medium.stack, objectInfo.materialIndex, hit.side, ! materialMedium.volume,
 								ray.direction, lightRec.direction, hit.normal,
 							);
 
@@ -578,11 +613,15 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						isTerminated = all( scatterRec.color == vec3f( 0.0 ) ) || ${ isTerminatingScatterFunc }( scatterRec );
 						isFullyTransmissive = isFullyTransmissive && scatterRec.isTransmissive;
 
+						// transmitting through a surface hidden from shadow rays keeps the previous vertex's pdf for MIS, like
+						// an alpha pass through
+						keepsScatterPdf = isShadowHidden && scatterRec.isTransmissive;
+
 						// track the smallest pdf seen along the path for the glossy filter
 						minPdf = min( minPdf, scatterRec.pdf );
 
 						// refracting through a volume's surface enters or exits it
-						if ( scatterRec.isTransmissive && ! surface.thinWall ) {
+						if ( scatterRec.isTransmissive && materialMedium.volume ) {
 
 							var stack = medium.stack;
 							if ( hit.side > 0.0 ) {
@@ -648,7 +687,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 					// apply the scatter across the next segment
 					throughputColor *= scatterRec.color / scatterRec.pdf;
-					scatterPdf = scatterRec.pdf;
+					scatterPdf = select( scatterRec.pdf, scatterPdf, keepsScatterPdf );
 					mediumScattered = false;
 					if ( all( throughputColor == vec3f( 0.0 ) ) ) {
 
@@ -680,8 +719,14 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				// store the color rows top down to match a rasterized render target
 				let colorIndex = vec2u( indexUV.x, targetDimensions.y - 1u - indexUV.y );
 
-				// the color is updated in place
-				let prevColor = ${ loadOutputFn }( ${ params.outputTarget }, colorIndex );
+				// the color is updated in place, a layer per channel. Firefox doesn't accept storage textures as function
+				// arguments, so the binding is accessed directly
+				let prevColor = vec4f(
+					textureLoad( ${ params.outputTarget }, colorIndex, 0 ).r,
+					textureLoad( ${ params.outputTarget }, colorIndex, 1 ).r,
+					textureLoad( ${ params.outputTarget }, colorIndex, 2 ).r,
+					textureLoad( ${ params.outputTarget }, colorIndex, 3 ).r,
+				);
 				let blendedColor = ${ weightedAlphaBlendFn }( prevColor, resultColor, 1.0 / f32( nextSampleCount ) );
 				let convergedFlag = ${ accumulateAdaptiveFn }(
 					${ params.outputTarget }, colorIndex, resultColor, blendedColor, nextSampleCount,
@@ -689,7 +734,10 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				);
 
 				textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ${ SAMPLE_DISPATCHED_FLAG }u | convergedFlag | nextSampleCount ) );
-				${ storeOutputFn }( ${ params.outputTarget }, colorIndex, blendedColor );
+				textureStore( ${ params.outputTarget }, colorIndex, 0, vec4f( blendedColor.r ) );
+				textureStore( ${ params.outputTarget }, colorIndex, 1, vec4f( blendedColor.g ) );
+				textureStore( ${ params.outputTarget }, colorIndex, 2, vec4f( blendedColor.b ) );
+				textureStore( ${ params.outputTarget }, colorIndex, 3, vec4f( blendedColor.a ) );
 
 				// the auxiliary images are blended the same way, in the same row order
 				if ( accumulateAux != 0u ) {

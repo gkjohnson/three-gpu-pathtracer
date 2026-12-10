@@ -9,11 +9,11 @@ import {
 	isSubsurfaceMaterialFn, getShadowMediumStackFn, getShadowMediumDepthFn, sampleFogDistanceFn,
 } from '../../nodes/medium.wgsl.js';
 import { sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../../nodes/sampling.wgsl.js';
-import { applyDispersionFunc, dispersionColorWeightFunc } from '../../nodes/material.wgsl.js';
+import { dispersionColorWeightFunc } from '../../nodes/material.wgsl.js';
 import { scatterRecordStruct } from '../../nodes/structs.wgsl.js';
 import { isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
-import { isAuxSurfaceFn } from '../../nodes/auxiliary.wgsl.js';
+import { ifFeature } from '../../nodes/features.js';
 
 // Pure material evaluation: live slots evaluate the vertex staged by LogicKernel, a surface or a scatter event in
 // fog, sample the next direction, and enqueue the next bounce ray plus the NEE shadow ray toward the light
@@ -34,6 +34,7 @@ export class MaterialKernel extends ComputeKernel {
 			rayQueue: storage( new StorageBufferAttribute( 1, 1 ), traceQueuedRayStruct ),
 			shadowRayQueue: storage( new StorageBufferAttribute( 1, 1 ), traceQueuedRayStruct ),
 			queueCounters: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toAtomic(),
+			materialSortIndices: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toReadOnly(),
 
 			globalId: globalId,
 		};
@@ -42,8 +43,12 @@ export class MaterialKernel extends ComputeKernel {
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
+		const getMaterialMediumFn = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
+		const applyDispersionFn = contextProxyFn( 'shadingModel.fns.applyDispersion' );
+		const isAuxSurfaceFn = contextProxyFn( 'shadingModel.fns.isAuxSurface' );
+		const isMatteFn = contextProxyFn( 'shadingModel.fns.isMatte' );
 		const materialsStorage = contextProxy( 'shadingModel.storage.materials' );
-		const transformsStorage = contextProxy( 'bvhData.storage.transforms' );
+		const objectsStorage = contextProxy( 'bvhData.storage.objects' );
 
 		// Queues the NEE shadow ray toward the light LogicKernel selected, from the hit point and its normal ( zero in
 		// fog ), starting in the given media, and returns its index in the queue. A whole struct is written to the
@@ -80,7 +85,10 @@ export class MaterialKernel extends ComputeKernel {
 
 				let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
 				${ rngInit }( ${ params.globalSeed }, indexUV, input.sampleIndex, rngIndex );
-				let scatterDist = ${ sampleFogDistanceFn }( medium, throughput, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DISTANCE } ) );
+				var scatterDist = 0.0;
+				${ ifFeature( 'FOG' )/* wgsl */`
+					scatterDist = ${ sampleFogDistanceFn }( medium, throughput, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DISTANCE } ) );
+				` }
 
 				var queuedRay: ${ traceQueuedRayStruct };
 				queuedRay.origin = origin;
@@ -115,12 +123,17 @@ export class MaterialKernel extends ComputeKernel {
 
 				// bound by "rayCount" rather than the pool length. The dispatch rounds up to the
 				// workgroup size and those extra slots hold a zeroed pixel index
-				let index = globalId.x;
+				var index = globalId.x;
 				if ( index >= rayCount ) {
 
 					return;
 
 				}
+
+				${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
+					// read the slots in their sorted order
+					index = ${ params.materialSortIndices }[ index ];
+				` }
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
 				let input = ${ params.rayDataStorage }[ index ];
@@ -148,30 +161,34 @@ export class MaterialKernel extends ComputeKernel {
 					var emission = vec3f( 0.0 );
 					var minPdf = input.minPdf;
 					var isFullyTransmissive = 0u;
+					var keepsScatterPdf = false;
 					var fogBounces = input.fogBounces;
 					var isTerminated = false;
 
-					if ( input.fogScatter != 0u ) {
+					// without fog the surface branch below is a plain block
+					${ ifFeature( 'FOG' )/* wgsl */`
+						if ( input.fogScatter != 0u ) {
 
-						// A scatter event in fog, staged at "origin" by LogicKernel. The phase function is its own pdf, so a
-						// sample's weight is one. Out of fog bounces the path ends here, keeping the light sampled at it
-						lightEvalPdf = ${ henyeyGreensteinPdfFn }( dot( input.direction, input.lightDirection ), medium.anisotropy );
-						lightEvalColor = vec3f( lightEvalPdf );
-						scatterRec.direction = ${ sampleHenyeyGreensteinFn }( input.direction, medium.anisotropy, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DIRECTION } ) );
-						scatterRec.pdf = ${ henyeyGreensteinPdfFn }( dot( input.direction, scatterRec.direction ), medium.anisotropy );
-						scatterRec.color = vec3f( scatterRec.pdf );
-						isTerminated = fogBounces >= maxFogBounces;
-						fogBounces ++;
+							// A scatter event in fog, staged at "origin" by LogicKernel. The phase function is its own pdf, so a
+							// sample's weight is one. Out of fog bounces the path ends here, keeping the light sampled at it
+							lightEvalPdf = ${ henyeyGreensteinPdfFn }( dot( input.direction, input.lightDirection ), medium.anisotropy );
+							lightEvalColor = vec3f( lightEvalPdf );
+							scatterRec.direction = ${ sampleHenyeyGreensteinFn }( input.direction, medium.anisotropy, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DIRECTION } ) );
+							scatterRec.pdf = ${ henyeyGreensteinPdfFn }( dot( input.direction, scatterRec.direction ), medium.anisotropy );
+							scatterRec.color = vec3f( scatterRec.pdf );
+							isTerminated = fogBounces >= maxFogBounces;
+							fogBounces ++;
 
-					} else {
+						} else
+					` } {
 
-						let objectInfo = ${ transformsStorage }[ u32( input.hit.objectIndex ) ];
+						let objectInfo = ${ objectsStorage }[ u32( input.hit.objectIndex ) ];
 						let materialInfo = ${ materialsStorage }[ objectInfo.materialIndex ];
 
-						var vertexData = ${ sampleTrianglePointFn }( input.hit.barycoord, input.hit.indices );
-						vertexData.normal = normalize( transpose( objectInfo.inverseMatrixWorld ) * vertexData.normal );
+						var vertexData = ${ sampleTrianglePointFn }( input.hit.barycoord, input.hit.indices, objectInfo.attributesOffset );
+						vertexData.normal = normalize( transpose( objectInfo.inverseMatrixWorld ) * vec4f( vertexData.normal.xyz, 0.0 ) );
 						vertexData.tangent = vec4f( ( objectInfo.matrixWorld * vec4f( vertexData.tangent.xyz, 0.0 ) ).xyz, vertexData.tangent.w );
-						vertexData.position = objectInfo.matrixWorld * vertexData.position;
+						vertexData.position = ( objectInfo.matrixWorld * vec4f( vertexData.position, 1.0 ) ).xyz;
 
 						let view = - input.direction;
 
@@ -180,10 +197,11 @@ export class MaterialKernel extends ComputeKernel {
 						let blurRoughness = sqrt( clamp( 1.0 - filterGlossy * input.minPdf, 0.0, 1.0 ) ) * 0.5;
 
 						var surface = ${ getSurfaceRecordFn }( materialInfo, objectInfo.color, vertexData, input.hit, view, blurRoughness );
+						let materialMedium = ${ getMaterialMediumFn }( objectInfo.materialIndex );
 
 						// a matte surface hit by the camera ray renders as a fully transparent, behind the lights its
 						// segment passed, which stay opaque: at this point the result holds only those light hits
-						let isMatte = surface.matte && input.hit.bounce == 0u;
+						let isMatte = ${ isMatteFn }( surface ) && input.hit.bounce == 0u;
 						if ( isMatte ) {
 
 							rayDataStorage[ index ].resultColor = vec4f( input.resultColor.rgb, select( 0.0, 1.0, input.cameraHitLight != 0u ) );
@@ -198,8 +216,7 @@ export class MaterialKernel extends ComputeKernel {
 						// Stochastically pass through partially transparent surfaces by re-enqueueing
 						// the ray at the hit point, advancing the alpha depth but not the bounce count. A
 						// fog volume's boundary is always passed, entering or leaving its volume
-						let isFogBoundary = materialInfo.fogVolume != 0;
-						let passesThrough = isFogBoundary || ${ rand1 }( ${ RNG_INDEX_ALPHA_TEST } ) > surface.opacity;
+						let passesThrough = ${ ifFeature( 'FOG' )/* wgsl */`materialMedium.fogVolume ||` } ${ rand1 }( ${ RNG_INDEX_ALPHA_TEST } ) > surface.opacity;
 						if ( passesThrough ) {
 
 							// out of transparent bounces, so stop rather than shading a surface that
@@ -214,24 +231,26 @@ export class MaterialKernel extends ComputeKernel {
 
 							}
 
-							if ( isFogBoundary ) {
+							${ ifFeature( 'FOG' )/* wgsl */`
+								if ( materialMedium.fogVolume ) {
 
-								var stack = medium.stack;
-								if ( input.hit.side > 0.0 ) {
+									var stack = medium.stack;
+									if ( input.hit.side > 0.0 ) {
 
-									${ addToMediumStackFn }( &stack, objectInfo.materialIndex );
+										${ addToMediumStackFn }( &stack, objectInfo.materialIndex );
 
-								} else {
+									} else {
 
-									${ removeFromMediumStackFn }( &stack, objectInfo.materialIndex );
+										${ removeFromMediumStackFn }( &stack, objectInfo.materialIndex );
+
+									}
+
+									// a whole struct is written to the buffer, not through the pointer alias, which Safari fails to compile
+									medium = ${ getCombinedMediumFn }( stack );
+									${ params.rayDataStorage }[ index ].medium = medium;
 
 								}
-
-								// a whole struct is written to the buffer, not through the pointer alias, which Safari fails to compile
-								medium = ${ getCombinedMediumFn }( stack );
-								${ params.rayDataStorage }[ index ].medium = medium;
-
-							}
+							` }
 
 							let alphaOrigin = ${ offsetRayOriginFunc }( vertexData.position.xyz, input.direction, input.hit.normal );
 							if ( medium.subsurface != 0u ) {
@@ -271,26 +290,28 @@ export class MaterialKernel extends ComputeKernel {
 
 						// apply the hero wavelength to dispersive surfaces, folding the spectral weight
 						// into the throughput at the path's first dispersive interaction
-						let isDispersive = surface.dispersion > 0.0 && surface.ior > 1.0 && surface.transmission > 0.0 && ! surface.thinWall;
-						if ( isDispersive ) {
-
+						${ ifFeature( 'TRANSMISSION' )/* wgsl */`
 							let wavelength = abs( input.dispersionWavelength );
-							${ applyDispersionFunc }( &surface, surface.dispersion, wavelength );
-							if ( input.dispersionWavelength < 0.0 ) {
+							if ( ${ applyDispersionFn }( &surface, wavelength ) && input.dispersionWavelength < 0.0 ) {
 
 								rayDataStorage[ index ].dispersionWavelength = wavelength;
 								throughputColor *= ${ dispersionColorWeightFunc }( wavelength );
 								rayDataStorage[ index ].throughputColor = throughputColor;
 
 							}
-
-						}
+						` }
 
 						// emission, resolved by LogicKernel
-						emission = surface.emission;
+						emission = surface.emission * input.emissionWeight;
+
+						// the previous vertex's light sample already passed a surface hidden from shadow rays, so this one
+						// skips lights behind it. Camera rays have no previous light sample
+						let isMISWeighted = input.hit.bounce > 0u && input.mediumScattered == 0u;
+						let isShadowHidden = isMISWeighted && objectInfo.visibleToShadowRays == 0u;
+						let skipsLight = isShadowHidden && dot( input.lightDirection, input.hit.normal ) < 0.0;
 
 						// evaluate the bsdf toward the light LogicKernel selected. The light pdf is 0 if NEE is disabled
-						if ( input.lightPdf > 0.0 ) {
+						if ( input.lightPdf > 0.0 && ! skipsLight ) {
 
 							let evalRec = ${ bsdfEvalPdfFn }( input.hit, surface, view, input.lightDirection );
 							lightEvalColor = evalRec.color;
@@ -298,7 +319,7 @@ export class MaterialKernel extends ComputeKernel {
 							shadowHitPoint = vertexData.position.xyz;
 							shadowHitNormal = input.hit.normal;
 							shadowStack = ${ getShadowMediumStackFn }(
-								medium.stack, objectInfo.materialIndex, input.hit.side, surface.thinWall,
+								medium.stack, objectInfo.materialIndex, input.hit.side, ! materialMedium.volume,
 								input.direction, input.lightDirection, input.hit.normal,
 							);
 
@@ -324,11 +345,15 @@ export class MaterialKernel extends ComputeKernel {
 						isTerminated = all( scatterRec.color == vec3f( 0.0 ) ) || ${ isTerminatingScatterFunc }( scatterRec );
 						isFullyTransmissive = input.isFullyTransmissive & select( 0u, 1u, scatterRec.isTransmissive );
 
+						// transmitting through a surface hidden from shadow rays keeps the previous vertex's pdf for MIS, like
+						// an alpha pass through
+						keepsScatterPdf = isShadowHidden && scatterRec.isTransmissive;
+
 						// track the smallest pdf seen along the path for the glossy filter
 						minPdf = min( input.minPdf, scatterRec.pdf );
 
 						// refracting through a volume's surface enters or exits it
-						if ( scatterRec.isTransmissive && ! surface.thinWall ) {
+						if ( scatterRec.isTransmissive && materialMedium.volume ) {
 
 							var stack = medium.stack;
 							if ( input.hit.side > 0.0 ) {
@@ -385,6 +410,7 @@ export class MaterialKernel extends ComputeKernel {
 					// in the logic kernel on the subsequent frame.
 					rayDataStorage[ index ].scatterColor = scatterRec.color;
 					rayDataStorage[ index ].scatterPdf = select( scatterRec.pdf, 0.0, isTerminated );
+					rayDataStorage[ index ].misPdf = select( scatterRec.pdf, input.misPdf, keepsScatterPdf );
 					rayDataStorage[ index ].minPdf = minPdf;
 					rayDataStorage[ index ].isFullyTransmissive = isFullyTransmissive;
 					rayDataStorage[ index ].emission = emission;

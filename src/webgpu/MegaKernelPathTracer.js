@@ -19,19 +19,6 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 	}
 
-	resetSeed() {
-
-		this.kernel.globalSeed = 0;
-
-	}
-
-	reset() {
-
-		super.reset();
-		this.kernel.globalSeed ++;
-
-	}
-
 	setBVHData( bvhData ) {
 
 		this.kernel.context.bvhData = bvhData;
@@ -57,6 +44,13 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 	setShadingModel( shadingModel ) {
 
 		this.kernel.context.shadingModel = shadingModel;
+		this.rebuild();
+
+	}
+
+	setCameraUniforms( cameraUniforms ) {
+
+		this.kernel.context.camera = cameraUniforms;
 		this.rebuild();
 
 	}
@@ -98,6 +92,12 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 	}
 
+	compileKernels() {
+
+		super.compileKernels( [ this.kernel ] );
+
+	}
+
 	*createRenderTask() {
 
 		const {
@@ -125,14 +125,15 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 		kernel.maxFogBounces = maxFogBounces;
 		kernel.cameraInVolume = Number( cameraInVolume );
 
-		// compile the kernel before its first dispatch
-		yield* this.compileKernels( [ kernel ] );
+		// each render gets its own seed without "stableNoise"
+		kernel.globalSeed = this.stableNoise ? 0 : kernel.globalSeed + 1;
 
 		// Number of tile cycles that have finished, ie. the sample count every pixel has reached without adaptive sampling
 		let completedSamples = 0;
 
-		// the dispatches of the current update
+		// the dispatches of the current update and the pixels they cover
 		let updateDispatches = 0;
+		let updateWork = 0;
 
 		while ( true ) {
 
@@ -148,30 +149,27 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 			// neighbors can resume past this, so the cycles go on until the measured counts end the render
 			if ( this.adaptiveThreshold === 0 && this.maxSamples !== 0 && completedSamples >= this.maxSamples ) {
 
+				yield updateWork;
 				updateDispatches = 0;
-				yield;
+				updateWork = 0;
 				continue;
 
 			}
 
-			// split the frame into a near square grid of tiles no larger than the budget
+			// split the frame into near square tiles no larger than the budget, or one tile when the frame fits in it
 			this.getSize( _size );
-			const budgetTiles = lowResMode ? 1 : Math.max( 1, Math.ceil( _size.x * _size.y / this.frameBudget ) );
-			tiles.x = Math.ceil( Math.sqrt( budgetTiles ) );
-			tiles.y = Math.ceil( budgetTiles / tiles.x );
+			const tileSide = Math.sqrt( this.frameBudget );
+			const fitsBudget = lowResMode || _size.x * _size.y <= this.frameBudget;
+			tiles.x = fitsBudget ? 1 : Math.ceil( _size.x / tileSide );
+			tiles.y = fitsBudget ? 1 : Math.ceil( _size.y / tileSide );
 
-			const tileCount = this.lowResMode ? 1 : tiles.x * tiles.y;
-
+			// the rounded up tile size can cover the frame in fewer tiles
 			const tileSize = kernel.tileSize;
-			if ( lowResMode ) {
+			this.getSize( tileSize ).divide( tiles ).ceil();
+			tiles.x = Math.ceil( _size.x / tileSize.x );
+			tiles.y = Math.ceil( _size.y / tileSize.y );
 
-				this.getSize( tileSize );
-
-			} else {
-
-				this.getSize( tileSize ).divide( tiles ).ceil();
-
-			}
+			const tileCount = tiles.x * tiles.y;
 
 			const dispatchSize = kernel.getDispatchSize( tileSize.x, tileSize.y );
 
@@ -190,11 +188,17 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 					kernel.offset.set( x, y ).multiply( tileSize );
 					this.dispatch( kernel, dispatchSize );
 
+					// the pixels the tile covers within the frame
+					const tileWidth = Math.min( tileSize.x, _size.x - kernel.offset.x );
+					const tileHeight = Math.min( tileSize.y, _size.y - kernel.offset.y );
+					updateWork += tileWidth * tileHeight;
+
 					updateDispatches ++;
 					if ( updateDispatches >= updateSamples ) {
 
+						yield updateWork;
 						updateDispatches = 0;
-						yield;
+						updateWork = 0;
 
 					}
 

@@ -1,6 +1,6 @@
-import { Box3, DataTexture, RGBAFormat, EventDispatcher, LinearFilter, RepeatWrapping, ClampToEdgeWrapping, MathUtils, Vector2, Scene, PerspectiveCamera, Color, NoToneMapping, HalfFloatType, Timer, MeshBasicNodeMaterial, Matrix4, WebGPUCoordinateSystem, RenderTarget, NormalBlending, NoBlending } from 'three/webgpu';
+import { Box3, DataTexture, RGBAFormat, EventDispatcher, LinearFilter, RepeatWrapping, ClampToEdgeWrapping, MathUtils, Vector2, Vector3, Scene, PerspectiveCamera, Color, NoToneMapping, HalfFloatType, Timer, MeshBasicNodeMaterial, Matrix3, Matrix4, WebGPUCoordinateSystem, RenderTarget, NormalBlending, NoBlending } from 'three/webgpu';
 import { uv, uniform, varying } from 'three/tsl';
-import { SkinnedMeshBVH, MeshBVH, SAH } from 'three-mesh-bvh';
+import { MeshBVH, SAH } from 'three-mesh-bvh';
 import { ndcToCameraRay, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { RenderToScreenNodeMaterial } from './materials/RenderToScreenMaterial.js';
@@ -12,7 +12,7 @@ import { EquirectBackgroundInfo } from './EquirectBackgroundInfo.js';
 import { CubeToEquirectGenerator } from '../utils/CubeToEquirectGenerator.js';
 import { toHalfFloatArray } from '../utils/TextureUtils.js';
 import { FrameWatchdog } from '../utils/FrameWatchdog.js';
-import { PathtracerBVHComputeData } from './nodes/PathtracerBVHComputeData.js';
+import { PathtracerBVHComputeData, getSharedIndexGeometries } from './nodes/PathtracerBVHComputeData.js';
 import { AtlasDebugMaterial } from './materials/debug/AtlasDebugMaterial.js';
 import { SampleDensityMaterial } from './materials/debug/SampleDensityMaterial.js';
 import { AuxDebugMaterial } from './materials/debug/AuxDebugMaterial.js';
@@ -52,9 +52,9 @@ const _drawingBufferSize = /* @__PURE__ */ new Vector2();
 const COMPLETE_CHECK_INTERVAL = 250;
 
 // How the adaptive frame budget follows the measured frame time. The budget is only reconsidered once
-// a window of measurements has been taken at it, and only changes when their average is off the target
-// by the threshold ratio, since a wavefront budget change reallocates the path buffers. It moves at most
-// the step ratio per window.
+// a window of measurements, or that many target frames of gpu time, has been taken at it, and only changes when
+// their average is off the target by the threshold ratio, since a wavefront budget change reallocates the path
+// buffers. It moves at most the step ratio per window.
 // TODO: adapt more often, with a window of around 4, once the wavefront path buffers are grow-only so a budget
 // change only changes the active slot count rather than reallocating them
 const BUDGET_WINDOW = 16;
@@ -71,45 +71,58 @@ const STAGE_BUILDING = 0;
 const STAGE_COMPILING = 1;
 const STAGE_RENDERING = 2;
 
-// Builds a geometry's BVH in a worker without giving up its buffers. The workers transfer the position and
-// index buffers, which neuters them for every other array viewing them, such as the attributes of other
-// meshes in a glTF. So the worker gets copies, the original arrays are restored, and the reordered index
-// is written back into the original. Shared array buffers aren't transferred, so they're sent as is.
-// TODO: this is imperfect, and depends on how the worker transfers. Remove once three-mesh-bvh's worker
-// has an option not to transfer
-async function generateBVHInWorker( worker, geometry, options ) {
+// Returns the BVHs to build for the scene's meshes, keyed by the geometry. The geometries of a BatchedMesh are built
+// separately, since a single BVH would mix their triangles, and are keyed by their geometry info.
+function getMissingBVHs( scene ) {
 
-	const getCopy = array => {
+	// geometries sharing an index, as GLTFLoader creates for a shared accessor, are built by PathtracerBVHComputeData
+	// over a copy of the index instead
+	const sharedIndexGeometries = getSharedIndexGeometries( [ scene ] );
+	const result = new Map();
+	scene.traverse( child => {
 
-		const isShared = typeof SharedArrayBuffer !== 'undefined' && array.buffer instanceof SharedArrayBuffer;
-		return isShared ? array : array.slice();
+		const { geometry } = child;
+		if ( child.isBatchedMesh ) {
 
-	};
+			child._geometryInfo.forEach( ( info, geometryId ) => {
 
-	const { position } = geometry.attributes;
-	const { index } = geometry;
-	const positionArray = position.array;
-	const indexArray = index ? index.array : null;
+				if ( info.active && ! child.boundsTrees?.[ geometryId ] ) {
 
-	position.array = getCopy( positionArray );
-	if ( index ) {
+					const range = child.getGeometryRangeAt( geometryId );
+					result.set( info, {
+						geometry,
+						options: { ...MESH_BVH_OPTIONS, range },
+						triangles: range.count / 3,
+						setBVH: bvh => {
 
-		index.array = getCopy( indexArray );
+							child.boundsTrees = child.boundsTrees || [];
+							child.boundsTrees[ geometryId ] = bvh;
 
-	}
+						},
+					} );
 
-	const bvh = await worker.generate( geometry, options );
+				}
 
-	position.array = positionArray;
-	if ( index ) {
+			} );
 
-		indexArray.set( index.array );
-		index.array = indexArray;
-		index.needsUpdate = true;
+		} else if ( child.isMesh && ! child.isSkinnedMesh && ! child.morphTargetInfluences && ! geometry.boundsTree && ! sharedIndexGeometries.has( geometry ) ) {
 
-	}
+			result.set( geometry, {
+				geometry,
+				options: MESH_BVH_OPTIONS,
+				triangles: ( geometry.index ? geometry.index.count : geometry.attributes.position.count ) / 3,
+				setBVH: bvh => {
 
-	return bvh;
+					geometry.boundsTree = bvh;
+
+				},
+			} );
+
+		}
+
+	} );
+
+	return result;
 
 }
 
@@ -166,7 +179,9 @@ class TextureCache {
 		} else if ( value.isCubeTexture ) {
 
 			hash = null;
-			value = new CubeToEquirectGenerator( renderer ).generate( value );
+			const generator = new CubeToEquirectGenerator( renderer );
+			value = generator.generate( value );
+			generator.dispose();
 
 		} else if ( value.isRenderTargetTexture ) {
 
@@ -208,8 +223,9 @@ class TextureCache {
 		if ( needsUpdate ) {
 
 			// an equirect map wraps around horizontally and is clamped at the poles
-			value.wrapS = RepeatWrapping;
-			value.wrapT = ClampToEdgeWrapping;
+			const texture = value.isRenderTarget ? value.texture : value;
+			texture.wrapS = RepeatWrapping;
+			texture.wrapT = ClampToEdgeWrapping;
 
 			this.texture?.dispose();
 			this.texture = value;
@@ -232,10 +248,12 @@ class TextureCache {
  */
 
 /**
- * Fired as the render advances. `stage` is "building", "compiling", "rendering" or "denoising", and
- * `progress` is the fraction of it done, or null when unknown. "rendering" also gives the sample
- * counts as `samples`, reported a few times a second.
+ * Fired as the render advances. `progress` is the fraction of the stage done, or null when unknown.
+ * "rendering" also gives the sample counts as `samples`, reported a few times a second.
  * @event WebGPUPathTracer#progress
+ * @property {'building'|'compiling'|'rendering'|'denoising'} stage
+ * @property {number|null} progress
+ * @property {SampleCounts} [samples]
  */
 
 /**
@@ -245,6 +263,31 @@ class TextureCache {
  * The scene is captured when `setScene` is called, so changes to geometry, materials, lights, or
  * the environment afterward require the matching `update*` function. Any change that invalidates
  * the accumulated image restarts it.
+ *
+ * @note Node materials' TSL graphs are path traced, with these limitations:
+ * - `thicknessNode`, `attenuationDistanceNode`, `attenuationColorNode`, `retroreflectivityNode`, `positionNode`,
+ *   `vertexNode`, `fragmentNode`, `outputNode`, `maskNode`, `alphaTestNode`, `aoNode`, `lightsNode`, `envNode` and
+ *   the shadow nodes are ignored.
+ * - `opacityNode`, the alpha of `colorNode` and `Discard` don't affect shadows, which use the material's own opacity,
+ *   so lighting through them is incorrect.
+ * - Emissive graphs are sampled as lights weighted as if their emission were 1, since the graph can't be evaluated
+ *   when the light tree is built, so emission much brighter or dimmer than that converges slower.
+ * - Transmission graphs don't make a material a volume.
+ * - Screen space derivatives are zero, so nodes relying on them, like `mx_heighttonormal`, add no relief.
+ * - Custom attributes, uv channels past `uv1`, per instance data like `instanceIndex`, and vertex stage values aren't
+ *   available, and custom nodes reading the rendered object while building fail.
+ * - Texture bias, gradients and explicit levels are ignored. 3D, cube and array textures count against the kernels'
+ *   texture bindings.
+ * - Every unique graph is compiled into the kernels, so scenes with many graphs take longer to compile.
+ *
+ * @note These fields on three.js objects are read in addition to their own:
+ * - `Object3D.visibleToShadowRays`: set to false so the object casts no shadows from sampled lights.
+ * - `Material.matte`: renders the object transparent against the rest of the scene, for compositing.
+ * - `MeshPhysicalMaterial.scatterStrength`, `multiscatterColor` and `scatterAnisotropy`: volume scattering inside
+ *   transmissive materials, following the proposed "KHR_materials_scatter" glTF extension.
+ * - `Light.visibleToCameraRays`: whether camera rays see the light's surface.
+ * - `SpotLight.radius`: the size of the light, for soft shadows.
+ * - `RectAreaLight.isCircular`: makes the light a disk inscribed in its rectangle.
  */
 export class WebGPUPathTracer extends EventDispatcher {
 
@@ -286,8 +329,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
-	 * GPU time in milliseconds of a recent {@link WebGPUPathTracer#renderSample} call. Only measured
-	 * when the renderer is created with `trackTimestamp: true`.
+	 * GPU time in milliseconds of a recent {@link WebGPUPathTracer#renderSample} call. Only measured on a device
+	 * with the "timestamp-query" feature and, before three.js r188, with a renderer created with
+	 * `trackTimestamp: true`.
 	 * @type {number}
 	 * @readonly
 	 */
@@ -478,6 +522,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			this._transmissiveBackground = v;
 			this._pathTracer.setTransmissiveBackground( v );
+			this.reset();
 
 		}
 
@@ -655,6 +700,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._pathTracer.setLightsInfo( this._lightsInfo );
 		this._pathTracer.setBackgroundInfo( this._backgroundInfo );
 		this._pathTracer.setShadingModel( this._shadingModel );
+		this._pathTracer.setCameraUniforms( this._cameraUniforms );
 		this._pathTracer.setRandom( this._random );
 		this._pathTracer.setMultipleImportanceSampling( this.multipleImportanceSampling );
 		this._pathTracer.setTransmissiveBackground( this._transmissiveBackground );
@@ -714,6 +760,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		// adaptive frame budget and preview state
 		this._timingCount = 0;
 		this._frameTimeTotal = 0;
+		this._frameWorkTotal = 0;
 		this._frameTimeCount = 0;
 		this._warnedTimestamps = false;
 
@@ -728,9 +775,22 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._lightsInfo = new LightsInfoNode();
 		this._backgroundInfo = new EquirectBackgroundInfo();
 
+		// the camera uniforms the material graphs read
+		this._cameraUniforms = {
+			viewMatrix: uniform( new Matrix4() ),
+			worldMatrix: uniform( new Matrix4() ),
+			normalMatrix: uniform( new Matrix3() ),
+			position: uniform( new Vector3() ),
+			projectionMatrix: uniform( new Matrix4() ),
+			projectionMatrixInverse: uniform( new Matrix4() ),
+			near: uniform( 0 ),
+			far: uniform( 0 ),
+		};
+
 		this._pathTracer = new WaveFrontPathTracer( renderer );
 		this._pathTracer.setLightsInfo( this._lightsInfo );
 		this._pathTracer.setBackgroundInfo( this._backgroundInfo );
+		this._pathTracer.setCameraUniforms( this._cameraUniforms );
 
 		// optional post passes, attached with "setDenoiser" / "setUpscaler"
 		this._denoiser = null;
@@ -742,11 +802,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 		// the attached denoiser's progress events are forwarded
 		this._onDenoiserProgress = e => this.dispatchEvent( { type: 'progress', stage: 'denoising', progress: e.progress } );
 
-		// the current stage. Only the latest "setSceneAsync" call sets its scene, and a geometry already building
-		// for an earlier call is awaited rather than built again
-		this._stage = STAGE_RENDERING;
-		this._sceneRequest = 0;
-		this._pendingBVHs = new WeakMap();
+		// the current stage, building until the first scene is set. Only the latest "setScene" call sets its scene
+		this._stage = STAGE_BUILDING;
+		this._sceneAbortController = new AbortController();
 
 		// options
 
@@ -782,7 +840,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 		/**
 		 * Whether {@link WebGPUPathTracer#frameBudget} is adjusted to keep each
 		 * {@link WebGPUPathTracer#renderSample} call near {@link WebGPUPathTracer#targetFrameTime} of
-		 * GPU time. Requires a renderer created with `trackTimestamp: true`.
+		 * GPU time. Requires a device with the "timestamp-query" feature and, before three.js r188, a renderer
+		 * created with `trackTimestamp: true`.
 		 * @type {boolean}
 		 * @default true
 		 */
@@ -880,9 +939,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._shadingModel = new GLTFShadingModel();
 
 		// default camera ray generation ( perspective / orthographic ), assigned onto each bvh compute
-		// data's fns so the kernels can proxy it. The uniform is the inverse view-projection
-		// ( world * inverseProjection ), premultiplied on the CPU so no matrix multiply runs per ray.
-		this._invViewProjectionMatrix = uniform( new Matrix4() );
+		// data's fns so the kernels can proxy it
+		this._cameraWorldMatrix = uniform( new Matrix4() );
+		this._cameraProjectionInverse = uniform( new Matrix4() );
 		this._cameraRayFnHandle = null;
 		this._BVHWorker = null;
 
@@ -890,10 +949,15 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._lastCompleteCheck = 0;
 		this._wasComplete = false;
 
-		// initialize the scene so it doesn't fail
 		this.setShadingModel( this._shadingModel );
 		this.setRandom( this._random );
-		this.setScene( new Scene(), new PerspectiveCamera() );
+
+		// an empty scene and a basic camera until "setScene" resolves, which nothing renders before
+		this.scene = new Scene();
+		this._bvhData = new PathtracerBVHComputeData( this.scene, this._shadingModel );
+		this._bvhData.update();
+		this._pathTracer.setBVHData( this._bvhData );
+		this.setCamera( new PerspectiveCamera() );
 
 	}
 
@@ -991,18 +1055,139 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Captures the scene and camera and builds the acceleration structures the kernels trace
-	 * against. Call this once, then use the `update*` functions for later changes.
+	 * against. Call this once, then use the `update*` functions for later changes. Rendering pauses
+	 * on the last frame until the scene is ready.
 	 *
 	 * @param {Scene} scene
 	 * @param {Camera} camera
-	 * @note Geometry BVHs are built synchronously, so this blocks for large scenes.
+	 * @returns {Promise<void>} Resolves once the scene renders. A later call replaces a scene still being set.
+	 * @note Missing geometry BVHs are built in the workers set with {@link WebGPUPathTracer#setBVHWorker}, or else on
+	 *   the main thread, which blocks for large scenes. Skinned mesh BVHs are always built on the main thread.
 	 */
-	setScene( scene, camera ) {
+	async setScene( scene, camera ) {
+
+		// replace a scene still being set. The BVHs already built for it are kept on their geometry
+		this._sceneAbortController.abort();
+		this._sceneAbortController = new AbortController();
+
+		const { signal } = this._sceneAbortController;
+
+		// stop rendering the previous scene while the next one builds, keeping the last frame. The denoiser runs
+		// its tiles on its own schedule, so it's reset separately
+		this._setStage( STAGE_BUILDING );
+		this._denoiser?.reset();
+
+		try {
+
+			const missingBVHs = getMissingBVHs( scene );
+			if ( this._BVHWorker && missingBVHs.size > 0 ) {
+
+				await this._buildBVHsInWorkers( missingBVHs, signal );
+				if ( signal.aborted ) {
+
+					return;
+
+				}
+
+			} else {
+
+				missingBVHs.forEach( ( { geometry, options, setBVH } ) => {
+
+					setBVH( new MeshBVH( geometry, options ) );
+
+				} );
+
+			}
+
+			await this._setBuiltScene( scene, camera, signal );
+
+		} catch ( error ) {
+
+			// render the previous scene again, whose materials may have been replaced
+			if ( ! signal.aborted ) {
+
+				this._setStage( STAGE_COMPILING );
+				this.updateMaterials();
+
+			}
+
+			throw error;
+
+		}
+
+	}
+
+	/**
+	 * Sets the worker class {@link WebGPUPathTracer#setScene} builds the mesh geometry BVHs with, such as
+	 * `GenerateMeshBVHWorker` from three-mesh-bvh, so the page is not blocked. Several are created and
+	 * disposed per call so geometries build in parallel. They're built on the main thread without one.
+	 *
+	 * @param {Function|null} WorkerConstructor
+	 */
+	setBVHWorker( WorkerConstructor ) {
+
+		this._BVHWorker = WorkerConstructor;
+
+	}
+
+	// builds the BVHs from "getMissingBVHs" in workers, resolving early when aborted
+	async _buildBVHsInWorkers( missingBVHs, signal ) {
+
+		// each worker runs one job at a time so they pull from a shared queue
+		const queue = [ ...missingBVHs.values() ];
+		const workers = [];
+		for ( let i = 0, l = Math.min( MAX_BVH_WORKERS, queue.length ); i < l; i ++ ) {
+
+			workers.push( new this._BVHWorker() );
+
+		}
+
+		// build progress, weighted by triangle count
+		const totalTriangles = queue.reduce( ( sum, job ) => sum + job.triangles, 0 );
+		let builtTriangles = 0;
+
+		const build = async worker => {
+
+			while ( queue.length > 0 ) {
+
+				const { geometry, options, triangles, setBVH } = queue.shift();
+				let reported = 0;
+				const onProgress = progress => {
+
+					builtTriangles += ( progress - reported ) * triangles;
+					reported = progress;
+					this.dispatchEvent( { type: 'progress', stage: 'building', progress: builtTriangles / totalTriangles } );
+
+				};
+
+				setBVH( await worker.generate( geometry, { ...options, onProgress } ) );
+				onProgress( 1 );
+
+			}
+
+		};
+
+		// TODO: a disposed worker's build never settles. Remove this once fixed in three-mesh-bvh#1026
+		const aborted = new Promise( resolve => signal.addEventListener( 'abort', resolve ) );
+		try {
+
+			await Promise.race( [ aborted, Promise.all( workers.map( build ) ) ] );
+
+		} finally {
+
+			queue.length = 0;
+			workers.forEach( worker => worker.dispose() );
+
+		}
+
+	}
+
+	// sets the scene once its geometry BVHs are built, unless aborted
+	async _setBuiltScene( scene, camera, signal ) {
 
 		scene.updateMatrixWorld( true );
 		camera.updateMatrixWorld();
 
-		// Build BVH for each mesh geometry
 		scene.traverse( child => {
 
 			if ( this.generateMissingAttributes && child.geometry?.isBufferGeometry ) {
@@ -1011,31 +1196,25 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			}
 
+			// skinned meshes without a BVH get one from PathtracerBVHComputeData in their current pose, so only their
+			// bounds are updated here
 			if ( child.isSkinnedMesh ) {
 
-				if ( ! child.boundsTree ) {
-
-					child.boundsTree = new SkinnedMeshBVH( child, { strategy: SAH, targetLeafSize: 5, indirect: true } );
-
-				} else {
+				if ( child.boundsTree ) {
 
 					child.boundsTree.refit();
 
-				}
+					if ( child.boundingBox === null ) {
 
-				if ( child.boundingBox === null ) {
+						child.boundingBox = new Box3();
 
-					child.boundingBox = new Box3();
+					}
 
-				}
+					child.boundsTree.getBoundingBox( child.boundingBox );
 
-				child.boundsTree.getBoundingBox( child.boundingBox );
+				} else {
 
-			} else if ( child.isMesh ) {
-
-				if ( ! child.geometry.boundsTree ) {
-
-					child.geometry.boundsTree = new MeshBVH( child.geometry, MESH_BVH_OPTIONS );
+					child.computeBoundingBox();
 
 				}
 
@@ -1043,14 +1222,24 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		} );
 
-		// the materials are written first since the bvh data writes their indices with the transforms
-		const { _shadingModel: shadingModel } = this;
-		shadingModel.updateMaterials( scene );
-
 		// Build TLAS and compute functions
+		const { _shadingModel: shadingModel } = this;
 		const bvhData = new PathtracerBVHComputeData( scene, shadingModel );
-		bvhData.update();
-		shadingModel.updateTextures( this._renderer );
+		await bvhData.update();
+
+		if ( signal.aborted ) {
+
+			bvhData.dispose();
+			return;
+
+		}
+
+		// the materials are read once the scene is built, since "updateMaterials" calls made while building still
+		// apply to the previous scene
+		shadingModel.updateMaterials( scene, this._renderer );
+		bvhData.updateMaterialIndices();
+
+		this._setStage( STAGE_COMPILING );
 
 		if ( this._bvhData ) {
 
@@ -1061,154 +1250,10 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this.scene = scene;
 		this._bvhData = bvhData;
 		this._pathTracer.setBVHData( bvhData );
+		this._updateEmissiveTriangles();
 		this.setCamera( camera );
 		this.updateEnvironment();
 		this.updateLights();
-
-	}
-
-	/**
-	 * Sets the worker class {@link WebGPUPathTracer#setSceneAsync} builds the mesh geometry BVHs
-	 * with, such as `GenerateMeshBVHWorker` from three-mesh-bvh. Several are created and disposed
-	 * per call so geometries build in parallel.
-	 *
-	 * @param {Function} WorkerConstructor
-	 */
-	setBVHWorker( WorkerConstructor ) {
-
-		this._BVHWorker = WorkerConstructor;
-
-	}
-
-	/**
-	 * Like {@link WebGPUPathTracer#setScene} but builds the mesh geometry BVHs in the workers set
-	 * with {@link WebGPUPathTracer#setBVHWorker} so the page is not blocked. Skinned meshes are
-	 * still built synchronously.
-	 *
-	 * @param {Scene} scene
-	 * @param {Camera} camera
-	 * @returns {Promise<void>}
-	 */
-	async setSceneAsync( scene, camera ) {
-
-		const WorkerConstructor = this._BVHWorker;
-		if ( ! WorkerConstructor ) {
-
-			throw new Error( 'WebGPUPathTracer: "setBVHWorker" must be called before "setSceneAsync" can be called.' );
-
-		}
-
-		this._sceneRequest ++;
-
-		const request = this._sceneRequest;
-		const pendingBVHs = this._pendingBVHs;
-
-		// the worker doesn't support interleaved attributes, so those geometries are built in "setScene" instead
-		const geometries = new Set();
-		const pending = new Set();
-		scene.traverse( child => {
-
-			if ( child.isMesh && ! child.isSkinnedMesh && ! child.geometry.boundsTree ) {
-
-				const { geometry } = child;
-				if ( geometry.attributes.position.isInterleavedBufferAttribute || geometry.index && geometry.index.isInterleavedBufferAttribute ) {
-
-					return;
-
-				}
-
-				if ( pendingBVHs.has( geometry ) ) {
-
-					pending.add( pendingBVHs.get( geometry ) );
-
-				} else {
-
-					geometries.add( geometry );
-
-				}
-
-			}
-
-		} );
-
-		// each worker runs one job at a time so they pull from a shared queue
-		const queue = Array.from( geometries );
-
-		// build progress, weighted by triangle count
-		const getTriangleCount = geometry => ( geometry.index ? geometry.index.count : geometry.attributes.position.count ) / 3;
-		const totalTriangles = queue.reduce( ( sum, geometry ) => sum + getTriangleCount( geometry ), 0 );
-		let builtTriangles = 0;
-
-		const workers = [];
-		for ( let i = 0, l = Math.min( MAX_BVH_WORKERS, queue.length ); i < l; i ++ ) {
-
-			workers.push( new WorkerConstructor() );
-
-		}
-
-		// stop rendering the previous scene while the next one builds, keeping the last frame. The denoiser runs
-		// its tiles on its own schedule, so it's reset separately
-		this._setStage( STAGE_BUILDING );
-		this._denoiser?.reset();
-
-		try {
-
-			await Promise.all( [ ...pending, ...workers.map( async worker => {
-
-				while ( queue.length > 0 ) {
-
-					const geometry = queue.shift();
-					const triangles = getTriangleCount( geometry );
-					let reported = 0;
-					const onProgress = progress => {
-
-						builtTriangles += ( progress - reported ) * triangles;
-						reported = progress;
-
-						// skip if a later call replaced this scene
-						if ( request === this._sceneRequest ) {
-
-							this.dispatchEvent( { type: 'progress', stage: 'building', progress: builtTriangles / totalTriangles } );
-
-						}
-
-					};
-
-					const promise = generateBVHInWorker( worker, geometry, { ...MESH_BVH_OPTIONS, onProgress } );
-					pendingBVHs.set( geometry, promise );
-
-					try {
-
-						geometry.boundsTree = await promise;
-						onProgress( 1 );
-
-					} finally {
-
-						pendingBVHs.delete( geometry );
-
-					}
-
-				}
-
-			} ) ] );
-
-		} finally {
-
-			workers.forEach( worker => worker.dispose() );
-			if ( request === this._sceneRequest ) {
-
-				this._setStage( STAGE_COMPILING );
-
-			}
-
-		}
-
-		// skip the scene if a later call replaced it while it built
-		if ( request === this._sceneRequest ) {
-
-			this.setScene( scene, camera );
-
-		}
 
 	}
 
@@ -1237,9 +1282,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const { _bvhData, _renderer, scene } = this;
 		if ( _bvhData ) {
 
-			shadingModel.updateMaterials( scene );
-			shadingModel.updateTextures( _renderer );
+			shadingModel.updateMaterials( scene, _renderer );
 			_bvhData.setShadingModel( shadingModel );
+			this._updateEmissiveTriangles();
 
 		}
 
@@ -1283,7 +1328,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			// add a default camera ray getter. the update function is called when the camera is
 			// updated to trigger any necessary uniform updates.
-			const invViewProjectionMatrix = this._invViewProjectionMatrix;
+			const { _cameraWorldMatrix, _cameraProjectionInverse } = this;
 			this._cameraRayFnHandle = {
 				update: () => {
 
@@ -1296,7 +1341,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 					}
 
-					invViewProjectionMatrix.value.multiplyMatrices( camera.matrixWorld, camera.projectionMatrixInverse );
+					_cameraWorldMatrix.value.copy( camera.matrixWorld );
+					_cameraProjectionInverse.value.copy( camera.projectionMatrixInverse );
 					return false;
 
 				},
@@ -1305,7 +1351,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 						let uv = ( vec2f( pixel ) + sample ) / resolution;
 						let ndc = uv * 2.0 - vec2f( 1.0 );
-						*ray = ${ ndcToCameraRay }( ndc, ${ invViewProjectionMatrix } );
+						*ray = ${ ndcToCameraRay }( ndc, ${ _cameraWorldMatrix }, ${ _cameraProjectionInverse } );
 						return true;
 
 					}
@@ -1322,6 +1368,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._bvhData.fns.getCameraRay = this._cameraRayFnHandle.fn;
 		this._cameraRayFnHandle.update();
+		this._updateCameraUniforms();
 		this._updateCameraInVolume();
 		this._pathTracer.rebuild();
 		this.reset();
@@ -1335,11 +1382,11 @@ export class WebGPUPathTracer extends EventDispatcher {
 	updateMaterials() {
 
 		const { _bvhData, _renderer, _shadingModel, scene } = this;
-		_shadingModel.updateMaterials( scene );
+		const needsRebuild = _shadingModel.updateMaterials( scene, _renderer );
 		_bvhData.updateMaterialIndices();
+		this._updateEmissiveTriangles();
 
-		// the kernels size the texture info when they're built, so a new texture count needs a rebuild
-		if ( _shadingModel.updateTextures( _renderer ) ) {
+		if ( needsRebuild ) {
 
 			this._pathTracer.rebuild();
 
@@ -1359,6 +1406,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this.scene.updateMatrixWorld( true );
 		this._bvhData.updateTransforms();
+		this._updateEmissiveTriangles();
 		this._updateCameraInVolume();
 		this.reset();
 
@@ -1376,8 +1424,30 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
+		this._updateCameraUniforms();
 		this._updateCameraInVolume();
 		this.reset();
+
+	}
+
+	_updateCameraUniforms() {
+
+		const { camera, _cameraUniforms } = this;
+		_cameraUniforms.viewMatrix.value.copy( camera.matrixWorldInverse );
+		_cameraUniforms.worldMatrix.value.copy( camera.matrixWorld );
+		_cameraUniforms.normalMatrix.value.getNormalMatrix( camera.matrixWorldInverse );
+		_cameraUniforms.position.value.setFromMatrixPosition( camera.matrixWorld );
+		_cameraUniforms.projectionMatrix.value.copy( camera.projectionMatrix );
+		_cameraUniforms.projectionMatrixInverse.value.copy( camera.projectionMatrixInverse );
+		_cameraUniforms.near.value = camera.near ?? 0;
+		_cameraUniforms.far.value = camera.far ?? 0;
+
+	}
+
+	// Rebuilds the light tree for the current materials and transforms
+	_updateEmissiveTriangles() {
+
+		this._lightsInfo.emissiveTriangles.update( this._bvhData );
 
 	}
 
@@ -1436,14 +1506,16 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const { envInfo } = _lightsInfo;
 		if ( _environmentCache.setFromScene( scene ) ) {
 
-			envInfo.updateFrom( this._renderer, _environmentCache.texture );
+			const { texture } = _environmentCache;
+			envInfo.updateFrom( this._renderer, texture.isRenderTarget ? texture.texture : texture );
 
 		}
 
 		if ( _backgroundCache.setFromScene( scene ) ) {
 
 			_backgroundInfo.dispose();
-			_backgroundInfo.map = _backgroundCache.texture;
+			const { texture } = _backgroundCache;
+			_backgroundInfo.map = texture.isRenderTarget ? texture.texture : texture;
 
 		}
 
@@ -1466,15 +1538,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	updateLights() {
 
-		const { _pathTracer, _lightsInfo, _renderer, scene } = this;
-
-		// a new number of ies profiles changes the kernels
-		if ( _lightsInfo.updateFrom( _renderer, getLights( scene ) ) ) {
-
-			_pathTracer.rebuild();
-
-		}
-
+		const { _lightsInfo, _renderer, scene } = this;
+		_lightsInfo.updateFrom( _renderer, getLights( scene ) );
 		this.reset();
 
 	}
@@ -1524,12 +1589,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._lastSampleCounts = { min: 0, max: 0, avg: 0, finished: 0, samplesPerSecond: 0, renderTime: 0, elapsedTime: 0 };
 		this._lastCompleteCheck = 0;
 		this._wasComplete = false;
-
-		if ( this.stableNoise ) {
-
-			this._pathTracer.resetSeed();
-
-		}
 
 		// undo the adaptation's last changes, unless the app has since taken over the budget
 		if ( this.adaptiveFrameBudget && this._fullFrameBudget !== null ) {
@@ -1606,11 +1665,19 @@ export class WebGPUPathTracer extends EventDispatcher {
 	// Adapts the frame budget to the tracer's latest gpu time measurement
 	_readTiming() {
 
-		const { timing } = this._pathTracer;
-		const { trackTimestamp } = this._renderer.backend;
-		if ( this.adaptiveFrameBudget && ! trackTimestamp && ! this._warnedTimestamps ) {
+		const { timing, gpuTimer } = this._pathTracer;
+		if ( this.adaptiveFrameBudget && ! this._pathTracer.canMeasureFrameTime() && ! this._warnedTimestamps ) {
 
-			console.warn( 'WebGPUPathTracer: "adaptiveFrameBudget" needs timestamp queries. Create the renderer with "trackTimestamp: true" on a device that supports them.' );
+			if ( gpuTimer ) {
+
+				console.warn( 'WebGPUPathTracer: "adaptiveFrameBudget" needs a device with the "timestamp-query" feature.' );
+
+			} else {
+
+				console.warn( 'WebGPUPathTracer: "adaptiveFrameBudget" needs timestamp queries. Create the renderer with "trackTimestamp: true" on a device that supports them.' );
+
+			}
+
 			this._warnedTimestamps = true;
 
 		}
@@ -1628,22 +1695,26 @@ export class WebGPUPathTracer extends EventDispatcher {
 		if ( ! this.adaptiveFrameBudget || frameBudget !== this.frameBudget ) {
 
 			this._frameTimeTotal = 0;
+			this._frameWorkTotal = 0;
 			this._frameTimeCount = 0;
 			return;
 
 		}
 
+		const { targetFrameTime } = this;
 		this._frameTimeTotal += timing.frameTime;
+		this._frameWorkTotal += timing.frameWork;
 		this._frameTimeCount ++;
-		if ( this._frameTimeCount < BUDGET_WINDOW ) {
+		if ( this._frameTimeCount < BUDGET_WINDOW && this._frameTimeTotal < BUDGET_WINDOW * targetFrameTime ) {
 
 			return;
 
 		}
 
-		const { targetFrameTime } = this;
 		const average = this._frameTimeTotal / this._frameTimeCount;
+		const workPerTime = this._frameWorkTotal / this._frameTimeTotal;
 		this._frameTimeTotal = 0;
+		this._frameWorkTotal = 0;
 		this._frameTimeCount = 0;
 
 		// leave the budget alone while it's close enough to the target
@@ -1654,8 +1725,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
-		// scale the budget to land the average on the target
-		const next = frameBudget * targetFrameTime / average;
+		// the work that fits in the target at the measured rate
+		const next = workPerTime * targetFrameTime;
 		const stepped = MathUtils.clamp( next, frameBudget / BUDGET_MAX_STEP, frameBudget * BUDGET_MAX_STEP );
 		this.frameBudget = Math.max( Math.round( stepped ), MIN_FRAME_BUDGET );
 
@@ -1692,6 +1763,17 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			this._shadingModel.init( renderer );
 			this._shadingModel.initialized = true;
+
+		}
+
+		// compile the kernels even while the render is delayed
+		if ( ! this.pause && this._stage > STAGE_BUILDING ) {
+
+			pathTracer.compileKernels();
+			this._setStage( pathTracer.compiling ? STAGE_COMPILING : STAGE_RENDERING );
+
+			// the textures the material graphs sampled while the kernels built join the atlas
+			this._shadingModel.updateTextures( renderer );
 
 		}
 
@@ -1757,13 +1839,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 		// update the samples, stopping once every pixel has reached "maxSamples" or converged
 		const samplesComplete = this._lastSampleCounts.finished >= 1;
 		let rendered = false;
-		if ( ! this.pause && ! samplesComplete && this._stage > STAGE_BUILDING && ( ! lowResMode || ( lowResMode && dynamicLowRes ) ) ) {
+		if ( ! this.pause && ! samplesComplete && this._stage === STAGE_RENDERING && ( ! lowResMode || ( lowResMode && dynamicLowRes ) ) ) {
 
 			pathTracer.lowResMode = lowResMode;
+			pathTracer.stableNoise = this.stableNoise;
 			pathTracer.update();
 			this._readTiming();
-			this._setStage( pathTracer.compiling ? STAGE_COMPILING : STAGE_RENDERING );
-			rendered = this._stage === STAGE_RENDERING;
+			rendered = true;
 
 		}
 
@@ -1941,6 +2023,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		material.nearest = ! this.interpolateDisplay;
 		material.fromTexture = this._lowResTarget;
 		material.maxValue = renderer.getRenderTarget()?.texture.type === HalfFloatType ? 65504 : 0;
+		material.clampNegative = beauty;
 		quad.render( renderer );
 
 		renderer.autoClear = originalAutoClear;
@@ -2015,7 +2098,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const debugBounds = getDebugBoundsFunction( bvhData, shadingModel );
 
 		const material = new MeshBasicNodeMaterial();
-		material.colorNode = debugBounds( varying( uv() ) );
+		material.colorNode = debugBounds( varying( uv() ) ).context( { bvhData, shadingModel } );
 
 		if ( this._debugBoundsQuad === undefined ) {
 
@@ -2132,13 +2215,11 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
-	 * Frees every GPU resource held by the tracer, including any attached denoiser and upscaler.
+	 * Frees every GPU resource held by the tracer. An attached denoiser or upscaler isn't disposed.
 	 */
 	dispose() {
 
 		this._pathTracer.dispose();
-		this._denoiser?.dispose();
-		this._upscaler?.dispose();
 		this._bvhData.dispose();
 		this._lightsInfo.dispose();
 		this._shadingModel.dispose();

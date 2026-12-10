@@ -1,7 +1,6 @@
 import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { createAuxTarget, createOutputTarget, createSampleCountTarget } from '../targets.js';
-import { loadOutputFn, storeOutputFn } from '../../nodes/output.wgsl.js';
 import { blendAuxFn, AUX_LAYERS } from '../../nodes/auxiliary.wgsl.js';
 import { uniform, storage, textureStore, globalId } from 'three/tsl';
 import { proxy, proxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
@@ -9,7 +8,7 @@ import { misHeuristicFn, weightedAlphaBlendFn } from '../../nodes/sampling.wgsl.
 import { clampPathContributionFunc, isTerminatingScatterFunc } from '../../nodes/utils.wgsl.js';
 import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_OVERLAY, TRANSMISSIVE_BACKGROUND_TRANSPARENT } from '../../constants.js';
 import {
-	rngInit, rand2, rand3,
+	rngInit, rand2, rand4,
 	RNG_INDEX_BACKGROUND_SAMPLE,
 	RNG_INDEX_DIRECT_LIGHT_SAMPLE,
 } from '../../nodes/random.wgsl.js';
@@ -17,6 +16,7 @@ import { LIGHT_FAR_DISTANCE } from '../../nodes/lights.wgsl.js';
 import { scatterRecordStruct } from '../../nodes/structs.wgsl.js';
 import { rayDataStruct, intersectionResultStruct, shadowTraceResultStruct, NO_PIXEL } from './structs.js';
 import { getMediumSegmentWeightFn } from '../../nodes/medium.wgsl.js';
+import { ifFeature } from '../../nodes/features.js';
 import { SAMPLE_CONVERGED_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { accumulateAdaptiveFn } from '../../nodes/adaptive.wgsl.js';
 
@@ -71,6 +71,7 @@ export class LogicKernel extends ComputeKernel {
 		const getDirectLightFn = proxyFn( 'lightsInfo.value.getDirectLight', params );
 		const getLightHitsFn = proxyFn( 'lightsInfo.value.getLightHits', params );
 		const getEnvironmentPdfFn = proxyFn( 'lightsInfo.value.getEnvironmentPdf', params );
+		const getEmissiveHitWeightFn = proxyFn( 'lightsInfo.value.getEmissiveHitWeight', params );
 		const sampleLightFn = proxyFn( 'lightsInfo.value.sampleLight', params );
 
 		const fn = wgslTagFn/* wgsl */`
@@ -180,17 +181,20 @@ export class LogicKernel extends ComputeKernel {
 					// the segment's medium weight. In fog it scatters at its sampled distance unless a surface is nearer, a
 					// vertex staged like a surface hit
 					throughputColor *= ${ getMediumSegmentWeightFn }( input.medium, throughputColor, input.scatterDist, surfaceDist );
-					let isFogScatter = input.scatterDist > 0.0 && input.scatterDist < surfaceDist;
-					let segmentDist = select( surfaceDist, input.scatterDist, isFogScatter );
-
-					let didHit = didHitSurface || isFogScatter;
+					var segmentDist = surfaceDist;
+					var didHit = didHitSurface;
+					${ ifFeature( 'FOG' )/* wgsl */`
+						let isFogScatter = input.scatterDist > 0.0 && input.scatterDist < surfaceDist;
+						segmentDist = select( surfaceDist, input.scatterDist, isFogScatter );
+						didHit = didHitSurface || isFogScatter;
+					` }
 
 					// MIS weights against the light sampling at the vertex this segment left. Camera segments have none,
 					// and neither do scatter events in a subsurface walk
 					let isMISWeighted = misEnabled != 0u && input.hit.bounce > 0u && input.mediumScattered == 0u;
 
 					// forward hits on area lights along the traced segment, which starts "rayStart" along the ray
-					let segmentLightHits = ${ getLightHitsFn }( input.origin, input.direction, input.rayStart, input.rayStart + segmentDist, throughputColor, input.scatterPdf, isMISWeighted, input.hit.bounce );
+					let segmentLightHits = ${ getLightHitsFn }( input.origin, input.direction, input.rayStart, input.rayStart + segmentDist, throughputColor, input.misPdf, isMISWeighted, input.hit.bounce );
 					lightHitColor += segmentLightHits.rgb;
 					cameraHitLight = cameraHitLight || ( input.hit.bounce == 0u && segmentLightHits.a > 0.0 );
 
@@ -200,20 +204,34 @@ export class LogicKernel extends ComputeKernel {
 						rayDataStorage[ index ].hit.barycoord = hitResult.barycoord;
 						rayDataStorage[ index ].hit.normal = hitResult.normal;
 						rayDataStorage[ index ].hit.side = hitResult.side;
-						rayDataStorage[ index ].hit.indices = hitResult.indices;
+						rayDataStorage[ index ].hit.indices = hitResult.indices.xyz;
 						rayDataStorage[ index ].hit.dist = hitResult.dist;
-						rayDataStorage[ index ].fogScatter = select( 0u, 1u, isFogScatter );
+						${ ifFeature( 'FOG' )/* wgsl */`
+							rayDataStorage[ index ].fogScatter = select( 0u, 1u, isFogScatter );
+						` }
 
 						// a fog scatter has no object, and is staged at "origin". Any non-negative index keeps the slot from
 						// being respawned, and MaterialKernel handles the scatter before reading the object
 						var position = hitResult.position;
 						rayDataStorage[ index ].hit.objectIndex = max( hitResult.objectIndex, 0 );
-						if ( isFogScatter ) {
+						${ ifFeature( 'FOG' )/* wgsl */`
+							if ( isFogScatter ) {
 
-							position = input.origin + input.direction * ( input.rayStart + input.scatterDist );
-							rayDataStorage[ index ].origin = position;
+								position = input.origin + input.direction * ( input.rayStart + input.scatterDist );
+								rayDataStorage[ index ].origin = position;
+
+							}
+						` }
+
+						// the MIS weight of the hit's emission against sampling it as a light from the previous vertex
+						var emissionWeight = 1.0;
+						if ( isMISWeighted && didHitSurface ) {
+
+							emissionWeight = ${ getEmissiveHitWeightFn }( input.origin, position, hitResult.normal, u32( hitResult.objectIndex ), hitResult.indices.w, input.misPdf );
 
 						}
+
+						rayDataStorage[ index ].emissionWeight = emissionWeight;
 
 						// next event estimation: choose one light or the environment by its estimated
 						// contribution. MaterialKernel evaluates the bsdf, or the phase function at a scatter
@@ -221,7 +239,7 @@ export class LogicKernel extends ComputeKernel {
 						var lightPdf = 0.0;
 						if ( misEnabled != 0u ) {
 
-							let lightRec = ${ sampleLightFn }( position, ${ rand3 }( ${ RNG_INDEX_DIRECT_LIGHT_SAMPLE } ) );
+							let lightRec = ${ sampleLightFn }( position, ${ rand4 }( ${ RNG_INDEX_DIRECT_LIGHT_SAMPLE } ) );
 							if ( lightRec.pdf > 0.0 ) {
 
 								lightPdf = lightRec.pdf;
@@ -247,7 +265,7 @@ export class LogicKernel extends ComputeKernel {
 
 								// weighted against the light sampling choosing the environment
 								let envPdf = ${ getEnvironmentPdfFn }( input.origin, input.direction );
-								misWeight = select( 1.0, ${ misHeuristicFn }( input.scatterPdf, envPdf ), envPdf > 0.0 );
+								misWeight = select( 1.0, ${ misHeuristicFn }( input.misPdf, envPdf ), envPdf > 0.0 );
 
 							}
 
@@ -278,7 +296,7 @@ export class LogicKernel extends ComputeKernel {
 								if ( misEnabled != 0u && ${ getEnvTotalSum }() > 0.0 && ${ envIntensityNode } > 0.0 ) {
 
 									let envPdf = ${ getEnvDirPdf }( input.direction );
-									misWeight = ${ misHeuristicFn }( input.scatterPdf, envPdf );
+									misWeight = ${ misHeuristicFn }( input.misPdf, envPdf );
 
 								}
 
@@ -338,9 +356,15 @@ export class LogicKernel extends ComputeKernel {
 				if ( isTerminated ) {
 
 					// blend the finished sample into the output and free the slot for a new camera ray
-					// the color is updated in place
+					// the color is updated in place, a layer per channel. Firefox doesn't accept storage textures as
+					// function arguments, so the binding is accessed directly
 					let sampleCount = storedSamples + 1;
-					let prevColor = ${ loadOutputFn }( ${ params.outputTarget }, colorIndex );
+					let prevColor = vec4f(
+						textureLoad( ${ params.outputTarget }, colorIndex, 0 ).r,
+						textureLoad( ${ params.outputTarget }, colorIndex, 1 ).r,
+						textureLoad( ${ params.outputTarget }, colorIndex, 2 ).r,
+						textureLoad( ${ params.outputTarget }, colorIndex, 3 ).r,
+					);
 					let blendedColor = ${ weightedAlphaBlendFn }( prevColor, resultColor, 1.0 / f32( sampleCount ) );
 					let convergedFlag = ${ accumulateAdaptiveFn }(
 						${ params.outputTarget }, colorIndex, resultColor, blendedColor, sampleCount,
@@ -348,7 +372,10 @@ export class LogicKernel extends ComputeKernel {
 					);
 
 					textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ${ SAMPLE_DISPATCHED_FLAG }u | convergedFlag | sampleCount ) );
-					${ storeOutputFn }( ${ params.outputTarget }, colorIndex, blendedColor );
+					textureStore( ${ params.outputTarget }, colorIndex, 0, vec4f( blendedColor.r ) );
+					textureStore( ${ params.outputTarget }, colorIndex, 1, vec4f( blendedColor.g ) );
+					textureStore( ${ params.outputTarget }, colorIndex, 2, vec4f( blendedColor.b ) );
+					textureStore( ${ params.outputTarget }, colorIndex, 3, vec4f( blendedColor.a ) );
 
 					// the auxiliary images are blended the same way, in the same row order
 					if ( accumulateAux != 0u ) {
@@ -379,7 +406,10 @@ export class LogicKernel extends ComputeKernel {
 					// the low res preview shows the path so far, which the first sample overwrites
 					if ( lowResMode != 0u && storedSamples == 0u ) {
 
-						${ storeOutputFn }( ${ params.outputTarget }, colorIndex, resultColor );
+						textureStore( ${ params.outputTarget }, colorIndex, 0, vec4f( resultColor.r ) );
+						textureStore( ${ params.outputTarget }, colorIndex, 1, vec4f( resultColor.g ) );
+						textureStore( ${ params.outputTarget }, colorIndex, 2, vec4f( resultColor.b ) );
+						textureStore( ${ params.outputTarget }, colorIndex, 3, vec4f( resultColor.a ) );
 
 					}
 

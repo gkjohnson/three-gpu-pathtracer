@@ -6,14 +6,16 @@ import { createAuxImageTarget } from '../compute/targets.js';
 /** @import { DynamicTileSetting } from 'oidn-webgpu' */
 
 /**
- * Fired when a pass started by `update` fails, such as the weights failing to download, with the
- * failure as the event's `error`. No other pass starts until a reset.
+ * Fired when a pass started by `update` fails, such as the weights failing to download. No other pass
+ * starts until a reset.
  * @event OIDNDenoiser#error
+ * @property {Error} error
  */
 
 /**
- * Fired as each tile of a pass finishes, with the fraction of the pass done as `progress`.
+ * Fired as each tile of a pass finishes, with the fraction of the pass done.
  * @event OIDNDenoiser#progress
+ * @property {number} progress
  */
 
 /**
