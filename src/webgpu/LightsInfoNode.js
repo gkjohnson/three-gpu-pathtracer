@@ -483,7 +483,8 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 					if ( ${ this.intersectLightAtIndex }( origin, direction, i, &lightRec ) && lightRec.dist > start && lightRec.dist < end ) {
 
 						var misWeight = 1.0;
-						if ( isMISWeighted ) {
+						// nothing can be chosen by the light sampling where no light has any weight
+						if ( isMISWeighted && lightTotalWeight > 0.0 ) {
 
 							let selectionPdf = ${ this.getLightWeight }( i, origin ) / lightTotalWeight;
 							misWeight = ${ misHeuristicFn }( scatterPdf, lightRec.pdf * selectionPdf );
