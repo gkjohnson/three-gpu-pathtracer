@@ -1,0 +1,39 @@
+name: CI Screenshot Test
+
+on:
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  screenshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24.x
+        cache: 'npm'
+
+    # software Vulkan for Chrome's WebGPU, and a display to run it headed, as three.js' e2e tests do
+    - name: Install Vulkan drivers and xvfb
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y mesa-vulkan-drivers xvfb
+    - run: npm ci
+
+    - name: Start the examples server
+      run: |
+        npx vite --config ./vite.config.js --port 5173 --strictPort &
+        npx --yes wait-on -t 120000 http-get://localhost:5173/ciScreenshot.html
+
+    - name: Render the screenshots
+      run: xvfb-run -a node ./scripts/ci-screenshot.js
+
+    - name: Upload the screenshots
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: ci-screenshots
+        path: ./screenshots/ci
+        if-no-files-found: ignore
