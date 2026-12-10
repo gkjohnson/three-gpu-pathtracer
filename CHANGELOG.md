@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: Scenes with more than one light rendering a different image on each page load, even with "stableNoise".
 - WebGPUPathTracer: Glass with strong normal maps refracting some rays back out the side they arrived from.
 - WebGPUPathTracer: `dispose()` during a pending `setScene()` setting the scene up on the disposed tracer, which then rejected.
+- WebGPUPathTracer: NaN pixels where a ray crosses an area light from a point no light or environment reaches, as with "environmentIntensity" at 0.
 
 ## [0.0.31] - 2026.12.10
 ### Changed
