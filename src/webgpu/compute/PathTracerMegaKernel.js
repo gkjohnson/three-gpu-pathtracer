@@ -3,7 +3,7 @@ import { ComputeKernel } from './ComputeKernel.js';
 import { createAuxTarget, createOutputTarget, createSampleCountTarget } from './targets.js';
 import { texture, sampler, uniform, globalId, textureStore } from 'three/tsl';
 import { blendAuxFn, AUX_LAYERS } from '../nodes/auxiliary.wgsl.js';
-import { rngInit, rngNextBounce, rand1, rand2, rand4, RNG_INDEX_RAY_JITTER, RNG_INDEX_BACKGROUND_SAMPLE, RNG_INDEX_DIRECT_LIGHT_SAMPLE, RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_DISPERSION_WAVELENGTH, RNG_INDEX_ALPHA_TEST, RNG_INDEX_MEDIUM_DISTANCE, RNG_INDEX_MEDIUM_DIRECTION } from '../nodes/random.wgsl.js';
+import { rngInit, rngNextBounce, rand1, rand2, rand4, RNG_INDEX_RAY_JITTER, RNG_INDEX_BACKGROUND_SAMPLE, RNG_INDEX_DIRECT_LIGHT_SAMPLE, RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_DISPERSION_WAVELENGTH, RNG_INDEX_ALPHA_TEST, RNG_INDEX_MEDIUM_DISTANCE, RNG_INDEX_MEDIUM_DIRECTION, RNG_INDEX_MOTION_TIME } from '../nodes/random.wgsl.js';
 import { misHeuristicFn, weightedAlphaBlendFn, sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../nodes/sampling.wgsl.js';
 import {
 	mediumStackStruct, addToMediumStackFn, removeFromMediumStackFn, getCombinedMediumFn, getSubsurfaceMediumFn, isSubsurfaceMaterialFn,
@@ -14,6 +14,7 @@ import { proxy, proxyFn, contextProxy, contextProxyFn, wgslTagFn, rayStruct } fr
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
 import { lightRecordStruct, hitRecordStruct, scatterRecordStruct } from '../nodes/structs.wgsl.js';
 import { ifFeature } from '../nodes/features.js';
+import { getObjectRecordAt } from '../nodes/motion.wgsl.js';
 import { LIGHT_FAR_DISTANCE, getShadowRayFn } from '../nodes/lights.wgsl.js';
 import { dispersionColorWeightFunc, sampleDispersionWavelengthFunc } from '../nodes/material.wgsl.js';
 import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_OVERLAY, TRANSMISSIVE_BACKGROUND_TRANSPARENT, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../constants.js';
@@ -67,6 +68,8 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
 		const getCameraRayFn = contextProxyFn( 'bvhData.fns.getCameraRay' );
+		const moveCameraRayFn = contextProxyFn( 'bvhData.fns.moveCameraRay' );
+		const setTraceTimeFn = contextProxyFn( 'bvhData.fns.setTraceTime' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
 		const getMaterialMediumFn = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
@@ -182,6 +185,12 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				// the sample count indexes the pixel's sequence, as in the wavefront, and the global seed gives each render its own
 				${ rngInit }( globalSeed, indexUV.xy, sampleCount, 0 );
 
+				// the path's time over the shutter, which all its rays trace the moving objects and the camera at
+				${ ifFeature( 'MOTION' )/* wgsl */`
+					let time = ${ rand1 }( ${ RNG_INDEX_MOTION_TIME } );
+					${ setTraceTimeFn }( time );
+				` }
+
 				// scene ray
 				var ray: ${ rayStruct };
 				if ( ! ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray ) ) {
@@ -197,6 +206,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 				}
 
+				${ ifFeature( 'MOTION' )/* wgsl */`${ moveCameraRayFn }( &ray, time );` }
 				ray.direction = normalize( ray.direction );
 
 				// CameraRayKernel
@@ -485,7 +495,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						hit.dist = hitResult.dist;
 
 						// whole structs, not pointer aliases, which Safari fails to compile
-						let objectInfo = ${ objectsStorage }[ hit.objectIndex ];
+						let objectInfo = ${ getObjectRecordAt( 'hit.objectIndex', objectsStorage ) };
 						let materialInfo = ${ materialsStorage }[ objectInfo.materialIndex ];
 
 						var vertexData = ${ sampleTrianglePointFn }( hit.barycoord, hit.indices, objectInfo.attributesOffset );
