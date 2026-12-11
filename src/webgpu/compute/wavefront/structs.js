@@ -57,6 +57,9 @@ const rayDataMembers = {
 	// first dispersive interaction
 	dispersionWavelength: 'float',
 
+	// the path's time over the shutter, in [ 0, 1 ), which every ray of the path traces the moving objects at
+	time: 'float',
+
 	// the first scatter's albedo and normal, 8 bits per channel, for the denoiser's auxiliary buffers
 	auxAlbedo: 'uint',
 	auxNormal: 'uint',
@@ -110,7 +113,9 @@ export const traceQueuedRayStruct = new StructTypeNode( {
 	sampleIndex: 'uint',
 	maxDist: 'float',
 	_alignment0: 'uint',
-	_alignment1: 'uint',
+
+	// the path's time over the shutter
+	time: 'float',
 
 	// shadow rays only: the optical depth of the media the ray starts in
 	mediumDepth: 'vec3f',

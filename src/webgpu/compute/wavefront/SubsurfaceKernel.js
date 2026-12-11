@@ -1,10 +1,11 @@
 import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { storage, uniform, globalId } from 'three/tsl';
-import { contextProxy, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { contextProxy, contextProxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { rngInit, rngNextBounce } from '../../nodes/random.wgsl.js';
 import { walkMediumStepFn, MEDIUM_WALK_SURFACE, MEDIUM_WALK_TERMINATED } from '../../nodes/medium.wgsl.js';
 import { rayDataStruct, intersectionResultStruct, MEDIUM_QUEUE_LENGTH, MEDIUM_QUEUE_HEADER } from './structs.js';
+import { ifFeature } from '../../nodes/features.js';
 
 // Random walks through scattering media, as in Cycles' subsurface kernel but capped per pass. A walk that
 // reaches a surface hands its hit to LogicKernel like a traced ray, one that doesn't resumes next pass. The
@@ -27,6 +28,7 @@ export class SubsurfaceKernel extends ComputeKernel {
 		};
 
 		const raycastOutput = contextProxy( 'bvhData.fns.raycastFirstHit.outputType' );
+		const setTraceTimeFn = contextProxyFn( 'bvhData.fns.setTraceTime' );
 
 		const fn = wgslTagFn/* wgsl */`
 
@@ -49,6 +51,7 @@ export class SubsurfaceKernel extends ComputeKernel {
 
 				let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
 				${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth + input.subsurfaceBounces );
+				${ ifFeature( 'MOTION' )/* wgsl */`${ setTraceTimeFn }( input.time );` }
 
 				var ray = Ray( input.origin, input.direction, 0.0 );
 				var hitResult: ${ raycastOutput };

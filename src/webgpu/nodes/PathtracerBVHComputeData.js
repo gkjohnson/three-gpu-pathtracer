@@ -1,10 +1,12 @@
-/** @import { Box3, Object3D } from 'three/webgpu' */
-import { BufferAttribute, BufferGeometry, StructTypeNode, Vector4, Mesh, SkinnedMesh, Matrix3, Matrix4, Raycaster, Triangle, Vector3, MeshBasicMaterial, DoubleSide } from 'three/webgpu';
-import { BVHComputeData, intersectRayTriangle, bvhNodeBoundsStruct, bvhNodeStruct, rayStruct, wgslTagFn, contextProxyFn } from 'three-mesh-bvh/webgpu';
-import { float, uint } from 'three/tsl';
+/** @import { Object3D } from 'three/webgpu' */
+import { BufferAttribute, BufferGeometry, StructTypeNode, Vector4, Mesh, SkinnedMesh, Matrix3, Matrix4, Raycaster, Triangle, Vector3, MeshBasicMaterial, DoubleSide, Box3, Quaternion } from 'three/webgpu';
+import { BVHComputeData, intersectRayTriangle, bvhNodeBoundsStruct, bvhNodeStruct, rayStruct, wgslTagFn, wgslTagCode, contextProxyFn } from 'three-mesh-bvh/webgpu';
+import { float, uint, uniform } from 'three/tsl';
 import { SkinnedMeshBVH, MeshBVH, SAH, NOT_INTERSECTED, INTERSECTED, STOP_TRAVERSAL, OrientedBox } from 'three-mesh-bvh';
 import { getFogShadowDistanceFn } from './medium.wgsl.js';
-import { ifFeature } from './features.js';
+import { ifFeature, selectFeature } from './features.js';
+import { traceTime, blendPoseFn, getMotionMatrixFn, getAffineInverseFn } from './motion.wgsl.js';
+import { MaterialFeatures } from '../../uniforms/MaterialsTexture.js';
 
 const _colorVec = new Vector4();
 const _instanceMatrix = /* @__PURE__ */ new Matrix4();
@@ -15,6 +17,25 @@ const _orientedBox = /* @__PURE__ */ new OrientedBox();
 const _normalMatrix = /* @__PURE__ */ new Matrix3();
 const _rayOrigin = /* @__PURE__ */ new Vector3();
 const _rayDirection = /* @__PURE__ */ new Vector3( 0, 0, 1 );
+const _startMatrix = /* @__PURE__ */ new Matrix4();
+const _endMatrix = /* @__PURE__ */ new Matrix4();
+const _rotationMatrix = /* @__PURE__ */ new Matrix4();
+const _linear = /* @__PURE__ */ new Matrix3();
+const _rotation = /* @__PURE__ */ new Matrix3();
+const _inverseTranspose = /* @__PURE__ */ new Matrix3();
+const _blendQuaternion = /* @__PURE__ */ new Quaternion();
+const _blendPosition = /* @__PURE__ */ new Vector3();
+const _blendRotation = /* @__PURE__ */ new Matrix3();
+const _blendLinear = /* @__PURE__ */ new Matrix3();
+const _gram = /* @__PURE__ */ new Matrix3();
+const _scaleChange = /* @__PURE__ */ new Matrix3();
+const _sampleBox = /* @__PURE__ */ new Box3();
+const _cameraStart = { position: /* @__PURE__ */ new Vector3(), quaternion: /* @__PURE__ */ new Quaternion(), scale: /* @__PURE__ */ new Matrix3() };
+const _cameraEnd = { position: /* @__PURE__ */ new Vector3(), quaternion: /* @__PURE__ */ new Quaternion(), scale: /* @__PURE__ */ new Matrix3() };
+
+// the top level bounds of a moving object hold its clusters at times over the shutter this far apart in rotation, at most
+const MOTION_STEP_ANGLE = 0.1;
+const MAX_MOTION_STEPS = 32;
 
 // raycasts a mesh instance from both sides
 const _raycaster = /* @__PURE__ */ new Raycaster();
@@ -28,7 +49,7 @@ const RECORD_VISIBLE_WORD = 32;
 const RECORD_MATERIAL_INDEX_WORD = 35;
 const RECORD_VISIBLE_TO_SHADOW_RAYS_WORD = 36;
 const RECORD_COLOR_WORD = 40;
-const objectRecordStruct = new StructTypeNode( {
+const objectRecordMembers = {
 	matrixWorld: 'mat4x4f',
 	inverseMatrixWorld: 'mat4x4f',
 	visible: 'uint',
@@ -40,7 +61,278 @@ const objectRecordStruct = new StructTypeNode( {
 	_alignment1: 'uint',
 	_alignment2: 'uint',
 	color: 'vec4f',
+};
+const objectRecordStruct = new StructTypeNode( objectRecordMembers, 'PathTracerObjectRecord' );
+
+// the record with the poses an object moves between over the shutter appended, used once objects may move. A pose is
+// decomposed as in Cycles' "transform_decompose", its scale matrix holding any shear
+const RECORD_START_POSITION_WORD = 44;
+const RECORD_MOVING_WORD = 47;
+const RECORD_START_QUATERNION_WORD = 48;
+const RECORD_END_POSITION_WORD = 52;
+const RECORD_END_QUATERNION_WORD = 56;
+const RECORD_START_SCALE_WORD = 60;
+const RECORD_END_SCALE_WORD = 72;
+const motionObjectRecordStruct = new StructTypeNode( {
+	...objectRecordMembers,
+	startPosition: 'vec3f',
+	moving: 'uint',
+	startQuaternion: 'vec4f',
+	endPosition: 'vec3f',
+	_alignment3: 'uint',
+	endQuaternion: 'vec4f',
+	startScale: 'mat3x3f',
+	endScale: 'mat3x3f',
 }, 'PathTracerObjectRecord' );
+
+// Splits an affine matrix into a position, a rotation and a scale matrix holding any shear, as Cycles'
+// "transform_decompose", so poses blend without the shrinking of interpolated matrices. A singular matrix has no
+// rotation of its own and takes "fallbackRotation", or none. Returns whether the matrix has its own rotation
+function decomposePose( matrix, target, fallbackRotation = null ) {
+
+	target.position.setFromMatrixPosition( matrix );
+	_linear.setFromMatrix4( matrix );
+
+	// singular relative to the axes' lengths, which bound the determinant, so small or thin but regular objects keep
+	// their rotation
+	const { quaternion } = target;
+	const linearElements = _linear.elements;
+	const xAxisLength = Math.hypot( linearElements[ 0 ], linearElements[ 1 ], linearElements[ 2 ] );
+	const yAxisLength = Math.hypot( linearElements[ 3 ], linearElements[ 4 ], linearElements[ 5 ] );
+	const zAxisLength = Math.hypot( linearElements[ 6 ], linearElements[ 7 ], linearElements[ 8 ] );
+	const largestDeterminant = xAxisLength * yAxisLength * zAxisLength;
+	const hasRotation = Math.abs( _linear.determinant() ) > 1e-12 * largestDeterminant;
+	if ( hasRotation ) {
+
+		// the rotation is the orthogonal polar factor, which averaging with its inverse transpose converges to. Scaling by
+		// the determinant converges in a few steps even for very uneven scales (Higham)
+		_rotation.copy( _linear );
+		for ( let iteration = 0; iteration < 32; iteration ++ ) {
+
+			_inverseTranspose.copy( _rotation ).invert().transpose();
+			const determinantScale = 1 / Math.cbrt( Math.abs( _rotation.determinant() ) );
+
+			let largestChange = 0;
+			const rotationElements = _rotation.elements;
+			for ( let i = 0; i < 9; i ++ ) {
+
+				const averaged = 0.5 * ( determinantScale * rotationElements[ i ] + _inverseTranspose.elements[ i ] / determinantScale );
+				largestChange = Math.max( largestChange, Math.abs( averaged - rotationElements[ i ] ) );
+				rotationElements[ i ] = averaged;
+
+			}
+
+			if ( largestChange < 1e-12 ) {
+
+				break;
+
+			}
+
+		}
+
+		// a mirrored pose keeps the mirroring in its scale
+		if ( _rotation.determinant() < 0 ) {
+
+			_rotation.multiplyScalar( - 1 );
+
+		}
+
+		// rounded to the precision the kernels store it in, so the bounds blend the same rotation
+		quaternion.setFromRotationMatrix( _rotationMatrix.setFromMatrix3( _rotation ) );
+		quaternion.set( Math.fround( quaternion.x ), Math.fround( quaternion.y ), Math.fround( quaternion.z ), Math.fround( quaternion.w ) );
+
+	} else if ( fallbackRotation !== null ) {
+
+		quaternion.copy( fallbackRotation );
+
+	} else {
+
+		quaternion.identity();
+
+	}
+
+	// the scale is taken against the rotation as the kernels rebuild it from the stored quaternion, so the pose
+	// reproduces the matrix
+	_rotation.setFromMatrix4( _rotationMatrix.makeRotationFromQuaternion( quaternion ) );
+	target.scale.copy( _rotation ).transpose().multiply( _linear );
+	return hasRotation;
+
+}
+
+// Decomposes the poses an object or the camera moves between. A singular end, like a scale growing from zero, takes the
+// other end's rotation so it doesn't turn. The end quaternion is stored on the start's side, so the kernels and the
+// bounds blend along the same arc whatever their precision
+function decomposeMotion( startMatrix, endMatrix, start, end ) {
+
+	const startHasRotation = decomposePose( startMatrix, start );
+	const endHasRotation = decomposePose( endMatrix, end );
+	if ( startHasRotation && ! endHasRotation ) {
+
+		decomposePose( endMatrix, end, start.quaternion );
+
+	} else if ( ! startHasRotation && endHasRotation ) {
+
+		decomposePose( startMatrix, start, end.quaternion );
+
+	}
+
+	const endQuaternion = end.quaternion;
+	if ( start.quaternion.dot( endQuaternion ) < 0 ) {
+
+		endQuaternion.set( - endQuaternion.x, - endQuaternion.y, - endQuaternion.z, - endQuaternion.w );
+
+	}
+
+}
+
+// Writes the world matrix at "time" between two poses into "target". This repeats the kernels' "blendPose" rather than
+// using "Quaternion.slerp" so the bounds blend exactly as the kernels do
+function getMotionMatrix( start, end, time, target ) {
+
+	const startQuaternion = start.quaternion;
+	const endQuaternion = end.quaternion;
+	const cosAngle = startQuaternion.dot( endQuaternion );
+	const isNearlyEqual = cosAngle > 0.9995;
+	let startWeight, endWeight;
+	if ( isNearlyEqual ) {
+
+		// nearly equal rotations blend linearly, where slerp would divide by almost zero
+		startWeight = 1 - time;
+		endWeight = time;
+
+	} else {
+
+		const angle = Math.acos( cosAngle );
+		startWeight = Math.sin( ( 1 - time ) * angle ) / Math.sin( angle );
+		endWeight = Math.sin( time * angle ) / Math.sin( angle );
+
+	}
+
+	_blendQuaternion.set(
+		startWeight * startQuaternion.x + endWeight * endQuaternion.x,
+		startWeight * startQuaternion.y + endWeight * endQuaternion.y,
+		startWeight * startQuaternion.z + endWeight * endQuaternion.z,
+		startWeight * startQuaternion.w + endWeight * endQuaternion.w,
+	);
+
+	if ( isNearlyEqual ) {
+
+		_blendQuaternion.normalize();
+
+	}
+
+	_blendRotation.setFromMatrix4( target.makeRotationFromQuaternion( _blendQuaternion ) );
+	for ( let i = 0; i < 9; i ++ ) {
+
+		_blendLinear.elements[ i ] = start.scale.elements[ i ] * ( 1 - time ) + end.scale.elements[ i ] * time;
+
+	}
+
+	_blendLinear.premultiply( _blendRotation );
+	_blendPosition.lerpVectors( start.position, end.position, time );
+	return target.setFromMatrix3( _blendLinear ).setPosition( _blendPosition );
+
+}
+
+// Returns the largest singular value of a 3x3 matrix: the root of the largest eigenvalue of the symmetric "m^T m",
+// solved in closed form with the trigonometric method for symmetric 3x3 matrices
+function getSpectralNorm( matrix ) {
+
+	const gramElements = _gram.copy( matrix ).transpose().multiply( matrix ).elements;
+	const xx = gramElements[ 0 ];
+	const xy = gramElements[ 1 ];
+	const xz = gramElements[ 2 ];
+	const yy = gramElements[ 4 ];
+	const yz = gramElements[ 5 ];
+	const zz = gramElements[ 8 ];
+
+	const mean = ( xx + yy + zz ) / 3;
+	const offDiagonalSquared = xy ** 2 + xz ** 2 + yz ** 2;
+	const diagonalSpreadSquared = ( xx - mean ) ** 2 + ( yy - mean ) ** 2 + ( zz - mean ) ** 2;
+	const spread = Math.sqrt( ( diagonalSpreadSquared + 2 * offDiagonalSquared ) / 6 );
+	if ( spread === 0 ) {
+
+		return Math.sqrt( Math.max( mean, 0 ) );
+
+	}
+
+	// the eigenvalues of ( gram - mean ) / spread are 2 cos( angle ), with cos( 3 angle ) its half determinant
+	const shiftedXX = ( xx - mean ) / spread;
+	const shiftedYY = ( yy - mean ) / spread;
+	const shiftedZZ = ( zz - mean ) / spread;
+	const scaledXY = xy / spread;
+	const scaledXZ = xz / spread;
+	const scaledYZ = yz / spread;
+	const determinant =
+		shiftedXX * ( shiftedYY * shiftedZZ - scaledYZ * scaledYZ ) -
+		scaledXY * ( scaledXY * shiftedZZ - scaledXZ * scaledYZ ) +
+		scaledXZ * ( scaledXY * scaledYZ - scaledXZ * shiftedYY );
+	const halfDeterminant = Math.min( Math.max( determinant / 2, - 1 ), 1 );
+	const largestEigenvalue = mean + 2 * spread * Math.cos( Math.acos( halfDeterminant ) / 3 );
+	return Math.sqrt( Math.max( largestEigenvalue, 0 ) );
+
+}
+
+// Returns what the top level bounds need to hold a moving object over the shutter: its world matrices at "steps" + 1
+// times, whose boxes hold the chords between them, and the margin per unit distance from the origin for how far the
+// arcs bulge from those chords. The bulge is at most 1 / ( 8 steps^2 ) times the most of ( R S p )'' = R'' S p + 2 R' S' p
+function getMotionBounds( start, end ) {
+
+	// the rotation's angular speed and acceleration bounds: slerp turns evenly, and the linear blend the kernels use for
+	// nearly equal rotations at most 4 tan( halfAngle / 2 ) and 16 tan^3( halfAngle / 2 )
+	const cosHalfAngle = Math.min( Math.abs( start.quaternion.dot( end.quaternion ) ), 1 );
+	const halfAngle = Math.acos( cosHalfAngle );
+	let angularSpeed = 2 * halfAngle;
+	let angularAcceleration = 0;
+	if ( cosHalfAngle > 0.999 ) {
+
+		const quarterAngleTangent = Math.tan( halfAngle / 2 );
+		angularSpeed = 4 * quarterAngleTangent;
+		angularAcceleration = 16 * quarterAngleTangent ** 3;
+
+	}
+
+	const steps = Math.min( Math.max( Math.ceil( 2 * halfAngle / MOTION_STEP_ANGLE ), 1 ), MAX_MOTION_STEPS );
+	const matrices = [];
+	for ( let i = 0; i <= steps; i ++ ) {
+
+		matrices.push( getMotionMatrix( start, end, i / steps, new Matrix4() ) );
+
+	}
+
+	// the scale blends linearly, so its norm is at most the larger end's
+	const largestScale = Math.max( getSpectralNorm( start.scale ), getSpectralNorm( end.scale ) );
+	for ( let i = 0; i < 9; i ++ ) {
+
+		_scaleChange.elements[ i ] = end.scale.elements[ i ] - start.scale.elements[ i ];
+
+	}
+
+	const rotationBulge = ( angularSpeed * angularSpeed + angularAcceleration ) * largestScale;
+	const rotationAndScaleBulge = 2 * angularSpeed * getSpectralNorm( _scaleChange );
+	const margin = ( rotationBulge + rotationAndScaleBulge ) / ( 8 * steps * steps );
+	return { matrices, margin };
+
+}
+
+// Grows "target" to hold "localBox" over the shutter: the box at each sampled time, plus the margin for the arcs between
+// them at its farthest corner from the origin
+export function expandByMotion( localBox, { matrices, margin }, target ) {
+
+	for ( let i = 0, l = matrices.length; i < l; i ++ ) {
+
+		target.union( _sampleBox.copy( localBox ).applyMatrix4( matrices[ i ] ) );
+
+	}
+
+	const { min, max } = localBox;
+	const farthestX = Math.max( Math.abs( min.x ), Math.abs( max.x ) );
+	const farthestY = Math.max( Math.abs( min.y ), Math.abs( max.y ) );
+	const farthestZ = Math.max( Math.abs( min.z ), Math.abs( max.z ) );
+	const farthestCornerDistance = Math.hypot( farthestX, farthestY, farthestZ );
+	return target.expandByScalar( margin * farthestCornerDistance );
+
+}
 
 // whether the object, its parents and its batched instance are visible, as three-mesh-bvh writes the record
 // TODO: this copies three-mesh-bvh's private check. Restructure so the visibility is shared with three-mesh-bvh
@@ -153,22 +445,81 @@ const volumeHitStruct = new StructTypeNode( {
 // Pathtracer-specific version of the BVHComputeData tht includes material mapping, property structs
 export class PathtracerBVHComputeData extends BVHComputeData {
 
+	/**
+	 * @param {Object} bvh
+	 * @param {Object} shadingModel
+	 * @param {Object} [options]
+	 * @param {Function|null} [options.getEndMatrix] - `( object, instanceId, target ) => boolean`, writes an object's world
+	 *   matrix at the end of the shutter into `target`, returning false when it doesn't move. `instanceId` is -1 for meshes
+	 *   that aren't instanced. The records only hold the poses objects move between when it's set.
+	 */
 	constructor( bvh, shadingModel, options = {} ) {
 
+		const { getEndMatrix = null, ...rest } = options;
 		super( bvh, {
 			attributes: {
 				position: 'vec3f',
 				normal: 'oct16',
 				tangent: 'oct16',
 			},
-			...options,
+			...rest,
 		} );
 
 		// the shading model owns the materials, the traversal reads them through the node context
 		this.shadingModel = shadingModel;
-		this.structs.objectRecord = objectRecordStruct;
+		this.structs.objectRecord = getEndMatrix ? motionObjectRecordStruct : objectRecordStruct;
 		this.bvhMap = new Map();
 		this.sharedIndexGeometries = new Set();
+
+		// the features the scene's objects add to the kernels, "MOTION" once one moves. The top level bounds of a moving
+		// object's clusters hold it over the shutter
+		this.getEndMatrix = getEndMatrix;
+		this.adjustPrimitiveBounds = getEndMatrix ? this._adjustClusterBounds.bind( this ) : null;
+		this.features = new MaterialFeatures();
+		this._hasMovingObjects = false;
+
+		// the motion of every object instance in the records being written, by object and instance index
+		this._motionCache = new Map();
+
+		// the camera's poses over the shutter, decomposed like the objects', which camera rays move between
+		this.cameraMotion = {
+			moving: uniform( 0, 'uint' ),
+			startPosition: uniform( new Vector3() ),
+			startQuaternion: uniform( new Vector4() ),
+			startScale: uniform( new Matrix3() ),
+			endPosition: uniform( new Vector3() ),
+			endQuaternion: uniform( new Vector4() ),
+			endScale: uniform( new Matrix3() ),
+			inverseStartLinear: uniform( new Matrix3() ),
+		};
+		this._cameraMoving = false;
+
+		// the camera's world matrices over the shutter and the margin for its arcs, as "getMotionBounds", while it moves
+		this.cameraMotionBounds = null;
+
+		// moves a ray the camera generated at its start pose to the camera's pose at "time"
+		const { cameraMotion } = this;
+		this.fns.moveCameraRay = wgslTagFn/* wgsl */`
+			fn moveCameraRay( ray: ptr<function, ${ rayStruct }>, time: f32 ) -> void {
+
+				if ( ${ cameraMotion.moving } != 0u ) {
+
+					let pose = ${ blendPoseFn }(
+						${ cameraMotion.startPosition }, ${ cameraMotion.startQuaternion }, ${ cameraMotion.startScale },
+						${ cameraMotion.endPosition }, ${ cameraMotion.endQuaternion }, ${ cameraMotion.endScale },
+						time
+					);
+
+					// into camera space by subtracting the start position first, which keeps precision far from the origin
+					let cameraOrigin = ${ cameraMotion.inverseStartLinear } * ( ray.origin - ${ cameraMotion.startPosition } );
+					let cameraDirection = ${ cameraMotion.inverseStartLinear } * ray.direction;
+					ray.origin = ( pose * vec4f( cameraOrigin, 1.0 ) ).xyz;
+					ray.direction = ( pose * vec4f( cameraDirection, 0.0 ) ).xyz;
+
+				}
+
+			}
+		`;
 
 	}
 
@@ -380,6 +731,54 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		const currentObjectIndex = uint().toVar( 'bvh_objectIndex' );
 		const scratchRayScalar = float( 1.0 ).toVar( 'bvh_rayScalar' );
 
+		// the object's record with its matrices at the path's time
+		fns.getObjectRecord = wgslTagFn/* wgsl */`
+			fn getObjectRecord( objectIndex: u32 ) -> ${ this.structs.objectRecord } {
+
+				var object = ${ storage.objects }[ objectIndex ];
+				if ( object.moving != 0u ) {
+
+					object.matrixWorld = ${ getMotionMatrixFn }( objectIndex, ${ traceTime } );
+					object.inverseMatrixWorld = ${ getAffineInverseFn }( object.matrixWorld );
+
+				}
+
+				return object;
+
+			}
+		`;
+
+		// the object's world to local matrix at the path's time, for the traversal
+		const getObjectInverseMatrix = wgslTagFn/* wgsl */`
+			fn getObjectInverseMatrix( objectIndex: u32 ) -> mat4x4f {
+
+				if ( ${ storage.objects }[ objectIndex ].moving == 0u ) {
+
+					return ${ storage.objects }[ objectIndex ].inverseMatrixWorld;
+
+				}
+
+				return ${ getAffineInverseFn }( ${ getMotionMatrixFn }( objectIndex, ${ traceTime } ) );
+
+			}
+		`;
+
+		// sets the path's time, which the kernels call before tracing its rays with the moving objects
+		fns.setTraceTime = wgslTagFn/* wgsl */`
+			fn setTraceTime( time: f32 ) -> void {
+
+				${ traceTime } = time;
+
+			}
+		`;
+
+		// the world to local matrix the traversal transforms rays with
+		const inverseMatrixWorld = selectFeature(
+			'MOTION',
+			wgslTagCode/* wgsl */`${ getObjectInverseMatrix }( objectIndex )`,
+			wgslTagCode/* wgsl */`${ storage.objects }[ objectIndex ].inverseMatrixWorld`,
+		);
+
 		// the world distance at which the ray enters the bounds, or - 1 when it misses them
 		const rayBoundsDistance = wgslTagFn/* wgsl */`
 			fn rayBoundsDistance( ray: ${ rayStruct }, bounds: ${ bvhNodeBoundsStruct } ) -> f32 {
@@ -459,7 +858,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 			transformShapeFn: wgslTagFn/* wgsl */`
 				fn transformRay( ray: ptr<function, ${ rayStruct }>, objectIndex: u32 ) -> bool {
 
-					let toLocal = ${ storage.objects }[ objectIndex ].inverseMatrixWorld;
+					let toLocal = ${ inverseMatrixWorld };
 					ray.origin = ( toLocal * vec4f( ray.origin, 1.0 ) ).xyz;
 					ray.direction = ( toLocal * vec4f( ray.direction, 0.0 ) ).xyz;
 
@@ -474,7 +873,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 			transformResultFn: wgslTagFn/* wgsl */`
 				fn transformResult( hit: ptr<function, ${ intersectionResultStruct }>, objectIndex: u32 ) -> void {
 
-					let toLocal = ${ storage.objects }[ objectIndex ].inverseMatrixWorld;
+					let toLocal = ${ inverseMatrixWorld };
 					hit.normal = normalize( ( transpose( toLocal ) * vec4f( hit.normal, 0.0 ) ).xyz );
 					hit.objectIndex = objectIndex;
 
@@ -701,6 +1100,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		// the material indices are written with the object records from the shading model's current materials.
 		// Call "updateMaterialIndices" after updating its materials
 		const { bvh } = this;
+		this._resetMotion();
 		await super.update();
 
 		// nothing was built when a later "update" or "dispose" cancelled this one
@@ -709,6 +1109,8 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 			return;
 
 		}
+
+		this._applyMotion();
 
 		// build the channel -> uv lookup now that the geometry struct (and its uv members) exist
 		this.updateUvSampleFunction();
@@ -724,9 +1126,60 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		// the first "update" writes them
 		if ( this.bvh !== null ) {
 
+			this._resetMotion();
 			super.updateTransforms();
+			this._applyMotion();
 
 		}
+
+	}
+
+	_resetMotion() {
+
+		this._hasMovingObjects = false;
+		this._motionCache.clear();
+
+	}
+
+	// applies the motion of the records just written: the "MOTION" feature, which the kernels need rebuilding for when it
+	// changes
+	_applyMotion() {
+
+		this.features.setUsed( 'MOTION', this._hasMovingObjects || this._cameraMoving );
+		this._motionCache.clear();
+
+	}
+
+	/**
+	 * Reads the camera's motion over the shutter, from where it is to its end matrix from "getEndMatrix", asked with
+	 * `instanceId` -1. Camera rays move between both poses at their path's time. Updates the "MOTION" feature.
+	 * @param {Object3D} camera
+	 */
+	updateCameraMotion( camera ) {
+
+		const { cameraMotion, getEndMatrix } = this;
+		const moving = getEndMatrix !== null && Boolean( getEndMatrix( camera, - 1, _endMatrix ) );
+		if ( moving ) {
+
+			decomposeMotion( camera.matrixWorld, _endMatrix, _cameraStart, _cameraEnd );
+			cameraMotion.startPosition.value.copy( _cameraStart.position );
+			cameraMotion.startQuaternion.value.copy( _cameraStart.quaternion );
+			cameraMotion.startScale.value.copy( _cameraStart.scale );
+			cameraMotion.inverseStartLinear.value.setFromMatrix4( camera.matrixWorld ).invert();
+			cameraMotion.endPosition.value.copy( _cameraEnd.position );
+			cameraMotion.endQuaternion.value.copy( _cameraEnd.quaternion );
+			cameraMotion.endScale.value.copy( _cameraEnd.scale );
+			this.cameraMotionBounds = getMotionBounds( _cameraStart, _cameraEnd );
+
+		} else {
+
+			this.cameraMotionBounds = null;
+
+		}
+
+		cameraMotion.moving.value = moving ? 1 : 0;
+		this._cameraMoving = moving;
+		this.features.setUsed( 'MOTION', this._hasMovingObjects || moving );
 
 	}
 
@@ -771,7 +1224,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		const records = this.storage.objects.proxyNode.value.array;
 		return {
 			...super._getObjectInfoAt( objectIndex ),
-			visible: records[ objectIndex * objectRecordStruct.getLength() + RECORD_VISIBLE_WORD ] !== 0,
+			visible: records[ objectIndex * this.structs.objectRecord.getLength() + RECORD_VISIBLE_WORD ] !== 0,
 		};
 
 	}
@@ -785,7 +1238,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		const indices = storage.geometry.proxyNode.value.array;
 		const attributes = new Float32Array( indices.buffer, indices.byteOffset, indices.length );
 		const records = storage.objects.proxyNode.value.array;
-		_recordMatrix.fromArray( new Float32Array( records.buffer, records.byteOffset, records.length ), objectIndex * objectRecordStruct.getLength() );
+		_recordMatrix.fromArray( new Float32Array( records.buffer, records.byteOffset, records.length ), objectIndex * this.structs.objectRecord.getLength() );
 
 		// the position of the first vertex in the packed attributes
 		const { stride, members } = attributeLayout;
@@ -810,7 +1263,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		const { shadingModel } = this;
 		const { object, instanceId } = info;
 
-		const recordOffset = writeOffset * objectRecordStruct.getLength();
+		const recordOffset = writeOffset * this.structs.objectRecord.getLength();
 		const recordBufferU32 = new Uint32Array( targetBuffer );
 
 		// hide the object when there is no material, and show it again once there is
@@ -849,7 +1302,112 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 		// whether shadow rays see the object
 		const recordBufferU32 = new Uint32Array( targetBuffer );
-		recordBufferU32[ writeOffset * objectRecordStruct.getLength() + RECORD_VISIBLE_TO_SHADOW_RAYS_WORD ] = info.object.visibleToShadowRays === false ? 0 : 1;
+		recordBufferU32[ writeOffset * this.structs.objectRecord.getLength() + RECORD_VISIBLE_TO_SHADOW_RAYS_WORD ] = info.object.visibleToShadowRays === false ? 0 : 1;
+
+		if ( this.getEndMatrix ) {
+
+			this.writeMotionData( info, premultiplyMatrix, writeOffset, targetBuffer );
+
+		}
+
+	}
+
+	// writes the poses the object moves between
+	writeMotionData( info, premultiplyMatrix, writeOffset, targetBuffer ) {
+
+		const recordOffset = writeOffset * this.structs.objectRecord.getLength();
+		const recordBufferF32 = new Float32Array( targetBuffer );
+		const recordBufferU32 = new Uint32Array( targetBuffer );
+
+		const motion = this._getMotion( info.object, info.instanceId, premultiplyMatrix );
+		if ( motion === null ) {
+
+			recordBufferU32[ recordOffset + RECORD_MOVING_WORD ] = 0;
+			return;
+
+		}
+
+		const { start, end } = motion;
+		recordBufferU32[ recordOffset + RECORD_MOVING_WORD ] = 1;
+		start.position.toArray( recordBufferF32, recordOffset + RECORD_START_POSITION_WORD );
+		start.quaternion.toArray( recordBufferF32, recordOffset + RECORD_START_QUATERNION_WORD );
+		end.position.toArray( recordBufferF32, recordOffset + RECORD_END_POSITION_WORD );
+		end.quaternion.toArray( recordBufferF32, recordOffset + RECORD_END_QUATERNION_WORD );
+
+		// mat3x3f columns are padded to four words
+		for ( let column = 0; column < 3; column ++ ) {
+
+			for ( let row = 0; row < 3; row ++ ) {
+
+				recordBufferF32[ recordOffset + RECORD_START_SCALE_WORD + column * 4 + row ] = start.scale.elements[ column * 3 + row ];
+				recordBufferF32[ recordOffset + RECORD_END_SCALE_WORD + column * 4 + row ] = end.scale.elements[ column * 3 + row ];
+
+			}
+
+		}
+
+		this._hasMovingObjects = true;
+
+	}
+
+	// Returns the poses an object instance moves between in the bvh frame "inverseMatrixWorld" maps into, with its top
+	// level bounds, or null when it doesn't move. Computed once per instance for the bounds and records being written
+	_getMotion( object, instanceId, inverseMatrixWorld ) {
+
+		let motions = this._motionCache.get( object );
+		if ( ! motions ) {
+
+			motions = [];
+			this._motionCache.set( object, motions );
+
+		}
+
+		if ( motions[ instanceId ] !== undefined ) {
+
+			return motions[ instanceId ];
+
+		}
+
+		// the instance index for instanced and batched meshes, whose end matrix includes the instance's
+		const isInstance = object.isInstancedMesh || object.isBatchedMesh;
+		let motion = null;
+		if ( this.getEndMatrix( object, isInstance ? instanceId : - 1, _endMatrix ) ) {
+
+			if ( isInstance ) {
+
+				object.getMatrixAt( instanceId, _startMatrix );
+				_startMatrix.premultiply( object.matrixWorld );
+
+			} else {
+
+				_startMatrix.copy( object.matrixWorld );
+
+			}
+
+			const start = { position: new Vector3(), quaternion: new Quaternion(), scale: new Matrix3() };
+			const end = { position: new Vector3(), quaternion: new Quaternion(), scale: new Matrix3() };
+			decomposeMotion( _startMatrix.premultiply( inverseMatrixWorld ), _endMatrix.premultiply( inverseMatrixWorld ), start, end );
+			motion = { start, end, ...getMotionBounds( start, end ) };
+
+		}
+
+		motions[ instanceId ] = motion;
+		return motion;
+
+	}
+
+	// grows a moving object's cluster bounds to hold it over the shutter: the cluster at each sampled time, plus the
+	// margin for the arcs between them at the cluster's farthest corner from the object's origin
+	_adjustClusterBounds( object, instanceId, localBox, inverseMatrixWorld, target ) {
+
+		const motion = this._getMotion( object, instanceId, inverseMatrixWorld );
+		if ( motion === null ) {
+
+			return;
+
+		}
+
+		expandByMotion( localBox, motion, target );
 
 	}
 

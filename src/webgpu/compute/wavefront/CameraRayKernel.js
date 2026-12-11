@@ -4,10 +4,11 @@ import { ComputeKernel } from '../ComputeKernel.js';
 import { createSampleCountTarget } from '../targets.js';
 import { uniform, storage, textureStore, globalId } from 'three/tsl';
 import { contextProxyFn, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
-import { rngInit, rand1, rand2, RNG_INDEX_RAY_JITTER, RNG_INDEX_DISPERSION_WAVELENGTH } from '../../nodes/random.wgsl.js';
+import { rngInit, rand1, rand2, RNG_INDEX_RAY_JITTER, RNG_INDEX_DISPERSION_WAVELENGTH, RNG_INDEX_MOTION_TIME } from '../../nodes/random.wgsl.js';
 import { rayDataStruct, pixelQueueInfoStruct, NO_PIXEL } from './structs.js';
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
+import { ifFeature } from '../../nodes/features.js';
 
 // queue entries a free slot tries before waiting for the next round
 const PIXEL_QUEUE_POP_ATTEMPTS = 4;
@@ -34,6 +35,7 @@ export class CameraRayKernel extends ComputeKernel {
 		};
 
 		const getCameraRayFn = contextProxyFn( 'bvhData.fns.getCameraRay' );
+		const moveCameraRayFn = contextProxyFn( 'bvhData.fns.moveCameraRay' );
 
 		const fn = wgslTagFn/* wgsl */`
 
@@ -75,6 +77,7 @@ export class CameraRayKernel extends ComputeKernel {
 				var samples = 0u;
 				var ray: ${ rayStruct };
 				var hasPixel = false;
+				${ ifFeature( 'MOTION' )/* wgsl */`var time = 0.0;` }
 				for ( var attempt = 0u; attempt < ${ PIXEL_QUEUE_POP_ATTEMPTS }u; attempt ++ ) {
 
 					var queueIndex = atomicAdd( &${ params.pixelQueueInfo }[ 0 ].frontCursor, 1u );
@@ -105,6 +108,9 @@ export class CameraRayKernel extends ComputeKernel {
 
 					${ rngInit }( globalSeed, indexUV, samples, 0 );
 
+					// the path's time over the shutter, drawn before the camera ray so a moving camera can use it
+					${ ifFeature( 'MOTION' )/* wgsl */`time = ${ rand1 }( ${ RNG_INDEX_MOTION_TIME } );` }
+
 					if ( ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray ) ) {
 
 						hasPixel = true;
@@ -134,6 +140,9 @@ export class CameraRayKernel extends ComputeKernel {
 
 				}
 
+				// the camera generates rays at its start pose, moved to where it is at the path's time
+				${ ifFeature( 'MOTION' )/* wgsl */`${ moveCameraRayFn }( &ray, time );` }
+
 				ray.direction = normalize( ray.direction );
 
 				rayDataStorage[ index ].origin = ray.origin;
@@ -154,6 +163,7 @@ export class CameraRayKernel extends ComputeKernel {
 				rayDataStorage[ index ].maxDist = ray.maxDist;
 				rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 				rayDataStorage[ index ].dispersionWavelength = - ${ sampleDispersionWavelengthFunc }( ${ rand1 }( ${ RNG_INDEX_DISPERSION_WAVELENGTH } ) );
+				${ ifFeature( 'MOTION' )/* wgsl */`rayDataStorage[ index ].time = time;` }
 				rayDataStorage[ index ].auxAlbedo = 0u;
 				rayDataStorage[ index ].auxNormal = 0u;
 				rayDataStorage[ index ].subsurfaceBounces = 0u;

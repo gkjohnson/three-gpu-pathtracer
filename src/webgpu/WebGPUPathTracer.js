@@ -12,7 +12,7 @@ import { EquirectBackgroundInfo } from './EquirectBackgroundInfo.js';
 import { CubeToEquirectGenerator } from '../utils/CubeToEquirectGenerator.js';
 import { toHalfFloatArray } from '../utils/TextureUtils.js';
 import { FrameWatchdog } from '../utils/FrameWatchdog.js';
-import { PathtracerBVHComputeData, getSharedIndexGeometries } from './nodes/PathtracerBVHComputeData.js';
+import { PathtracerBVHComputeData, getSharedIndexGeometries, expandByMotion } from './nodes/PathtracerBVHComputeData.js';
 import { AtlasDebugMaterial } from './materials/debug/AtlasDebugMaterial.js';
 import { SampleDensityMaterial } from './materials/debug/SampleDensityMaterial.js';
 import { AuxDebugMaterial } from './materials/debug/AuxDebugMaterial.js';
@@ -22,7 +22,7 @@ import { GLTFShadingModel } from './shadingModels/GLTFShadingModel.js';
 import { expandByNearPlane } from './shims/nearPlaneBounds.js';
 import { TRANSMISSIVE_BACKGROUND_OVERLAY, RANDOM_SOBOL } from './constants.js';
 import { createOutputTarget } from './compute/targets.js';
-/** @import { Camera, Scene, Texture, WebGPURenderer } from 'three/webgpu' */
+/** @import { Camera, Object3D, Scene, Texture, WebGPURenderer } from 'three/webgpu' */
 /** @import { AtlasTexture } from './AtlasTexture.js' */
 /** @import { OIDNDenoiser } from './denoise/OIDNDenoiser.js' */
 /** @import { FSRUpscaler } from './upscale/FSRUpscaler.js' */
@@ -44,6 +44,8 @@ const _resolution = new Vector2();
 const _color = new Color();
 const _originBounds = /* @__PURE__ */ new Box3();
 const _originToWorld = /* @__PURE__ */ new Matrix4();
+const _localBounds = /* @__PURE__ */ new Box3();
+const _localBoundsMatrix = /* @__PURE__ */ new Matrix4();
 const _rotationMatrix = /* @__PURE__ */ new Matrix4();
 const _outputRegion = /* @__PURE__ */ new Box3();
 const _drawingBufferSize = /* @__PURE__ */ new Vector2();
@@ -876,6 +878,49 @@ export class WebGPUPathTracer extends EventDispatcher {
 		 */
 		this.pause = false;
 
+		/**
+		 * Writes an object's world matrix at `time` into `target`, including the instance matrix of an instanced or
+		 * batched mesh, and returns whether the object moves. `instanceId` is the instance index, or -1 for a mesh
+		 * that isn't instanced. Objects move from where they are when the scene is set or the transforms are updated,
+		 * at {@link WebGPUPathTracer#startTime}, to their matrix at {@link WebGPUPathTracer#endTime}, each path at its
+		 * own time in between. Set it before {@link WebGPUPathTracer#setScene}.
+		 *
+		 * The camera is asked too, with `instanceId` -1, when it's set or updated with {@link WebGPUPathTracer#updateCamera},
+		 * and moves the same way. Material graphs read the camera at its start pose.
+		 *
+		 * Positions and scales blend linearly between both matrices and rotations along the shorter arc, so an object
+		 * turning about an axis away from its origin, or by half a turn or more, moves along a chord rather than its
+		 * arc. Lights don't move yet.
+		 * @type {?function( Object3D, number, number, Matrix4 ): boolean}
+		 * @default null
+		 */
+		this.getMatrixAtTime = null;
+
+		/**
+		 * The time the shutter opens, which the scene is at as it's set.
+		 * @type {number}
+		 * @default 0
+		 */
+		this.startTime = 0;
+
+		/**
+		 * The time the shutter closes, which {@link WebGPUPathTracer#getMatrixAtTime} is called with. Call
+		 * {@link WebGPUPathTracer#updateTransforms} and {@link WebGPUPathTracer#updateCamera} after changing it.
+		 * @type {number}
+		 * @default 1
+		 */
+		this.endTime = 1;
+
+		// the end matrices the object records are written with
+		this._getEndMatrix = ( object, instanceId, target ) => {
+
+			return this.getMatrixAtTime !== null && Boolean( this.getMatrixAtTime( object, instanceId, this.endTime, target ) );
+
+		};
+
+		this._warnedMotionCallback = false;
+		this._hasScene = false;
+
 		this.filterGlossyFactor = 1;
 		this._clampDirect = 0;
 		this._clampIndirect = 10;
@@ -1182,7 +1227,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		// Build TLAS and compute functions
 		const { _shadingModel: shadingModel } = this;
-		const bvhData = new PathtracerBVHComputeData( scene, shadingModel );
+		const bvhData = new PathtracerBVHComputeData( scene, shadingModel, {
+			getEndMatrix: this.getMatrixAtTime !== null ? this._getEndMatrix : null,
+		} );
 		await bvhData.update();
 
 		if ( signal.aborted ) {
@@ -1207,6 +1254,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this.scene = scene;
 		this._bvhData = bvhData;
+		this._hasScene = true;
 		this._pathTracer.setBVHData( bvhData );
 		this._updateEmissiveTriangles();
 		this.setCamera( camera );
@@ -1326,6 +1374,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._bvhData.fns.getCameraRay = this._cameraRayFnHandle.fn;
 		this._cameraRayFnHandle.update();
+		this._bvhData.updateCameraMotion( camera );
 		this._updateCameraUniforms();
 		this._updateCameraInVolume();
 		this._pathTracer.rebuild();
@@ -1356,27 +1405,45 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
-	 * Re-reads the world matrices from the scene. Call after moving any object.
+	 * Re-reads the world matrices from the scene, and the end matrices from {@link WebGPUPathTracer#getMatrixAtTime}.
+	 * Call after moving any object.
 	 * @note Changing geometry requires {@link WebGPUPathTracer#setScene} instead, since the BVH
 	 *   must be rebuilt.
 	 */
 	updateTransforms() {
 
+		this._checkMotionCallback();
+		const { features } = this._bvhData;
+		const wasMoving = features.isUsed( 'MOTION' );
 		this.scene.updateMatrixWorld( true );
 		this._bvhData.updateTransforms();
 		this._updateEmissiveTriangles();
 		this._updateCameraInVolume();
 		this.reset();
 
+		// objects started or stopped moving
+		if ( features.isUsed( 'MOTION' ) !== wasMoving ) {
+
+			this._pathTracer.rebuild();
+
+		}
+
 	}
 
 	/**
-	 * Re-reads the camera transform and projection. Call after moving the camera.
+	 * Re-reads the camera transform and projection, and its end matrix from {@link WebGPUPathTracer#getMatrixAtTime}.
+	 * Call after moving the camera.
 	 */
 	updateCamera() {
 
-		const { _cameraRayFnHandle, _pathTracer } = this;
-		if ( _cameraRayFnHandle.update() ) {
+		this._checkMotionCallback();
+		const { _cameraRayFnHandle, _pathTracer, _bvhData, camera } = this;
+		const wasMoving = _bvhData.features.isUsed( 'MOTION' );
+		const needsRebuild = _cameraRayFnHandle.update();
+		_bvhData.updateCameraMotion( camera );
+
+		// the kernels need the path's time once the camera moves, even with no object moving
+		if ( needsRebuild || _bvhData.features.isUsed( 'MOTION' ) !== wasMoving ) {
 
 			_pathTracer.rebuild();
 
@@ -1385,6 +1452,19 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._updateCameraUniforms();
 		this._updateCameraInVolume();
 		this.reset();
+
+	}
+
+	// the object records only make room for the end poses when "getMatrixAtTime" is set as the scene is built. The
+	// placeholder before the first "setScene" has no records yet
+	_checkMotionCallback() {
+
+		if ( this._hasScene && this.getMatrixAtTime !== null && this._bvhData.getEndMatrix === null && ! this._warnedMotionCallback ) {
+
+			console.warn( 'WebGPUPathTracer: Call "setScene" after setting "getMatrixAtTime" for objects and the camera to move.' );
+			this._warnedMotionCallback = true;
+
+		}
 
 	}
 
@@ -1419,6 +1499,17 @@ export class WebGPUPathTracer extends EventDispatcher {
 		if ( hasOriginBounds ) {
 
 			_cameraRayFnHandle.getRayOriginBounds( _originBounds.makeEmpty(), _originToWorld );
+
+			// a moving camera's rays start anywhere along its arc: the bounds over the shutter like a moving object's, in
+			// world space
+			if ( _bvhData.cameraMotionBounds !== null ) {
+
+				_localBoundsMatrix.copy( this.camera.matrixWorld ).invert().multiply( _originToWorld );
+				_localBounds.copy( _originBounds ).applyMatrix4( _localBoundsMatrix );
+				expandByMotion( _localBounds, _bvhData.cameraMotionBounds, _originBounds.makeEmpty() );
+				_originToWorld.identity();
+
+			}
 
 		}
 

@@ -1,7 +1,7 @@
 import { StorageBufferAttribute } from 'three/webgpu';
 import { uniform, storage, globalId } from 'three/tsl';
 import { ComputeKernel } from '../ComputeKernel.js';
-import { wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { wgslTagFn, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { rngInit, rand2, RNG_INDEX_MEDIUM_DISTANCE } from '../../nodes/random.wgsl.js';
 import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sampleFogDistanceFn } from '../../nodes/medium.wgsl.js';
 import { rayDataStruct, traceQueuedRayStruct, RAY_QUEUE_LENGTH } from './structs.js';
@@ -28,6 +28,8 @@ export class CameraMediumKernel extends ComputeKernel {
 			globalId: globalId,
 		};
 
+		const setTraceTimeFn = contextProxyFn( 'bvhData.fns.setTraceTime' );
+
 		const fn = wgslTagFn/* wgsl */`
 
 			fn compute( globalSeed: u32, rayCount: u32, cameraInVolume: u32, globalId: vec3u ) -> void {
@@ -51,6 +53,8 @@ export class CameraMediumKernel extends ComputeKernel {
 					return;
 
 				}
+
+				${ ifFeature( 'MOTION' )/* wgsl */`${ setTraceTimeFn }( input.time );` }
 
 				// the medium the camera ray starts in
 				var cameraStack = ${ getEmptyMediumStackFn }();
@@ -78,6 +82,7 @@ export class CameraMediumKernel extends ComputeKernel {
 				rayQueue[ rayIndex ].pixelIndex = input.pixelIndex;
 				rayQueue[ rayIndex ].rngIndex = 0u;
 				rayQueue[ rayIndex ].sampleIndex = input.sampleIndex;
+				${ ifFeature( 'MOTION' )/* wgsl */`rayQueue[ rayIndex ].time = input.time;` }
 				rayQueue[ rayIndex ].maxDist = select( input.maxDist, select( scatterDist, min( input.maxDist, scatterDist ), input.maxDist > 0.0 ), scatterDist > 0.0 );
 				rayDataStorage[ index ].rayIntersectionIndex = i32( rayIndex );
 

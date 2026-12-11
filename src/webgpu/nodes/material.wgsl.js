@@ -24,6 +24,7 @@ import {
 import { constants, hitRecordStruct, surfaceRecordStruct, transmissionFresnelStruct } from './structs.wgsl.js';
 import { wgslTagFn, contextProxy, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { ifFeature } from './features.js';
+import { getObjectRecordAt } from './motion.wgsl.js';
 
 const evaluateMaterialGraph = /* @__PURE__ */ contextProxyFn( 'shadingModel.materialGraphs.evaluateFn' );
 
@@ -197,7 +198,7 @@ export const getSurfaceRecordFunc = ( {
 			// "Bump Mapping Unparametrized Surfaces on the GPU" by Morten S. Mikkelsen, as in three.js, with the
 			// triangle's edges in place of the screen-space derivatives
 			// https://mmikk.github.io/papers3d/mm_sfgrad_bump.pdf
-			let objectInfo = ${ objectsStorage }[ hit.objectIndex ];
+			let objectInfo = ${ getObjectRecordAt( 'hit.objectIndex', objectsStorage ) };
 			let a0 = ${ getVertex }( hit.indices.x, objectInfo.attributesOffset );
 			let a1 = ${ getVertex }( hit.indices.y, objectInfo.attributesOffset );
 			let a2 = ${ getVertex }( hit.indices.z, objectInfo.attributesOffset );
@@ -849,8 +850,9 @@ export const getHitEmissionFunc = wgslTagFn/* wgsl */ `
 				hit.indices = indices;
 
 				var vertexData = ${ sampleTrianglePoint }( barycoord, indices, attributesOffset );
-				let matrixWorld = ${ objectsStorage }[ objectIndex ].matrixWorld;
-				vertexData.normal = normalize( transpose( ${ objectsStorage }[ objectIndex ].inverseMatrixWorld ) * vec4f( vertexData.normal.xyz, 0.0 ) );
+				let objectInfo = ${ getObjectRecordAt( 'objectIndex', objectsStorage ) };
+				let matrixWorld = objectInfo.matrixWorld;
+				vertexData.normal = normalize( transpose( objectInfo.inverseMatrixWorld ) * vec4f( vertexData.normal.xyz, 0.0 ) );
 				vertexData.tangent = vec4f( ( matrixWorld * vec4f( vertexData.tangent.xyz, 0.0 ) ).xyz, vertexData.tangent.w );
 				vertexData.position = ( matrixWorld * vec4f( vertexData.position, 1.0 ) ).xyz;
 
