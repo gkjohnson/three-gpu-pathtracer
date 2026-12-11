@@ -14,6 +14,7 @@ import { scatterRecordStruct } from '../../nodes/structs.wgsl.js';
 import { isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
 import { ifFeature } from '../../nodes/features.js';
+import { getObjectRecordAt } from '../../nodes/motion.wgsl.js';
 
 // Pure material evaluation: live slots evaluate the vertex staged by LogicKernel, a surface or a scatter event in
 // fog, sample the next direction, and enqueue the next bounce ray plus the NEE shadow ray toward the light
@@ -49,6 +50,7 @@ export class MaterialKernel extends ComputeKernel {
 		const isMatteFn = contextProxyFn( 'shadingModel.fns.isMatte' );
 		const materialsStorage = contextProxy( 'shadingModel.storage.materials' );
 		const objectsStorage = contextProxy( 'bvhData.storage.objects' );
+		const setTraceTimeFn = contextProxyFn( 'bvhData.fns.setTraceTime' );
 
 		// Queues the NEE shadow ray toward the light LogicKernel selected, from the hit point and its normal ( zero in
 		// fog ), starting in the given media, and returns its index in the queue. A whole struct is written to the
@@ -67,6 +69,7 @@ export class MaterialKernel extends ComputeKernel {
 				queuedRay.rngIndex = input.hit.bounce + input.alphaDepth + input.subsurfaceBounces;
 				queuedRay.sampleIndex = input.sampleIndex;
 				queuedRay.mediumDepth = ${ getShadowMediumDepthFn }( stack, queuedRay.maxDist );
+				${ ifFeature( 'MOTION' )/* wgsl */`queuedRay.time = input.time;` }
 
 				let shadowIndex = atomicAdd( &${ params.queueCounters }[ ${ SHADOW_RAY_QUEUE_LENGTH }u ], 1u );
 				${ params.shadowRayQueue }[ shadowIndex ] = queuedRay;
@@ -96,6 +99,7 @@ export class MaterialKernel extends ComputeKernel {
 				queuedRay.pixelIndex = input.pixelIndex;
 				queuedRay.rngIndex = rngIndex;
 				queuedRay.sampleIndex = input.sampleIndex;
+				${ ifFeature( 'MOTION' )/* wgsl */`queuedRay.time = input.time;` }
 				queuedRay.maxDist = select( maxDist, select( scatterDist, min( maxDist, scatterDist ), maxDist > 0.0 ), scatterDist > 0.0 );
 
 				let rayIndex = atomicAdd( &${ params.queueCounters }[ ${ RAY_QUEUE_LENGTH }u ], 1u );
@@ -143,6 +147,7 @@ export class MaterialKernel extends ComputeKernel {
 					// CameraRayKernel starts new paths in the free slots
 					let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
 					${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth + input.subsurfaceBounces );
+					${ ifFeature( 'MOTION' )/* wgsl */`${ setTraceTimeFn }( input.time );` }
 
 					// the medium the path is in, which the bsdf sample may enter or exit
 					var medium = input.medium;
@@ -182,7 +187,7 @@ export class MaterialKernel extends ComputeKernel {
 						} else
 					` } {
 
-						let objectInfo = ${ objectsStorage }[ u32( input.hit.objectIndex ) ];
+						let objectInfo = ${ getObjectRecordAt( 'u32( input.hit.objectIndex )', objectsStorage ) };
 						let materialInfo = ${ materialsStorage }[ objectInfo.materialIndex ];
 
 						var vertexData = ${ sampleTrianglePointFn }( input.hit.barycoord, input.hit.indices, objectInfo.attributesOffset );

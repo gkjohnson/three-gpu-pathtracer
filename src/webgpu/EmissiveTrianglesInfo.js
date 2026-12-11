@@ -1,11 +1,13 @@
 import { texture, uniform } from 'three/tsl';
 import { Box3, RGBAFormat, RGIntegerFormat, RGBAIntegerFormat, FloatType, UnsignedIntType } from 'three/webgpu';
-import { wgslTagFn, contextProxy, contextProxyFn } from 'three-mesh-bvh/webgpu';
+import { wgslTagFn, wgslTagCode, contextProxy, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { LightTreeBVH } from './LightTreeBVH.js';
 import { LinearDataTexture } from './LinearDataTexture.js';
 import { lightRecordStruct, lightTreeNodeStruct, emissiveTriangleStruct } from './nodes/structs.wgsl.js';
 import { EMISSIVE_TRIANGLE_LIGHT_TYPE, writeLightPointFn } from './nodes/lights.wgsl.js';
 import { linearTextureLoadFn, linearTextureLoadUintFn } from './nodes/utils.wgsl.js';
+import { getObjectRecordAt } from './nodes/motion.wgsl.js';
+import { ifFeature, selectFeature } from './nodes/features.js';
 
 // avoids dividing by zero at the center of a light tree node with no size
 const MIN_DISTANCE_SQ = 1e-20;
@@ -133,6 +135,24 @@ export class EmissiveTrianglesInfo {
 		const getVertexPosition = contextProxyFn( 'bvhData.fns.getVertexPosition' );
 		const getHitEmission = contextProxyFn( 'shadingModel.fns.getHitEmission' );
 		const getHitOpacity = contextProxyFn( 'shadingModel.fns.getHitOpacity' );
+
+		// The triangle's area where it is at the path's time, which points are picked uniformly over. The stored area is
+		// at the start pose, which a moving object's scale or shear changes
+		const getMovingTriangleAreaFn = wgslTagFn/* wgsl */`
+			fn getMovingTriangleArea( objectIndex: u32, triangleIndex: u32 ) -> f32 {
+
+				let objectInfo = ${ getObjectRecordAt( 'objectIndex', objectsStorage ) };
+				let indices = ${ getTriangleIndices }( triangleIndex, objectInfo.indexOffset );
+				let a = ${ getVertexPosition }( indices.x, objectInfo.attributesOffset );
+				let b = ${ getVertexPosition }( indices.y, objectInfo.attributesOffset );
+				let c = ${ getVertexPosition }( indices.z, objectInfo.attributesOffset );
+				let toWorld = mat3x3f( objectInfo.matrixWorld[ 0 ].xyz, objectInfo.matrixWorld[ 1 ].xyz, objectInfo.matrixWorld[ 2 ].xyz );
+				return 0.5 * length( cross( toWorld * ( b - a ), toWorld * ( c - a ) ) );
+
+			}
+		`;
+		const movingAreaCode = ifFeature( 'MOTION' )/* wgsl */`let area = ${ getMovingTriangleAreaFn }( triangle.objectIndex, triangle.triangleIndex );`;
+		const triangleArea = selectFeature( 'MOTION', wgslTagCode/* wgsl */`area`, wgslTagCode/* wgsl */`triangle.area` );
 
 		const readLightTreeNodeFn = wgslTagFn/* wgsl */`
 			fn readLightTreeNode( nodeIndex: u32 ) -> ${ lightTreeNodeStruct } {
@@ -284,7 +304,9 @@ export class EmissiveTrianglesInfo {
 
 				// get the triangle of the leaf
 				let triangle = ${ readEmissiveTriangleFn }( node.emissiveTriangleIndex );
-				let objectInfo = ${ objectsStorage }[ triangle.objectIndex ];
+				${ movingAreaCode }
+				// the triangle where it is at the path's time. The tree and the areas keep the start pose
+				let objectInfo = ${ getObjectRecordAt( 'triangle.objectIndex', objectsStorage ) };
 				let indices = ${ getTriangleIndices }( triangle.triangleIndex, objectInfo.indexOffset );
 				let a = ${ getVertexPosition }( indices.x, objectInfo.attributesOffset );
 				let b = ${ getVertexPosition }( indices.y, objectInfo.attributesOffset );
@@ -307,7 +329,7 @@ export class EmissiveTrianglesInfo {
 				let emission = opacity * ${ getHitEmission }(
 					triangle.objectIndex, indices, barycoord, side, triangleNormal * side, toPosition * inverseSqrt( distSq ),
 				);
-				if ( triangle.area <= 0.0 || distSq <= 0.0 || cosLight == 0.0 || all( emission == vec3f( 0.0 ) ) ) {
+				if ( ${ triangleArea } <= 0.0 || distSq <= 0.0 || cosLight == 0.0 || all( emission == vec3f( 0.0 ) ) ) {
 
 					return lightRec;
 
@@ -318,7 +340,7 @@ export class EmissiveTrianglesInfo {
 				lightRec.lightType = ${ EMISSIVE_TRIANGLE_LIGHT_TYPE };
 
 				// convert the pdf from the triangle's area to solid angle
-				lightRec.pdf = trianglePdf / triangle.area * distSq / abs( cosLight );
+				lightRec.pdf = trianglePdf / ${ triangleArea } * distSq / abs( cosLight );
 				return lightRec;
 
 			}
@@ -342,10 +364,11 @@ export class EmissiveTrianglesInfo {
 				}
 
 				let triangle = ${ readEmissiveTriangleFn }( u32( emissiveTriangleIndex ) );
+				${ movingAreaCode }
 				let toPosition = position - lightPoint;
 				let distSq = dot( toPosition, toPosition );
 				let cosLight = abs( dot( triangleNormal, toPosition ) ) * inverseSqrt( distSq );
-				if ( triangle.area <= 0.0 || distSq <= 0.0 || cosLight <= 0.0 ) {
+				if ( ${ triangleArea } <= 0.0 || distSq <= 0.0 || cosLight <= 0.0 ) {
 
 					return 0.0;
 
@@ -380,7 +403,7 @@ export class EmissiveTrianglesInfo {
 				}
 
 				// convert the pdf from the triangle's area to solid angle
-				return trianglePdf / triangle.area * distSq / cosLight;
+				return trianglePdf / ${ triangleArea } * distSq / cosLight;
 
 			}
 		`;

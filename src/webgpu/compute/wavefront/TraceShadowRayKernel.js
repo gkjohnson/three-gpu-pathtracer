@@ -1,10 +1,11 @@
 import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { storage, uniform, globalId } from 'three/tsl';
-import { contextProxy, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { contextProxy, contextProxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { rngInit } from '../../nodes/random.wgsl.js';
 import { getShadowTransmittanceFn } from '../../nodes/medium.wgsl.js';
 import { traceQueuedRayStruct, shadowTraceResultStruct, SHADOW_RAY_QUEUE_LENGTH } from './structs.js';
+import { ifFeature } from '../../nodes/features.js';
 
 // Pure BVH traversal over the queued shadow rays. Uses an any-hit traversal without face culling that
 // passes partially transparent surfaces and fog volume boundaries, accumulating the light they block.
@@ -24,6 +25,7 @@ export class TraceShadowRayKernel extends ComputeKernel {
 
 		const raycastOutput = contextProxy( 'bvhData.fns.raycastFirstHit.outputType' );
 		const raycastShadowFn = contextProxy( 'bvhData.fns.raycastShadow' );
+		const setTraceTimeFn = contextProxyFn( 'bvhData.fns.setTraceTime' );
 
 		const fn = wgslTagFn /* wgsl */`
 
@@ -44,6 +46,7 @@ export class TraceShadowRayKernel extends ComputeKernel {
 				let queuedRay = ${ params.shadowRayQueue }[ index ];
 				let indexUV = vec2u( queuedRay.pixelIndex >> 16, queuedRay.pixelIndex & 0xFFFF );
 				${ rngInit }( globalSeed, indexUV, queuedRay.sampleIndex, queuedRay.rngIndex );
+				${ ifFeature( 'MOTION' )/* wgsl */`${ setTraceTimeFn }( queuedRay.time );` }
 
 				let ray = Ray( queuedRay.origin, queuedRay.direction, queuedRay.maxDist );
 				var hitResult: ${ raycastOutput };

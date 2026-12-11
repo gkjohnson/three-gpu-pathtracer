@@ -1,6 +1,7 @@
 import { Matrix4, StructTypeNode } from 'three/webgpu';
 import { uniform, uint, float } from 'three/tsl';
 import { wgslTagFn, ndcToCameraRay, rayStruct, bvhNodeBoundsStruct, bvhNodeStruct, intersectRayTriangle } from 'three-mesh-bvh/webgpu';
+import { getObjectRecordAt } from './motion.wgsl.js';
 
 // blue -> cyan -> green -> yellow -> red heat ramp shared by the debug visualizations
 export const heatColorFn = wgslTagFn/* wgsl */`
@@ -153,7 +154,7 @@ export function getDebugBoundsFunction( bvhData, shadingModel ) {
 	const transformRay = wgslTagFn/* wgsl */`
 		fn debugTransformRay( ray: ptr<function, ${ rayStruct }>, objectIndex: u32 ) -> bool {
 
-			let objectInfo = ${ objects }[ objectIndex ];
+			let objectInfo = ${ getObjectRecordAt( 'objectIndex', objects ) };
 			let toLocal = objectInfo.inverseMatrixWorld;
 			ray.origin = ( toLocal * vec4f( ray.origin, 1.0 ) ).xyz;
 			ray.direction = ( toLocal * vec4f( ray.direction, 0.0 ) ).xyz;

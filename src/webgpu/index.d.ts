@@ -1,4 +1,4 @@
-import { Camera, Color, EventDispatcher, Scene, Texture, ExternalTexture, RenderTarget } from 'three';
+import { Camera, Color, EventDispatcher, Matrix4, Object3D, Scene, Texture, ExternalTexture, RenderTarget } from 'three';
 import { StorageArrayTexture, WebGPURenderer, MeshBasicNodeMaterial, MeshBasicNodeMaterialParameters } from 'three/webgpu';
 import { BVHWorker } from '../index.js';
 
@@ -223,6 +223,9 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	commonAttributes: Array<string>;
 	stableNoise: boolean;
 	pause: boolean;
+	getMatrixAtTime: ( ( object: Object3D, instanceId: number, time: number, target: Matrix4 ) => boolean ) | null;
+	startTime: number;
+	endTime: number;
 
 	readonly frameTime: number;
 	readonly complete: boolean;

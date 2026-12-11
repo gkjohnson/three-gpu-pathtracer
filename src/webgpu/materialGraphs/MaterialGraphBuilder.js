@@ -8,6 +8,7 @@ import {
 import { wgslTagFn, wgslTagCode, contextProxy, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
 import { hitRecordStruct } from '../nodes/structs.wgsl.js';
+import { selectFeature } from '../nodes/features.js';
 import '../shims/MaterialGraphShims.js';
 
 const attributesStruct = /* @__PURE__ */ contextProxy( 'bvhData.structs.attributes' );
@@ -16,6 +17,14 @@ const objectsStorage = /* @__PURE__ */ contextProxy( 'bvhData.storage.objects' )
 const getVertex = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getVertex' );
 const getUvFromChannel = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getUvFromChannel' );
 const getColor = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getColor' );
+const getObjectRecord = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getObjectRecord' );
+
+// the hit's object, with its matrices at the path's time once objects move
+const hitObjectRecord = /* @__PURE__ */ selectFeature(
+	'MOTION',
+	wgslTagCode/* wgsl */`${ getObjectRecord }( u32( hit.objectIndex ) )`,
+	wgslTagCode/* wgsl */`&${ objectsStorage }[ hit.objectIndex ]`,
+);
 
 // the hit being shaded, which the overrides below read so they work in any function a graph builds into, the surface
 // record the graphs write, which later graphs read as three.js' material properties, and whether a graph discarded the
@@ -38,7 +47,7 @@ export const setMaterialGraphHitFn = wgslTagFn/* wgsl */`
 	fn setMaterialGraphHit( hit: ${ hitRecordStruct }, vertexData: ${ attributesStruct }, view: vec3f, surf: ${ surfaceRecordStruct } ) -> void {
 
 		${ [ graphGlobals ] }
-		let objectInfo = &${ objectsStorage }[ hit.objectIndex ];
+		let objectInfo = ${ hitObjectRecord };
 		graphHit = hit;
 		graphVertexData = vertexData;
 		graphMatrixWorld = objectInfo.matrixWorld;
