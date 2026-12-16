@@ -1009,7 +1009,8 @@ export const iridescentFresnelFunc = wgslFn( /* wgsl */ `
 		outsideIor: f32, iridescenceThickness: f32,
 	) -> vec3f {
 
-		let sinTheta2Sq = pow( outsideIor / iridescenceIor, 2.0 ) * ( 1.0 - pow( cosTheta1, 2.0 ) );
+		let iorRatio = outsideIor / iridescenceIor;
+		let sinTheta2Sq = iorRatio * iorRatio * ( 1.0 - cosTheta1 * cosTheta1 );
 		let cosTheta2Sq = 1.0 - sinTheta2Sq;
 
 		// Handle total internal reflection
