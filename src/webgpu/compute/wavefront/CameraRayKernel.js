@@ -143,6 +143,9 @@ export class CameraRayKernel extends ComputeKernel {
 				record.direction = ray.direction;
 				record.pixelIndex = pixelIndex;
 				record.sampleIndex = samples;
+
+				// no surface hit yet, which CameraMediumKernel picks the new paths out by
+				record.hit.objectIndex = - 1;
 				record.throughputColor = vec3f( 1.0 );
 				record.resultColor = vec4f( 0.0, 0.0, 0.0, 1.0 );
 				record.scatterColor = vec3f( 1.0 );
