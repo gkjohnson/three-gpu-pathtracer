@@ -1979,6 +1979,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		material.nearest = ! this.interpolateDisplay;
 		material.fromTexture = this._lowResTarget;
+		material.sampleCountTexture = this._pathTracer.sampleCountTarget;
 		material.maxValue = renderer.getRenderTarget()?.texture.type === HalfFloatType ? 65504 : 0;
 		material.clampNegative = beauty;
 		quad.render( renderer );

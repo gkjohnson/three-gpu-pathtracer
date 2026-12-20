@@ -1,7 +1,8 @@
 import { MeshBasicNodeMaterial, NoToneMapping } from 'three/webgpu';
 import { uv, varying, texture, vec4, toneMapping, uniform, wgslFn, Fn, materialOpacity } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
-import { createOutputTarget } from '../compute/targets.js';
+import { createOutputTarget, createSampleCountTarget } from '../compute/targets.js';
+import { SAMPLE_ACTIVE_FLAG } from '../constants.js';
 
 // the coverage below which a cross faded pixel is treated as empty
 const COVERAGE_EPSILON = 1e-6;
@@ -132,6 +133,18 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 
 	}
 
+	get sampleCountTexture() {
+
+		return this._sampleCountTexNode.value;
+
+	}
+
+	set sampleCountTexture( v ) {
+
+		this._sampleCountTexNode.value = v;
+
+	}
+
 	get toneMapping() {
 
 		return this._toneMapping.toneMapping;
@@ -251,6 +264,10 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 		const fromTexNode = texture( createOutputTarget() );
 		this._fromTexNode = fromTexNode;
 
+		// the render's samples per pixel, which tell the pixels it has reached
+		const sampleCountTexNode = texture( createSampleCountTarget() );
+		this._sampleCountTexNode = sampleCountTexNode;
+
 		const texUV = varying( uv() );
 
 		const transitionUniform = uniform( 1.0 );
@@ -278,7 +295,8 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 
 		} );
 
-		// the render cross faded with the preview as they'd each be drawn, their colors weighted by their coverage
+		// the render cross faded with the preview as they'd each be drawn, their colors weighted by their coverage. The
+		// preview shows alone in the pixels the render hasn't sampled yet
 		// NOTE: varyings cannot be referenced directly and must be passed as arguments
 		const getFadedColorFn = wgslTagFn/* wgsl */`
 			fn fade( color: vec4f, uv: vec2f ) -> vec4f {
@@ -290,8 +308,15 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 				}
 
 				let preview = ${ sampleArrayTexelFn }( ${ fromTexNode }, uv, ${ nearestUniform } );
-				let alpha = mix( preview.a, color.a, ${ transitionUniform } );
-				let premultiplied = mix( preview.rgb * preview.a, color.rgb * color.a, ${ transitionUniform } );
+
+				// the path tracer stores its rows top down
+				let countSize = vec2i( textureDimensions( ${ sampleCountTexNode } ) );
+				let countPixel = clamp( vec2i( vec2f( uv.x, 1.0 - uv.y ) * vec2f( countSize ) ), vec2i( 0 ), countSize - 1 );
+				let samples = textureLoad( ${ sampleCountTexNode }, countPixel, 0 ).r & ~${ SAMPLE_ACTIVE_FLAG }u;
+				let weight = select( 0.0, ${ transitionUniform }, samples > 0u );
+
+				let alpha = mix( preview.a, color.a, weight );
+				let premultiplied = mix( preview.rgb * preview.a, color.rgb * color.a, weight );
 				return vec4f( select( vec3f( 0.0 ), premultiplied / alpha, alpha > ${ COVERAGE_EPSILON } ), alpha );
 
 			}
