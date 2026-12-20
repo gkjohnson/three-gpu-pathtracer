@@ -136,35 +136,29 @@ export class CameraRayKernel extends ComputeKernel {
 
 				ray.direction = normalize( ray.direction );
 
-				rayDataStorage[ index ].origin = ray.origin;
-				rayDataStorage[ index ].direction = ray.direction;
-				rayDataStorage[ index ].pixelIndex = pixelIndex;
-				rayDataStorage[ index ].sampleIndex = samples;
-				rayDataStorage[ index ].hit.bounce = 0u;
-				rayDataStorage[ index ].throughputColor = vec3f( 1.0 );
-				rayDataStorage[ index ].resultColor = vec4f( 0.0, 0.0, 0.0, 1.0 );
-				rayDataStorage[ index ].scatterColor = vec3f( 1.0 );
-				rayDataStorage[ index ].scatterPdf = 1.0;
-				rayDataStorage[ index ].minPdf = 1.0;
-				rayDataStorage[ index ].isFullyTransmissive = 1u;
-				rayDataStorage[ index ].emission = vec3f( 0.0 );
-				rayDataStorage[ index ].lightPdf = 0.0;
-				rayDataStorage[ index ].alphaDepth = 0u;
-				rayDataStorage[ index ].rayStart = 0.0;
-				rayDataStorage[ index ].maxDist = ray.maxDist;
-				rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
-				rayDataStorage[ index ].dispersionWavelength = - ${ sampleDispersionWavelengthFunc }( ${ rand1 }( ${ RNG_INDEX_DISPERSION_WAVELENGTH } ) );
-				rayDataStorage[ index ].auxAlbedo = 0u;
-				rayDataStorage[ index ].auxNormal = 0u;
-				rayDataStorage[ index ].subsurfaceBounces = 0u;
-				rayDataStorage[ index ].fogBounces = 0u;
-				rayDataStorage[ index ].walkPending = 0u;
-				rayDataStorage[ index ].mediumScattered = 0u;
-				rayDataStorage[ index ].fogScatter = 0u;
-				rayDataStorage[ index ].cameraHitLight = 0u;
+				// the new path's record, built locally and written with one store rather than a write per field. Fields not
+				// set here start at zero
+				var record: ${ rayDataStruct };
+				record.origin = ray.origin;
+				record.direction = ray.direction;
+				record.pixelIndex = pixelIndex;
+				record.sampleIndex = samples;
+				record.throughputColor = vec3f( 1.0 );
+				record.resultColor = vec4f( 0.0, 0.0, 0.0, 1.0 );
+				record.scatterColor = vec3f( 1.0 );
+				record.scatterPdf = 1.0;
+				record.minPdf = 1.0;
+				record.isFullyTransmissive = 1u;
+				record.maxDist = ray.maxDist;
+				record.shadowRayIntersectionIndex = - 1;
+				record.dispersionWavelength = - ${ sampleDispersionWavelengthFunc }( ${ rand1 }( ${ RNG_INDEX_DISPERSION_WAVELENGTH } ) );
 
-				// marks the slot as spawned this round. CameraMediumKernel replaces it with the ray's queue index
-				rayDataStorage[ index ].rayIntersectionIndex = 0;
+				// a rayIntersectionIndex of 0 marks the slot as spawned this round. CameraMediumKernel replaces it with the
+				// ray's queue index
+				record.rayIntersectionIndex = 0;
+
+				// a whole struct is written to the buffer, not through the pointer alias, which Safari fails to compile
+				${ params.rayDataStorage }[ index ] = record;
 
 				// write the active params & dispatched flag
 				textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ${ SAMPLE_ACTIVE_FLAG }u | ${ SAMPLE_DISPATCHED_FLAG }u | samples ) );
