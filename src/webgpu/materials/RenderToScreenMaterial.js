@@ -3,6 +3,9 @@ import { uv, varying, texture, vec4, toneMapping, uniform, wgslFn, Fn, materialO
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { createOutputTarget } from '../compute/targets.js';
 
+// the coverage below which a cross faded pixel is treated as empty
+const COVERAGE_EPSILON = 1e-6;
+
 // the color at a texel of the path tracer's output target, which stores a channel per layer. It's sampled rather than
 // bound as a storage texture since Firefox doesn't accept storage textures as function arguments
 const loadArrayTexelFn = wgslFn( /* wgsl */`
@@ -275,7 +278,7 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 
 		} );
 
-		// the render faded in over the preview, which shows through the pixels the render hasn't reached
+		// the render cross faded with the preview as they'd each be drawn, their colors weighted by their coverage
 		// NOTE: varyings cannot be referenced directly and must be passed as arguments
 		const getFadedColorFn = wgslTagFn/* wgsl */`
 			fn fade( color: vec4f, uv: vec2f ) -> vec4f {
@@ -287,8 +290,9 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 				}
 
 				let preview = ${ sampleArrayTexelFn }( ${ fromTexNode }, uv, ${ nearestUniform } );
-				let colorAlpha = color.a * ${ transitionUniform };
-				return vec4f( mix( preview.rgb, color.rgb, colorAlpha ), mix( preview.a, 1.0, colorAlpha ) );
+				let alpha = mix( preview.a, color.a, ${ transitionUniform } );
+				let premultiplied = mix( preview.rgb * preview.a, color.rgb * color.a, ${ transitionUniform } );
+				return vec4f( select( vec3f( 0.0 ), premultiplied / alpha, alpha > ${ COVERAGE_EPSILON } ), alpha );
 
 			}
 		`;
