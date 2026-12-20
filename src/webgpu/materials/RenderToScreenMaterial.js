@@ -309,15 +309,27 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 
 				let preview = ${ sampleArrayTexelFn }( ${ fromTexNode }, uv, ${ nearestUniform } );
 
-				// the path tracer stores its rows top down
-				let countSize = vec2i( textureDimensions( ${ sampleCountTexNode } ) );
-				let countPixel = clamp( vec2i( vec2f( uv.x, 1.0 - uv.y ) * vec2f( countSize ) ), vec2i( 0 ), countSize - 1 );
-				let samples = textureLoad( ${ sampleCountTexNode }, countPixel, 0 ).r & ~${ SAMPLE_ACTIVE_FLAG }u;
-				let weight = select( 0.0, ${ transitionUniform }, samples > 0u );
+				// the sample count of the pixel under this uv. The path tracer stores its rows top down
+				let countSize = textureDimensions( ${ sampleCountTexNode } );
+				let topDownUv = vec2f( uv.x, 1.0 - uv.y );
+				let lastPixel = countSize - 1u;
+				let pixel = min( vec2u( topDownUv * vec2f( countSize ) ), lastPixel );
+				let samples = textureLoad( ${ sampleCountTexNode }, pixel, 0 ).r & ~${ SAMPLE_ACTIVE_FLAG }u;
 
+				// the preview alone until the render has a sample here
+				let hasSamples = samples > 0u;
+				let weight = select( 0.0, ${ transitionUniform }, hasSamples );
+
+				// mix the two as they'd be drawn, each color weighted by its coverage
 				let alpha = mix( preview.a, color.a, weight );
-				let premultiplied = mix( preview.rgb * preview.a, color.rgb * color.a, weight );
-				return vec4f( select( vec3f( 0.0 ), premultiplied / alpha, alpha > ${ COVERAGE_EPSILON } ), alpha );
+				let previewDrawn = preview.rgb * preview.a;
+				let colorDrawn = color.rgb * color.a;
+				let drawn = mix( previewDrawn, colorDrawn, weight );
+
+				// back to a color the blend multiplies by alpha, none where nothing is covered
+				let isCovered = alpha > ${ COVERAGE_EPSILON };
+				let rgb = select( vec3f( 0.0 ), drawn / alpha, isCovered );
+				return vec4f( rgb, alpha );
 
 			}
 		`;
