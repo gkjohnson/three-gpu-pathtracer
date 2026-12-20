@@ -40,7 +40,8 @@ export class MaterialGraphs {
 		this.graphIndices.clear();
 		materials.forEach( material => {
 
-			if ( ! material.isNodeMaterial ) {
+			// a fog volume's nodes draw its raster preview, while the path tracer reads its density directly
+			if ( ! material.isNodeMaterial || material.isFogVolumeMaterial ) {
 
 				return;
 
