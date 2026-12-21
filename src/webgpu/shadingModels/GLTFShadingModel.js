@@ -532,6 +532,16 @@ export class GLTFShadingModel extends ShadingModel {
 
 						}
 
+						// reflected rays must leave above the geometry surface and transmitted rays below it - flip rays
+						// that land on the wrong side of it due to the shading normal, as the other lobes do
+						let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
+						let geomDotDir = dot( wi, faceNormal );
+						if ( ( wi.z > 0.0 ) != ( geomDotDir > 0.0 ) ) {
+
+							wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
+
+						}
+
 						// the facet choice must agree with the resulting hemisphere - reflection above,
 						// transmission below. Mismatched samples are dropped since their loss is
 						// refunded by the energy compensation tables
