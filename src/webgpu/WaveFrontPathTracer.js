@@ -8,7 +8,6 @@ import { TraceShadowRayKernel } from './compute/wavefront/TraceShadowRayKernel.j
 import { SubsurfaceKernel } from './compute/wavefront/SubsurfaceKernel.js';
 import { QueueMediumWalksKernel } from './compute/wavefront/QueueMediumWalksKernel.js';
 import { CameraRayKernel } from './compute/wavefront/CameraRayKernel.js';
-import { CameraMediumKernel } from './compute/wavefront/CameraMediumKernel.js';
 import { QueueLengthToDispatchKernel } from './compute/wavefront/QueueLengthToDispatchKernel.js';
 import { ResetSlotsKernel } from './compute/wavefront/ResetSlotsKernel.js';
 import { PixelQueueRebuildDispatchKernel } from './compute/wavefront/PixelQueueRebuildDispatchKernel.js';
@@ -87,7 +86,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.subsurfaceKernel = new SubsurfaceKernel().setWorkgroupSize( 64, 1, 1 );
 		this.queueMediumWalksKernel = new QueueMediumWalksKernel().setWorkgroupSize( 64, 1, 1 );
 		this.cameraRayKernel = new CameraRayKernel().setWorkgroupSize( 64, 1, 1 );
-		this.cameraMediumKernel = new CameraMediumKernel().setWorkgroupSize( 64, 1, 1 );
 		this.rayDispatchConverter = new QueueLengthToDispatchKernel().setWorkgroupSize( 1, 1, 1 );
 		this.shadowDispatchConverter = new QueueLengthToDispatchKernel().setWorkgroupSize( 1, 1, 1 );
 		this.mediumDispatchConverter = new QueueLengthToDispatchKernel().setWorkgroupSize( 1, 1, 1 );
@@ -118,7 +116,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.traceShadowRayKernel.context.bvhData = bvhData;
 		this.subsurfaceKernel.context.bvhData = bvhData;
 		this.cameraRayKernel.context.bvhData = bvhData;
-		this.cameraMediumKernel.context.bvhData = bvhData;
 		this.logicKernel.context.bvhData = bvhData;
 		this.rebuild();
 
@@ -137,7 +134,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.traceShadowRayKernel.needsUpdate = true;
 		this.subsurfaceKernel.needsUpdate = true;
 		this.cameraRayKernel.needsUpdate = true;
-		this.cameraMediumKernel.needsUpdate = true;
 		this.reset();
 
 	}
@@ -150,7 +146,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.traceRayKernel.context.random = random;
 		this.traceShadowRayKernel.context.random = random;
 		this.subsurfaceKernel.context.random = random;
-		this.cameraMediumKernel.context.random = random;
 		this.rebuild();
 
 	}
@@ -165,7 +160,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.traceRayKernel.context.shadingModel = shadingModel;
 		this.traceShadowRayKernel.context.shadingModel = shadingModel;
 		this.subsurfaceKernel.context.shadingModel = shadingModel;
-		this.cameraMediumKernel.context.shadingModel = shadingModel;
+		this.cameraRayKernel.context.shadingModel = shadingModel;
 		this.logicKernel.context.shadingModel = shadingModel;
 		this.rebuild();
 
@@ -178,7 +173,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.traceRayKernel.context.camera = cameraUniforms;
 		this.traceShadowRayKernel.context.camera = cameraUniforms;
 		this.subsurfaceKernel.context.camera = cameraUniforms;
-		this.cameraMediumKernel.context.camera = cameraUniforms;
+		this.cameraRayKernel.context.camera = cameraUniforms;
 		this.rebuild();
 
 	}
@@ -251,7 +246,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.subsurfaceKernel.dispose();
 		this.queueMediumWalksKernel.dispose();
 		this.cameraRayKernel.dispose();
-		this.cameraMediumKernel.dispose();
 		this.rayDispatchConverter.dispose();
 		this.shadowDispatchConverter.dispose();
 		this.mediumDispatchConverter.dispose();
@@ -424,7 +418,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			this.subsurfaceKernel,
 			this.queueMediumWalksKernel,
 			this.cameraRayKernel,
-			this.cameraMediumKernel,
 			this.rayDispatchConverter,
 			this.shadowDispatchConverter,
 			this.mediumDispatchConverter,
@@ -453,7 +446,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			subsurfaceKernel,
 			queueMediumWalksKernel,
 			cameraRayKernel,
-			cameraMediumKernel,
 			rayDispatchConverter,
 			shadowDispatchConverter,
 			mediumDispatchConverter,
@@ -494,7 +486,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		traceRayKernel.globalSeed = this.globalSeed;
 		traceShadowRayKernel.globalSeed = this.globalSeed;
 		subsurfaceKernel.globalSeed = this.globalSeed;
-		cameraMediumKernel.globalSeed = this.globalSeed;
 
 		// only sort with material graphs, with a key per graph plus one for none. Changing the graphs replaces this task
 		const { shadingModel } = materialKernel.context;
@@ -617,21 +608,16 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				rebuildPixelQueueKernel.targetDimensions.copy( targetDimensions );
 				this.dispatch( rebuildPixelQueueKernel, pixelQueueRebuildDispatchKernel.outputDispatch );
 
-				// spawn camera rays for the freed slots, then find the volumes they start inside of and queue them
-				// TODO: merge these two kernels
+				// spawn camera rays for the freed slots, find the volumes they start inside of and queue them
 				cameraRayKernel.rayDataStorage = rayDataStorage;
 				cameraRayKernel.pixelQueue = this.pixelQueue;
+				cameraRayKernel.rayQueue = rayQueue;
 				cameraRayKernel.sampleCountTarget = this.sampleCountTarget;
 				cameraRayKernel.maxSamples = this.maxSamples;
 				cameraRayKernel.rayCount = rayCount;
+				cameraRayKernel.cameraInVolume = Number( this.cameraInVolume );
 				cameraRayKernel.targetDimensions.copy( targetDimensions );
 				this.dispatch( cameraRayKernel, cameraRayKernel.getDispatchSize( rayCount, 1, 1 ) );
-
-				cameraMediumKernel.rayDataStorage = rayDataStorage;
-				cameraMediumKernel.rayQueue = rayQueue;
-				cameraMediumKernel.rayCount = rayCount;
-				cameraMediumKernel.cameraInVolume = Number( this.cameraInVolume );
-				this.dispatch( cameraMediumKernel, cameraMediumKernel.getDispatchSize( rayCount, 1, 1 ) );
 
 				// Step 4: convert the queue lengths into indirect dispatch sizes and trace
 				rayDispatchConverter.queue = rayQueue;

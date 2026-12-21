@@ -225,7 +225,6 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				// set after a subsurface scatter, where no light is sampled
 				var mediumScattered = false;
 
-				// CameraMediumKernel
 				// the medium the camera ray starts in
 				var cameraStack = ${ getEmptyMediumStackFn }();
 				if ( cameraInVolume != 0u ) {
