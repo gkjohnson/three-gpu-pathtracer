@@ -16,9 +16,8 @@ import { RebuildPixelQueueKernel } from './compute/wavefront/RebuildPixelQueueKe
 import { ZeroOutBufferKernel } from './compute/ZeroOutBufferKernel.js';
 import { CopyBufferKernel } from './compute/CopyBufferKernel.js';
 import {
-	rayDataStruct, traceQueuedRayStruct, intersectionResultStruct, shadowTraceResultStruct, pixelQueueInfoStruct,
-	RAY_QUEUE_LENGTH, SHADOW_RAY_QUEUE_LENGTH, QUEUE_COUNTER_COUNT,
-	MEDIUM_QUEUE_LENGTH, MEDIUM_QUEUE_HEADER,
+	rayDataStruct, traceQueuedRayStruct, intersectionResultStruct, shadowTraceResultStruct,
+	RAY_QUEUE_HEADER, MEDIUM_QUEUE_HEADER, PIXEL_QUEUE_HEADER,
 } from './compute/wavefront/structs.js';
 import { PathTracerBackend } from './PathTracerBackend.js';
 import { FILTER_GLOSSY_DISABLED } from './nodes/material.wgsl.js';
@@ -57,11 +56,9 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		// persistent per-path state, one slot per in-flight path
 		this.rayDataStorage = null;
 
-		// append-only trace queues, with their lengths in the counters buffer
+		// append-only trace queues, each with its length ahead of the rays
 		this.rayQueue = null;
 		this.shadowRayQueue = null;
-		this.queueCounters = new StorageBufferAttribute( new Uint32Array( QUEUE_COUNTER_COUNT ), 1 );
-		this.queueCounters.name = 'Queue Counters';
 
 		// the slot indices sorted by material graph, and the offset of each graph in them
 		this.materialSortIndices = null;
@@ -75,10 +72,8 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		// the slots walking a medium this pass
 		this.mediumQueue = null;
 
-		// pixel indices waiting for a free path slot, sized to the resolution, and the queue's counters
+		// pixel indices waiting for a free path slot, sized to the resolution, with the queue's counters ahead of them
 		this.pixelQueue = null;
-		this.pixelQueueInfo = new StorageBufferAttribute( new Uint32Array( pixelQueueInfoStruct.getLength() ), pixelQueueInfoStruct.getLength() );
-		this.pixelQueueInfo.name = 'Pixel Queue Info';
 
 		// kernels
 		this.populatePixelIndicesKernel = new PopulatePixelIndicesKernel().setWorkgroupSize( 8, 8, 1 );
@@ -93,9 +88,9 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.queueMediumWalksKernel = new QueueMediumWalksKernel().setWorkgroupSize( 64, 1, 1 );
 		this.cameraRayKernel = new CameraRayKernel().setWorkgroupSize( 64, 1, 1 );
 		this.cameraMediumKernel = new CameraMediumKernel().setWorkgroupSize( 64, 1, 1 );
-		this.rayDispatchConverter = new QueueLengthToDispatchKernel( RAY_QUEUE_LENGTH ).setWorkgroupSize( 1, 1, 1 );
-		this.shadowDispatchConverter = new QueueLengthToDispatchKernel( SHADOW_RAY_QUEUE_LENGTH ).setWorkgroupSize( 1, 1, 1 );
-		this.mediumDispatchConverter = new QueueLengthToDispatchKernel( MEDIUM_QUEUE_LENGTH ).setWorkgroupSize( 1, 1, 1 );
+		this.rayDispatchConverter = new QueueLengthToDispatchKernel().setWorkgroupSize( 1, 1, 1 );
+		this.shadowDispatchConverter = new QueueLengthToDispatchKernel().setWorkgroupSize( 1, 1, 1 );
+		this.mediumDispatchConverter = new QueueLengthToDispatchKernel().setWorkgroupSize( 1, 1, 1 );
 
 		// pool resizing: carry live slots into a reallocated pool and idle the rest
 		this.resetSlotsKernel = new ResetSlotsKernel().setWorkgroupSize( 64, 1, 1 );
@@ -104,11 +99,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		// rebuilds the pixel queue after each pass through it
 		this.pixelQueueRebuildDispatchKernel = new PixelQueueRebuildDispatchKernel( 8 ).setWorkgroupSize( 1, 1, 1 );
 		this.rebuildPixelQueueKernel = new RebuildPixelQueueKernel().setWorkgroupSize( 8, 8, 1 );
-
-		this.cameraRayKernel.pixelQueueInfo = this.pixelQueueInfo;
-		this.populatePixelIndicesKernel.pixelQueueInfo = this.pixelQueueInfo;
-		this.pixelQueueRebuildDispatchKernel.pixelQueueInfo = this.pixelQueueInfo;
-		this.rebuildPixelQueueKernel.pixelQueueInfo = this.pixelQueueInfo;
 
 		// the logic kernel clamps the light it gathers
 		this.logicKernel.context.clampDirect = this.clampDirect;
@@ -237,14 +227,12 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.rayDataStorage?.dispose();
 		this.rayQueue?.dispose();
 		this.shadowRayQueue?.dispose();
-		this.queueCounters.dispose();
 		this.materialSortIndices?.dispose();
 		this.materialSortOffsets?.dispose();
 		this.rayIntersectionsStorage?.dispose();
 		this.shadowRayIntersectionsStorage?.dispose();
 		this.mediumQueue?.dispose();
 		this.pixelQueue?.dispose();
-		this.pixelQueueInfo.dispose();
 
 		// TODO: the dispatch converters own their indirect dispatch buffers, they should dispose of them themselves
 		this.rayDispatchConverter.outputDispatch.dispose();
@@ -279,17 +267,18 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 	// queue rather than reallocate it on every switch to and from full resolution.
 	_updatePixelQueue( width, height ) {
 
-		const size = Math.max( width * height, 1 );
+		const size = PIXEL_QUEUE_HEADER + Math.max( width * height, 1 );
 		const length = this.pixelQueue ? this.pixelQueue.array.length : 0;
 		if ( length < size || ( length !== size && ! this.lowResMode ) ) {
 
 			this.pixelQueue?.dispose();
-			this.pixelQueue = new StorageBufferAttribute( new Float32Array( size ), size );
+			this.pixelQueue = new StorageBufferAttribute( new Uint32Array( size ), size );
 			this.pixelQueue.name = 'Pixel Queue';
 
 			// three rebinds a swapped buffer, so the kernels keep their compiled pipelines
 			this.cameraRayKernel.pixelQueue = this.pixelQueue;
 			this.populatePixelIndicesKernel.pixelQueue = this.pixelQueue;
+			this.pixelQueueRebuildDispatchKernel.pixelQueue = this.pixelQueue;
 			this.rebuildPixelQueueKernel.pixelQueue = this.pixelQueue;
 
 		}
@@ -321,10 +310,11 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		const rayDataStorage = new StorageBufferAttribute( count, rayDataStruct.getLength() );
 		rayDataStorage.name = 'Ray Data';
 
-		const rayQueue = new StorageBufferAttribute( count, traceQueuedRayStruct.getLength() );
+		const rayQueueSize = RAY_QUEUE_HEADER + count * traceQueuedRayStruct.getLength();
+		const rayQueue = new StorageBufferAttribute( new Uint32Array( rayQueueSize ), rayQueueSize );
 		rayQueue.name = 'Ray Queue';
 
-		const shadowRayQueue = new StorageBufferAttribute( count, traceQueuedRayStruct.getLength() );
+		const shadowRayQueue = new StorageBufferAttribute( new Uint32Array( rayQueueSize ), rayQueueSize );
 		shadowRayQueue.name = 'Shadow Ray Queue';
 
 		// Traced rays fill the results from the front at their queue index, and SubsurfaceKernel fills them from the
@@ -485,12 +475,9 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		const pixelCount = targetDimensions.x * targetDimensions.y;
 		this._applyBudget( pixelCount, Infinity );
 
-		// reset the trace queues — only their lengths need zeroing
-		zeroDispatchKernel.target = this.queueCounters;
-		this.dispatch( zeroDispatchKernel, [ QUEUE_COUNTER_COUNT ] );
-
-		zeroDispatchKernel.target = this.pixelQueueInfo;
-		this.dispatch( zeroDispatchKernel, [ pixelQueueInfoStruct.getLength() ] );
+		// empty the pixel queue, whose counters lead it
+		zeroDispatchKernel.target = this.pixelQueue;
+		this.dispatch( zeroDispatchKernel, [ PIXEL_QUEUE_HEADER ] );
 
 		// start the path slots in use idle and queue every pixel
 		populatePixelIndicesKernel.rayDataStorage = this.rayDataStorage;
@@ -562,7 +549,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 					rayDataStorage,
 					rayQueue,
 					shadowRayQueue,
-					queueCounters,
 					materialSortIndices,
 					materialSortOffsets,
 					rayIntersectionsStorage,
@@ -573,9 +559,12 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				// slots past the pixel count never run
 				const rayCount = Math.min( this.rayCount, pixelCount );
 
-				// Step 2: reset the trace queues for this frame's population
-				zeroDispatchKernel.target = queueCounters;
-				this.dispatch( zeroDispatchKernel, [ QUEUE_COUNTER_COUNT ] );
+				// Step 2: reset the trace queues for this frame's population, only their lengths need zeroing
+				zeroDispatchKernel.target = rayQueue;
+				this.dispatch( zeroDispatchKernel, [ RAY_QUEUE_HEADER ] );
+
+				zeroDispatchKernel.target = shadowRayQueue;
+				this.dispatch( zeroDispatchKernel, [ RAY_QUEUE_HEADER ] );
 
 				if ( walksMedia ) {
 
@@ -611,7 +600,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				materialKernel.rayDataStorage = rayDataStorage;
 				materialKernel.rayQueue = rayQueue;
 				materialKernel.shadowRayQueue = shadowRayQueue;
-				materialKernel.queueCounters = queueCounters;
 				materialKernel.materialSortIndices = materialSortIndices;
 				materialKernel.rayCount = rayCount;
 				materialKernel.maxTransparentBounces = maxTransparentBounces;
@@ -630,8 +618,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				this.dispatch( rebuildPixelQueueKernel, pixelQueueRebuildDispatchKernel.outputDispatch );
 
 				// spawn camera rays for the freed slots, then find the volumes they start inside of and queue them
-				// TODO: merge these two kernels, which needs one more storage buffer than the limit allows until the
-				// queue counters can be dropped
+				// TODO: merge these two kernels
 				cameraRayKernel.rayDataStorage = rayDataStorage;
 				cameraRayKernel.pixelQueue = this.pixelQueue;
 				cameraRayKernel.sampleCountTarget = this.sampleCountTarget;
@@ -642,25 +629,22 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 				cameraMediumKernel.rayDataStorage = rayDataStorage;
 				cameraMediumKernel.rayQueue = rayQueue;
-				cameraMediumKernel.queueCounters = queueCounters;
 				cameraMediumKernel.rayCount = rayCount;
 				cameraMediumKernel.cameraInVolume = Number( this.cameraInVolume );
 				this.dispatch( cameraMediumKernel, cameraMediumKernel.getDispatchSize( rayCount, 1, 1 ) );
 
 				// Step 4: convert the queue lengths into indirect dispatch sizes and trace
-				rayDispatchConverter.queueCounters = queueCounters;
+				rayDispatchConverter.queue = rayQueue;
 				this.dispatch( rayDispatchConverter, [ 1, 1, 1 ] );
 
 				traceRayKernel.rayQueue = rayQueue;
-				traceRayKernel.queueCounters = queueCounters;
 				traceRayKernel.rayIntersectionsStorage = rayIntersectionsStorage;
 				this.dispatch( traceRayKernel, rayDispatchConverter.outputDispatch );
 
-				shadowDispatchConverter.queueCounters = queueCounters;
+				shadowDispatchConverter.queue = shadowRayQueue;
 				this.dispatch( shadowDispatchConverter, [ 1, 1, 1 ] );
 
 				traceShadowRayKernel.shadowRayQueue = shadowRayQueue;
-				traceShadowRayKernel.queueCounters = queueCounters;
 				traceShadowRayKernel.shadowRayIntersectionsStorage = shadowRayIntersectionsStorage;
 				this.dispatch( traceShadowRayKernel, shadowDispatchConverter.outputDispatch );
 
@@ -673,8 +657,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 					queueMediumWalksKernel.rayCount = rayCount;
 					this.dispatch( queueMediumWalksKernel, queueMediumWalksKernel.getDispatchSize( rayCount, 1, 1 ) );
 
-					// the medium queue's length leads it, where the converter reads it as a counter
-					mediumDispatchConverter.queueCounters = mediumQueue;
+					mediumDispatchConverter.queue = mediumQueue;
 					this.dispatch( mediumDispatchConverter, [ 1, 1, 1 ] );
 
 					subsurfaceKernel.rayDataStorage = rayDataStorage;

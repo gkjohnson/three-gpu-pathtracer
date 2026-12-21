@@ -2,10 +2,10 @@ import { Vector2 } from 'three';
 import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { createSampleCountTarget } from '../targets.js';
-import { uniform, storage, textureStore, globalId } from 'three/tsl';
+import { uniform, storage, storageStruct, textureStore, globalId } from 'three/tsl';
 import { contextProxyFn, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { rngInit, rand1, rand2, RNG_INDEX_RAY_JITTER, RNG_INDEX_DISPERSION_WAVELENGTH } from '../../nodes/random.wgsl.js';
-import { rayDataStruct, pixelQueueInfoStruct, NO_PIXEL } from './structs.js';
+import { rayDataStruct, pixelQueueStruct, NO_PIXEL } from './structs.js';
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
 
@@ -27,8 +27,7 @@ export class CameraRayKernel extends ComputeKernel {
 			sampleCountTarget: textureStore( createSampleCountTarget() ).toReadWrite(),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
-			pixelQueue: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ),
-			pixelQueueInfo: storage( new StorageBufferAttribute( 1, 1 ), pixelQueueInfoStruct ),
+			pixelQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), pixelQueueStruct ),
 
 			globalId: globalId,
 		};
@@ -47,7 +46,6 @@ export class CameraRayKernel extends ComputeKernel {
 			) -> void {
 
 				let rayDataStorage = &${ params.rayDataStorage };
-				let pixelQueue = &${ params.pixelQueue };
 
 				// bound by "rayCount" rather than the pool length. The dispatch rounds up to the
 				// workgroup size and those extra slots hold a zeroed pixel index
@@ -67,8 +65,8 @@ export class CameraRayKernel extends ComputeKernel {
 				}
 
 				// pop from the front of the queue, then the back, until a pixel takes a sample
-				let frontCount = atomicLoad( &${ params.pixelQueueInfo }[ 0 ].frontCount );
-				let backCount = atomicLoad( &${ params.pixelQueueInfo }[ 0 ].backCount );
+				let frontCount = atomicLoad( &${ params.pixelQueue }.frontCount );
+				let backCount = atomicLoad( &${ params.pixelQueue }.backCount );
 
 				var pixelIndex = 0u;
 				var indexUV = vec2u( 0u );
@@ -77,21 +75,21 @@ export class CameraRayKernel extends ComputeKernel {
 				var hasPixel = false;
 				for ( var attempt = 0u; attempt < ${ PIXEL_QUEUE_POP_ATTEMPTS }u; attempt ++ ) {
 
-					var queueIndex = atomicAdd( &${ params.pixelQueueInfo }[ 0 ].frontCursor, 1u );
+					var queueIndex = atomicAdd( &${ params.pixelQueue }.frontCursor, 1u );
 					if ( queueIndex >= frontCount ) {
 
-						let backIndex = atomicAdd( &${ params.pixelQueueInfo }[ 0 ].backCursor, 1u );
+						let backIndex = atomicAdd( &${ params.pixelQueue }.backCursor, 1u );
 						if ( backIndex >= backCount ) {
 
 							break;
 
 						}
 
-						queueIndex = arrayLength( pixelQueue ) - 1u - backIndex;
+						queueIndex = arrayLength( &${ params.pixelQueue }.pixels ) - 1u - backIndex;
 
 					}
 
-					pixelIndex = pixelQueue[ queueIndex ];
+					pixelIndex = ${ params.pixelQueue }.pixels[ queueIndex ];
 					indexUV = vec2u( pixelIndex >> 16, pixelIndex & 0xFFFF );
 
 					// skip the pixel if it has hit the sample limit

@@ -1,9 +1,9 @@
 import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
-import { uniform, storage, globalId } from 'three/tsl';
+import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
 import { rngInit, rand1, rand2, RNG_INDEX_ALPHA_TEST, RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_MEDIUM_DIRECTION, RNG_INDEX_MEDIUM_DISTANCE } from '../../nodes/random.wgsl.js';
-import { rayDataStruct, traceQueuedRayStruct, RAY_QUEUE_LENGTH, SHADOW_RAY_QUEUE_LENGTH } from './structs.js';
+import { rayDataStruct, traceQueuedRayStruct, rayQueueStruct } from './structs.js';
 import {
 	mediumStruct, mediumStackStruct, addToMediumStackFn, removeFromMediumStackFn, getCombinedMediumFn, getSubsurfaceMediumFn,
 	isSubsurfaceMaterialFn, getShadowMediumStackFn, getShadowMediumDepthFn, sampleFogDistanceFn,
@@ -31,9 +31,8 @@ export class MaterialKernel extends ComputeKernel {
 			maxFogBounces: uniform( 0, 'uint' ),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
-			rayQueue: storage( new StorageBufferAttribute( 1, 1 ), traceQueuedRayStruct ),
-			shadowRayQueue: storage( new StorageBufferAttribute( 1, 1 ), traceQueuedRayStruct ),
-			queueCounters: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toAtomic(),
+			rayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
+			shadowRayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
 			materialSortIndices: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toReadOnly(),
 
 			globalId: globalId,
@@ -68,8 +67,8 @@ export class MaterialKernel extends ComputeKernel {
 				queuedRay.sampleIndex = input.sampleIndex;
 				queuedRay.mediumDepth = ${ getShadowMediumDepthFn }( stack, queuedRay.maxDist );
 
-				let shadowIndex = atomicAdd( &${ params.queueCounters }[ ${ SHADOW_RAY_QUEUE_LENGTH }u ], 1u );
-				${ params.shadowRayQueue }[ shadowIndex ] = queuedRay;
+				let shadowIndex = atomicAdd( &${ params.shadowRayQueue }.length, 1u );
+				${ params.shadowRayQueue }.rays[ shadowIndex ] = queuedRay;
 				return i32( shadowIndex );
 
 			}
@@ -98,8 +97,8 @@ export class MaterialKernel extends ComputeKernel {
 				queuedRay.sampleIndex = input.sampleIndex;
 				queuedRay.maxDist = select( maxDist, select( scatterDist, min( maxDist, scatterDist ), maxDist > 0.0 ), scatterDist > 0.0 );
 
-				let rayIndex = atomicAdd( &${ params.queueCounters }[ ${ RAY_QUEUE_LENGTH }u ], 1u );
-				${ params.rayQueue }[ rayIndex ] = queuedRay;
+				let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );
+				${ params.rayQueue }.rays[ rayIndex ] = queuedRay;
 				${ params.rayDataStorage }[ index ].rayIntersectionIndex = i32( rayIndex );
 				${ params.rayDataStorage }[ index ].scatterDist = scatterDist;
 
