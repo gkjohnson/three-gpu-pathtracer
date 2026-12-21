@@ -365,8 +365,6 @@ export class MaterialKernel extends ComputeKernel {
 						minPdf = min( input.minPdf, scatterRec.pdf );
 
 						// refracting through a volume's surface enters or exits it
-						// TODO: a transmission sample that shading normals bend back out the side it arrived from still
-						// enters or exits here. Also requiring "dot( scatterRec.direction, input.hit.normal ) < 0.0" would skip it
 						if ( isTransmissive && materialMedium.volume ) {
 
 							var stack = medium.stack;
