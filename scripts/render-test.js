@@ -1,10 +1,15 @@
 // Renders "test/render" with both backends in headless Chrome on SwiftShader's WebGPU adapter, so it
 // runs on CI machines without a GPU. Fails on any page error, an unfinished render or black pixels.
+// Each finished render is written to "test/render/output/<backend>.png".
+import fs from 'fs';
+import path from 'path';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
+import { PNG } from 'pngjs';
 
 const TIMEOUT_MS = 5 * 60 * 1000;
 const POLL_MS = 250;
+const OUTPUT_DIR = './test/render/output/';
 
 // most pixels see the bright environment, so fully black ones come from NaNs or terminated paths. The
 // values are linear, so dark shadows sit only a few levels above zero
@@ -119,6 +124,8 @@ async function renderBackend( backend ) {
 	await page.close();
 
 	const { size: width, size: height, pixels: data } = state;
+	writeImage( path.join( OUTPUT_DIR, `${ backend }.png` ), data, width, height );
+
 	let black = 0;
 	for ( let i = 0; i < width * height; i ++ ) {
 
@@ -148,5 +155,27 @@ async function renderBackend( backend ) {
 	console.log( `${ backend }: ${ passed ? 'passed' : 'FAILED' } in ${ seconds }s, black pixels ${ ( blackShare * 100 ).toFixed( 2 ) }% (at most ${ MAX_BLACK_SHARE * 100 }%), glass level ${ glassLevel.toFixed( 1 ) } (at least ${ MIN_GLASS_LEVEL })` );
 
 	return passed;
+
+}
+
+// writes the linear pixels as an sRGB image, so it looks as it would on screen
+function writeImage( filePath, data, width, height ) {
+
+	const image = new PNG( { width, height } );
+	for ( let i = 0; i < data.length; i ++ ) {
+
+		image.data[ i ] = i % 4 === 3 ? data[ i ] : Math.round( 255 * linearToSRGB( data[ i ] / 255 ) );
+
+	}
+
+	fs.mkdirSync( path.dirname( filePath ), { recursive: true } );
+	fs.writeFileSync( filePath, PNG.sync.write( image ) );
+	console.log( `wrote ${ filePath }` );
+
+}
+
+function linearToSRGB( value ) {
+
+	return value <= 0.0031308 ? value * 12.92 : 1.055 * Math.pow( value, 1 / 2.4 ) - 0.055;
 
 }
