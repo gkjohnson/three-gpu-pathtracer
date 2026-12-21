@@ -94,6 +94,7 @@
     "build-examples": "vite build --config ./vite.config.js",
     "update-screenshots": "node ./scripts/push-screenshots.js",
     "screenshot-diff": "node ./scripts/regression-test.js",
+    "test-render": "node ./scripts/render-test.js",
     "build": "rollup -c",
     "lint": "eslint \"./src/**/*.{js,ts}\" \"./example/*.js\" && tsc --noEmit",
     "prepublishOnly": "npm run build"
