@@ -274,14 +274,13 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 
 	}
 
+	// the code the graphs call, like helper functions, is declared in the kernel
 	getCodeFromNode( node, type ) {
 
-		const { kernelBuilder } = this;
-		return kernelBuilder.getCodeFromNode( node, type, kernelBuilder.shaderStage );
+		return this.kernelBuilder.getCodeFromNode( node, type );
 
 	}
 
-	// three.js r188 declares a node's code when it's added rather than when it's read, so it's added in the kernel too
 	addCode( node ) {
 
 		this.kernelBuilder.addCode( node );

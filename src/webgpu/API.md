@@ -379,8 +379,7 @@ readonly frameTime: number
 ```
 
 GPU time in milliseconds of a recent [WebGPUPathTracer#renderSample](#rendersample) call. Only measured on a device
-with the "timestamp-query" feature and, before three.js r188, with a renderer created with
-`trackTimestamp: true`.
+with the "timestamp-query" feature.
 
 
 
@@ -604,8 +603,7 @@ adaptiveFrameBudget: boolean = true
 
 Whether [WebGPUPathTracer#frameBudget](#framebudget) is adjusted to keep each
 [WebGPUPathTracer#renderSample](#rendersample) call near [WebGPUPathTracer#targetFrameTime](#targetframetime) of
-GPU time. Requires a device with the "timestamp-query" feature and, before three.js r188, a renderer
-created with `trackTimestamp: true`.
+GPU time. Requires a device with the "timestamp-query" feature.
 
 
 
