@@ -386,6 +386,7 @@ export class LogicKernel extends ComputeKernel {
 
 					rayDataStorage[ index ].hit.objectIndex = - 1;
 					rayDataStorage[ index ].pixelIndex = ${ NO_PIXEL }u;
+					atomicAdd( &${ params.slotLists }.freeCount, 1u );
 
 				} else {
 

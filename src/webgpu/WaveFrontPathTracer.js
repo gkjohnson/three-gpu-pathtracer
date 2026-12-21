@@ -15,6 +15,7 @@ import { ZeroOutBufferKernel } from './compute/ZeroOutBufferKernel.js';
 import { CopyBufferKernel } from './compute/CopyBufferKernel.js';
 import { BeginPassKernel } from './compute/wavefront/BeginPassKernel.js';
 import { ListSlotsKernel } from './compute/wavefront/ListSlotsKernel.js';
+import { SpawnPathsKernel } from './compute/wavefront/SpawnPathsKernel.js';
 import {
 	rayDataStruct, traceQueuedRayStruct, intersectionResultStruct, shadowTraceResultStruct,
 	RAY_QUEUE_HEADER, MEDIUM_QUEUE_HEADER, PIXEL_QUEUE_HEADER, SLOT_LISTS_HEADER, SHADE_LIST_LENGTH, SLOT_LIST_COUNT,
@@ -36,6 +37,10 @@ const LOW_RES_ITERATIONS = 4;
 const MAX_SAMPLE_ITERATIONS = 32;
 
 const SAMPLE_COUNT_READBACK_INTERVAL_MS = 250;
+
+// the share of the slots that must be free before new paths start together. Cycles waits for 3 / 4, which measured
+// slower here than half
+const SPAWN_FREE_SHARE = 0.5;
 
 export class WaveFrontPathTracer extends PathTracerBackend {
 
@@ -98,6 +103,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.beginPassKernel = new BeginPassKernel().setWorkgroupSize( 1, 1, 1 );
 		this.shadeDispatchConverter = new QueueLengthToDispatchKernel( SHADE_LIST_LENGTH ).setWorkgroupSize( 1, 1, 1 );
 		this.listSlotsKernel = new ListSlotsKernel().setWorkgroupSize( 64, 1, 1 );
+		this.spawnPathsKernel = new SpawnPathsKernel().setWorkgroupSize( 1, 1, 1 );
 
 		// pool resizing: carry live slots into a reallocated pool and idle the rest
 		this.resetSlotsKernel = new ResetSlotsKernel().setWorkgroupSize( 64, 1, 1 );
@@ -245,6 +251,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.mediumDispatchConverter.outputDispatch.dispose();
 		this.beginPassKernel.outputDispatch.dispose();
 		this.shadeDispatchConverter.outputDispatch.dispose();
+		this.spawnPathsKernel.outputDispatch.dispose();
 		this.pixelQueueRebuildDispatchKernel.outputDispatch.dispose();
 
 		this.logicKernel.dispose();
@@ -263,6 +270,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.beginPassKernel.dispose();
 		this.shadeDispatchConverter.dispose();
 		this.listSlotsKernel.dispose();
+		this.spawnPathsKernel.dispose();
 		this.resetSlotsKernel.dispose();
 		this.copyRayDataKernel.dispose();
 		this.zeroDispatchKernel.dispose();
@@ -461,6 +469,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			this.beginPassKernel,
 			this.shadeDispatchConverter,
 			this.listSlotsKernel,
+			this.spawnPathsKernel,
 			this.zeroDispatchKernel,
 			this.resetSlotsKernel,
 			this.copyRayDataKernel,
@@ -490,6 +499,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			mediumDispatchConverter,
 			beginPassKernel,
 			shadeDispatchConverter,
+			spawnPathsKernel,
 			zeroDispatchKernel,
 			pixelQueueRebuildDispatchKernel,
 			rebuildPixelQueueKernel,
@@ -596,7 +606,14 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				cameraRayKernel.cameraInVolume = Number( this.cameraInVolume );
 				cameraRayKernel.firstPass = Number( firstPass );
 				cameraRayKernel.targetDimensions.copy( targetDimensions );
-				this.dispatch( cameraRayKernel, cameraRayKernel.getDispatchSize( spawnCount, 1, 1 ) );
+
+				// new paths start once half the slots are free. The first pass of an update always starts them, so the
+				// slots left idle when the pixels ran out start again
+				spawnPathsKernel.slotLists = this.slotLists;
+				spawnPathsKernel.rayCount = spawnCount;
+				spawnPathsKernel.minFreeSlots = i > 0 ? Math.floor( spawnCount * SPAWN_FREE_SHARE ) : 0;
+				this.dispatch( spawnPathsKernel, [ 1, 1, 1 ] );
+				this.dispatch( cameraRayKernel, spawnPathsKernel.outputDispatch );
 				firstPass = false;
 
 				// Step 1: convert the queue lengths into indirect dispatch sizes and trace
