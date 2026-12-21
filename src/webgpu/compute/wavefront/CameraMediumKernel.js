@@ -31,7 +31,6 @@ export class CameraMediumKernel extends ComputeKernel {
 
 			fn compute( globalSeed: u32, rayCount: u32, cameraInVolume: u32, globalId: vec3u ) -> void {
 
-				${ [ traceQueuedRayStruct ] }
 				let rayDataStorage = &${ params.rayDataStorage };
 
 				let index = globalId.x;
@@ -70,13 +69,17 @@ export class CameraMediumKernel extends ComputeKernel {
 				` }
 				rayDataStorage[ index ].scatterDist = scatterDist;
 
+				// a whole struct is written to the queue, as in MaterialKernel
+				var queuedRay: ${ traceQueuedRayStruct };
+				queuedRay.origin = input.origin;
+				queuedRay.direction = input.direction;
+				queuedRay.pixelIndex = input.pixelIndex;
+				queuedRay.rngIndex = 0u;
+				queuedRay.sampleIndex = input.sampleIndex;
+				queuedRay.maxDist = select( input.maxDist, select( scatterDist, min( input.maxDist, scatterDist ), input.maxDist > 0.0 ), scatterDist > 0.0 );
+
 				let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );
-				${ params.rayQueue }.rays[ rayIndex ].origin = input.origin;
-				${ params.rayQueue }.rays[ rayIndex ].direction = input.direction;
-				${ params.rayQueue }.rays[ rayIndex ].pixelIndex = input.pixelIndex;
-				${ params.rayQueue }.rays[ rayIndex ].rngIndex = 0u;
-				${ params.rayQueue }.rays[ rayIndex ].sampleIndex = input.sampleIndex;
-				${ params.rayQueue }.rays[ rayIndex ].maxDist = select( input.maxDist, select( scatterDist, min( input.maxDist, scatterDist ), input.maxDist > 0.0 ), scatterDist > 0.0 );
+				${ params.rayQueue }.rays[ rayIndex ] = queuedRay;
 				rayDataStorage[ index ].rayIntersectionIndex = i32( rayIndex );
 
 			}

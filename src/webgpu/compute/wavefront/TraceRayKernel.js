@@ -27,7 +27,6 @@ export class TraceRayKernel extends ComputeKernel {
 
 			fn compute( globalSeed: u32, globalId: vec3u ) -> void {
 
-				${ [ traceQueuedRayStruct ] }
 				let rayIntersectionsStorage = &${ params.rayIntersectionsStorage };
 
 				let index = globalId.x;
@@ -38,7 +37,7 @@ export class TraceRayKernel extends ComputeKernel {
 				}
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
-				let queuedRay = ${ params.rayQueue }.rays[ index ];
+				let queuedRay: ${ traceQueuedRayStruct } = ${ params.rayQueue }.rays[ index ];
 				let indexUV = vec2u( queuedRay.pixelIndex >> 16, queuedRay.pixelIndex & 0xFFFF );
 				${ rngInit }( globalSeed, indexUV, queuedRay.sampleIndex, queuedRay.rngIndex );
 

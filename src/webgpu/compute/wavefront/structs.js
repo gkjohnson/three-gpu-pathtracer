@@ -153,8 +153,8 @@ export const shadowTraceResultStruct = new StructTypeNode( {
 // length is always the first word, where QueueLengthToDispatchKernel reads it, and "*_QUEUE_HEADER" is the words
 // before the elements.
 
-// The ray and shadow ray queues. The length is padded to the rays' 16 byte alignment. A kernel binding one declares
-// "traceQueuedRayStruct" too, which the queue only names
+// The ray and shadow ray queues. The length is padded to the rays' 16 byte alignment. The queue only names the rays'
+// struct, so the kernels type the rays they read and write with "traceQueuedRayStruct", which declares it
 export const RAY_QUEUE_HEADER = 4;
 export const rayQueueStruct = new StructTypeNode( {
 	length: { type: 'uint', atomic: true },
