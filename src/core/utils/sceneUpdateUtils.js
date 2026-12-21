@@ -1,11 +1,3 @@
-function uuidSort( a, b ) {
-
-	if ( a.uuid < b.uuid ) return 1;
-	if ( a.uuid > b.uuid ) return - 1;
-	return 0;
-
-}
-
 // textures are unique by their image, its version and their color space, since each color space can be written to the
 // texture atlas differently
 export function getTextureHash( t ) {
@@ -14,6 +6,8 @@ export function getTextureHash( t ) {
 
 }
 
+// the lights in scene order, which is the same on every load, unlike their random uuids, so the light sampled at each
+// vertex and the image are too
 export function getLights( scene ) {
 
 	const lights = [];
@@ -33,6 +27,6 @@ export function getLights( scene ) {
 
 	} );
 
-	return lights.sort( uuidSort );
+	return lights;
 
 }
