@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Changed
 - WebGPUPathTracer: Requires three.js r188. Frame times are measured with three's GPUTimer, so the renderer no longer needs `trackTimestamp`.
 - WebGPUPathTracer: The low resolution preview cross fades into the full render rather than the render fading in over it, so partially transparent pixels no longer pop when the fade ends.
+- WebGPUPathTracer: The wavefront spawns, places and queues camera rays in one kernel rather than two, which renders faster.
 
 ### Fixed
 - WebGPUPathTracer: Scenes with a FogVolumeNodeMaterial crashing.

@@ -4,16 +4,21 @@ import { ComputeKernel } from '../ComputeKernel.js';
 import { createSampleCountTarget } from '../targets.js';
 import { uniform, storage, storageStruct, textureStore, globalId } from 'three/tsl';
 import { contextProxyFn, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
-import { rngInit, rand1, rand2, RNG_INDEX_RAY_JITTER, RNG_INDEX_DISPERSION_WAVELENGTH } from '../../nodes/random.wgsl.js';
-import { rayDataStruct, pixelQueueStruct, NO_PIXEL } from './structs.js';
+import {
+	rngInit, rand1, rand2, RNG_INDEX_RAY_JITTER, RNG_INDEX_DISPERSION_WAVELENGTH, RNG_INDEX_MEDIUM_DISTANCE,
+} from '../../nodes/random.wgsl.js';
+import { rayDataStruct, traceQueuedRayStruct, rayQueueStruct, pixelQueueStruct, NO_PIXEL } from './structs.js';
+import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sampleFogDistanceFn } from '../../nodes/medium.wgsl.js';
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
+import { ifFeature } from '../../nodes/features.js';
 
 // queue entries a free slot tries before waiting for the next round
 const PIXEL_QUEUE_POP_ATTEMPTS = 4;
 
-// Starts a new path in each slot whose path has ended: pops a pixel from the queue and writes a fresh camera
-// ray. CameraMediumKernel then finds the ray's medium and queues it.
+// Starts a new path in each slot whose path has ended: pops a pixel from the queue, writes a fresh camera ray with
+// the medium it starts in, and queues it to be traced, in fog up to a sampled scatter distance. Subsurface volumes
+// aren't on the stack, so a camera inside one sees its walls, as in Cycles.
 export class CameraRayKernel extends ComputeKernel {
 
 	constructor( ) {
@@ -24,10 +29,14 @@ export class CameraRayKernel extends ComputeKernel {
 			maxSamples: uniform( 0, 'uint' ),
 			rayCount: uniform( 0, 'uint' ),
 
+			// whether camera rays may start inside a volume
+			cameraInVolume: uniform( 1, 'uint' ),
+
 			sampleCountTarget: textureStore( createSampleCountTarget() ).toReadWrite(),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
 			pixelQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), pixelQueueStruct ),
+			rayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
 
 			globalId: globalId,
 		};
@@ -41,6 +50,7 @@ export class CameraRayKernel extends ComputeKernel {
 				targetDimensions: vec2u,
 				maxSamples: u32,
 				rayCount: u32,
+				cameraInVolume: u32,
 
 				globalId: vec3u
 			) -> void {
@@ -142,7 +152,7 @@ export class CameraRayKernel extends ComputeKernel {
 				record.pixelIndex = pixelIndex;
 				record.sampleIndex = samples;
 
-				// no surface hit yet, which CameraMediumKernel picks the new paths out by
+				// no surface hit yet
 				record.hit.objectIndex = - 1;
 				record.throughputColor = vec3f( 1.0 );
 				record.resultColor = vec4f( 0.0, 0.0, 0.0, 1.0 );
@@ -154,9 +164,35 @@ export class CameraRayKernel extends ComputeKernel {
 				record.shadowRayIntersectionIndex = - 1;
 				record.dispersionWavelength = - ${ sampleDispersionWavelengthFunc }( ${ rand1 }( ${ RNG_INDEX_DISPERSION_WAVELENGTH } ) );
 
-				// a rayIntersectionIndex of 0 marks the slot as spawned this round. CameraMediumKernel replaces it with the
-				// ray's queue index
-				record.rayIntersectionIndex = 0;
+				// the medium the camera ray starts in
+				var cameraStack = ${ getEmptyMediumStackFn }();
+				if ( cameraInVolume != 0u ) {
+
+					cameraStack = ${ getMediumStackAtPointFn }( ray.origin );
+
+				}
+
+				record.medium = ${ getCombinedMediumFn }( cameraStack );
+
+				${ rngInit }( globalSeed, indexUV, samples, 0u );
+				var scatterDist = 0.0;
+				${ ifFeature( 'FOG' )/* wgsl */`
+					scatterDist = ${ sampleFogDistanceFn }( record.medium, record.throughputColor, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DISTANCE } ) );
+				` }
+				record.scatterDist = scatterDist;
+
+				// queue the ray to be traced, in fog up to the scatter distance, as a whole struct like MaterialKernel
+				var queuedRay: ${ traceQueuedRayStruct };
+				queuedRay.origin = ray.origin;
+				queuedRay.direction = ray.direction;
+				queuedRay.pixelIndex = pixelIndex;
+				queuedRay.rngIndex = 0u;
+				queuedRay.sampleIndex = samples;
+				queuedRay.maxDist = select( ray.maxDist, select( scatterDist, min( ray.maxDist, scatterDist ), ray.maxDist > 0.0 ), scatterDist > 0.0 );
+
+				let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );
+				${ params.rayQueue }.rays[ rayIndex ] = queuedRay;
+				record.rayIntersectionIndex = i32( rayIndex );
 
 				// a whole struct is written to the buffer, not through the pointer alias, which Safari fails to compile
 				${ params.rayDataStorage }[ index ] = record;
