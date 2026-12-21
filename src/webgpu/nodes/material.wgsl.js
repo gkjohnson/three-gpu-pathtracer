@@ -138,7 +138,6 @@ export const FILTER_GLOSSY_DISABLED = 3.402823466e38;
 
 // Builds getSurfaceRecord from the given structs, texture sampling and vertex data lookups
 export const getSurfaceRecordFunc = ( {
-	materialStruct,
 	surfaceRecordStruct,
 	attributesStruct,
 	getVertex,
@@ -150,7 +149,7 @@ export const getSurfaceRecordFunc = ( {
 } ) => wgslTagFn/* wgsl */`
 	${ [ constants ] }
 	fn getSurfaceRecord(
-		material: ${ materialStruct },
+		materialIndex: u32,
 		objectColor: vec4f,
 		vertexData: ${ attributesStruct },
 		hit: ${ hitRecordStruct },
@@ -158,6 +157,7 @@ export const getSurfaceRecordFunc = ( {
 		blurRoughness: f32,
 	) -> ${ surfaceRecordStruct } {
 
+		let material = &${ materialsStorage }[ materialIndex ];
 		let side = hit.side;
 		let faceNormal = hit.normal;
 
@@ -184,7 +184,7 @@ export const getSurfaceRecordFunc = ( {
 				let bitangent = normalize( cross( baseNormal, tangent ) * vertexData.tangent.w );
 				let vTBN = mat3x3f( tangent, bitangent, baseNormal );
 
-				let uvPrime = material.normalMapTransform * vec3( ${ getUvFromChannel }( vertexData,material.normalMap ), 1.0 );
+				let uvPrime = ${ materialsStorage }[ materialIndex ].normalMapTransform * vec3( ${ getUvFromChannel }( vertexData,material.normalMap ), 1.0 );
 				var texNormal = ${ sampleTexel }( uvPrime.xy,material.normalMap, 0 ).xyz;
 				texNormal = texNormal * 2.0 - 1.0;
 				texNormal = texNormal * vec3f( material.normalScale, 1.0 );
@@ -205,12 +205,12 @@ export const getSurfaceRecordFunc = ( {
 			// the triangle's edges in world space, and in the bump map's uv space
 			let sigmaX = ( objectInfo.matrixWorld * vec4f( a1.position.xyz - a0.position.xyz, 0.0 ) ).xyz;
 			let sigmaY = ( objectInfo.matrixWorld * vec4f( a2.position.xyz - a0.position.xyz, 0.0 ) ).xyz;
-			let uv0 = ( material.bumpMapTransform * vec3f( ${ getUvFromChannel }( a0, material.bumpMap ), 1.0 ) ).xy;
-			let uv1 = ( material.bumpMapTransform * vec3f( ${ getUvFromChannel }( a1, material.bumpMap ), 1.0 ) ).xy;
-			let uv2 = ( material.bumpMapTransform * vec3f( ${ getUvFromChannel }( a2, material.bumpMap ), 1.0 ) ).xy;
+			let uv0 = ( ${ materialsStorage }[ materialIndex ].bumpMapTransform * vec3f( ${ getUvFromChannel }( a0, material.bumpMap ), 1.0 ) ).xy;
+			let uv1 = ( ${ materialsStorage }[ materialIndex ].bumpMapTransform * vec3f( ${ getUvFromChannel }( a1, material.bumpMap ), 1.0 ) ).xy;
+			let uv2 = ( ${ materialsStorage }[ materialIndex ].bumpMapTransform * vec3f( ${ getUvFromChannel }( a2, material.bumpMap ), 1.0 ) ).xy;
 
 			// the height gradient in uv space, with central differences one texel apart
-			let uv = ( material.bumpMapTransform * vec3f( ${ getUvFromChannel }( vertexData, material.bumpMap ), 1.0 ) ).xy;
+			let uv = ( ${ materialsStorage }[ materialIndex ].bumpMapTransform * vec3f( ${ getUvFromChannel }( vertexData, material.bumpMap ), 1.0 ) ).xy;
 			let texelSize = 1.0 / ${ getTextureSize }( material.bumpMap );
 			let dx = vec2f( texelSize.x, 0.0 );
 			let dy = vec2f( 0.0, texelSize.y );
@@ -243,14 +243,14 @@ export const getSurfaceRecordFunc = ( {
 
 		if ( material.map != -1 ) {
 
-			let uvPrime = material.mapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.map ), 1 );
+			let uvPrime = ${ materialsStorage }[ materialIndex ].mapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.map ), 1 );
 			albedo *= ${ sampleTexel }( uvPrime.xy,material.map, 0 );
 
 		}
 
 		if ( material.alphaMap != -1 ) {
 
-			let uvPrime = material.alphaMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.alphaMap ), 1 );
+			let uvPrime = ${ materialsStorage }[ materialIndex ].alphaMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.alphaMap ), 1 );
 			albedo.a *= ${ sampleTexel }( uvPrime.xy,material.alphaMap, 0 ).g;
 
 		}
@@ -258,7 +258,7 @@ export const getSurfaceRecordFunc = ( {
 		var roughness = material.roughness;
 		if ( material.roughnessMap != -1 ) {
 
-			let uvPrime = material.roughnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.roughnessMap ), 1 );
+			let uvPrime = ${ materialsStorage }[ materialIndex ].roughnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.roughnessMap ), 1 );
 			let texColor = ${ sampleTexel }( uvPrime.xy,material.roughnessMap, 0 );
 			roughness *= texColor.g;
 
@@ -267,7 +267,7 @@ export const getSurfaceRecordFunc = ( {
 		var metalness = material.metalness;
 		if ( material.metalnessMap != -1 ) {
 
-			let uvPrime = material.metalnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.metalnessMap ), 1 );
+			let uvPrime = ${ materialsStorage }[ materialIndex ].metalnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.metalnessMap ), 1 );
 			let texColor = ${ sampleTexel }( uvPrime.xy,material.metalnessMap, 0 );
 			metalness *= texColor.b;
 
@@ -276,7 +276,7 @@ export const getSurfaceRecordFunc = ( {
 		var emission = material.emissiveIntensity * material.emissive;
 		if ( material.emissiveMap != -1 ) {
 
-			let uvPrime = material.emissiveMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.emissiveMap ), 1 );
+			let uvPrime = ${ materialsStorage }[ materialIndex ].emissiveMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.emissiveMap ), 1 );
 			let texColor = ${ sampleTexel }( uvPrime.xy,material.emissiveMap, 0 );
 			emission *= texColor.rgb;
 
@@ -286,7 +286,7 @@ export const getSurfaceRecordFunc = ( {
 			surf.transmission = material.transmission;
 			if ( material.transmissionMap != -1 ) {
 
-				let uvPrime = material.transmissionMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.transmissionMap ), 1 );
+				let uvPrime = ${ materialsStorage }[ materialIndex ].transmissionMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.transmissionMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.transmissionMap, 0 );
 				surf.transmission *= texColor.r;
 
@@ -300,7 +300,7 @@ export const getSurfaceRecordFunc = ( {
 			surf.clearcoat = material.clearcoat;
 			if ( material.clearcoatMap != -1 ) {
 
-				let uvPrime = material.clearcoatMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.clearcoatMap ), 1 );
+				let uvPrime = ${ materialsStorage }[ materialIndex ].clearcoatMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.clearcoatMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.clearcoatMap, 0 );
 				surf.clearcoat *= texColor.r;
 
@@ -309,7 +309,7 @@ export const getSurfaceRecordFunc = ( {
 			surf.clearcoatRoughness = material.clearcoatRoughness;
 			if ( material.clearcoatRoughnessMap != -1 ) {
 
-				let uvPrime = material.clearcoatRoughnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.clearcoatRoughnessMap ), 1 );
+				let uvPrime = ${ materialsStorage }[ materialIndex ].clearcoatRoughnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.clearcoatRoughnessMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.clearcoatRoughnessMap, 0 );
 				surf.clearcoatRoughness *= texColor.g;
 
@@ -328,7 +328,7 @@ export const getSurfaceRecordFunc = ( {
 					let bitangent = normalize( cross( baseNormal, tangent ) * vertexData.tangent.w );
 					let vTBN = mat3x3f( tangent, bitangent, baseNormal );
 
-					let uvPrime = material.clearcoatNormalMapTransform * vec3( ${ getUvFromChannel }( vertexData,material.clearcoatNormalMap ), 1.0 );
+					let uvPrime = ${ materialsStorage }[ materialIndex ].clearcoatNormalMapTransform * vec3( ${ getUvFromChannel }( vertexData,material.clearcoatNormalMap ), 1.0 );
 					var texNormal = ${ sampleTexel }( uvPrime.xy,material.clearcoatNormalMap, 0 ).xyz;
 					texNormal = texNormal * 2.0 - 1.0;
 					texNormal = texNormal * vec3f( material.clearcoatNormalScale, 1.0 );
@@ -346,7 +346,7 @@ export const getSurfaceRecordFunc = ( {
 			surf.sheenColor = material.sheenColor;
 			if ( material.sheenColorMap != -1 ) {
 
-				let uvPrime = material.sheenColorMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.sheenColorMap ), 1 );
+				let uvPrime = ${ materialsStorage }[ materialIndex ].sheenColorMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.sheenColorMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.sheenColorMap, 0 );
 				surf.sheenColor *= texColor.rgb;
 
@@ -355,7 +355,7 @@ export const getSurfaceRecordFunc = ( {
 			surf.sheenRoughness = material.sheenRoughness;
 			if ( material.sheenRoughnessMap != -1 ) {
 
-				let uvPrime = material.sheenRoughnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.sheenRoughnessMap ), 1 );
+				let uvPrime = ${ materialsStorage }[ materialIndex ].sheenRoughnessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.sheenRoughnessMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.sheenRoughnessMap, 0 );
 				surf.sheenRoughness *= texColor.a;
 
@@ -367,7 +367,7 @@ export const getSurfaceRecordFunc = ( {
 			surf.iridescence = material.iridescence;
 			if ( material.iridescenceMap != -1 ) {
 
-				let uvPrime = material.iridescenceMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.iridescenceMap ), 1 );
+				let uvPrime = ${ materialsStorage }[ materialIndex ].iridescenceMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.iridescenceMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.iridescenceMap, 0 );
 				surf.iridescence *= texColor.r;
 
@@ -377,7 +377,7 @@ export const getSurfaceRecordFunc = ( {
 			surf.iridescenceThickness = material.iridescenceThicknessMaximum;
 			if ( material.iridescenceThicknessMap != -1 ) {
 
-				let uvPrime = material.iridescenceThicknessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.iridescenceThicknessMap ), 1 );
+				let uvPrime = ${ materialsStorage }[ materialIndex ].iridescenceThicknessMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.iridescenceThicknessMap ), 1 );
 				let texColor = ${ sampleTexel }( uvPrime.xy,material.iridescenceThicknessMap, 0 );
 
 				surf.iridescenceThickness = mix(
@@ -392,7 +392,7 @@ export const getSurfaceRecordFunc = ( {
 		var specularColor = material.specularColor;
 		if ( material.specularColorMap != -1 ) {
 
-			let uvPrime = material.specularColorMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.specularColorMap ), 1 );
+			let uvPrime = ${ materialsStorage }[ materialIndex ].specularColorMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.specularColorMap ), 1 );
 			let texColor = ${ sampleTexel }( uvPrime.xy,material.specularColorMap, 0 );
 			specularColor *= texColor.rgb;
 
@@ -401,7 +401,7 @@ export const getSurfaceRecordFunc = ( {
 		var specularIntensity = material.specularIntensity;
 		if ( material.specularIntensityMap != -1 ) {
 
-			let uvPrime = material.specularIntensityMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.specularIntensityMap ), 1 );
+			let uvPrime = ${ materialsStorage }[ materialIndex ].specularIntensityMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.specularIntensityMap ), 1 );
 			let texColor = ${ sampleTexel }( uvPrime.xy,material.specularIntensityMap, 0 );
 			specularIntensity *= texColor.a;
 
@@ -413,7 +413,7 @@ export const getSurfaceRecordFunc = ( {
 			surf.anisotropyVector = material.anisotropy * vec2f( cos( material.anisotropyRotation ), sin( material.anisotropyRotation ) );
 			if ( material.anisotropyMap != -1 ) {
 
-				let uvPrime = material.anisotropyMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.anisotropyMap ), 1.0 );
+				let uvPrime = ${ materialsStorage }[ materialIndex ].anisotropyMapTransform * vec3f( ${ getUvFromChannel }( vertexData,material.anisotropyMap ), 1.0 );
 				let aniTex = ${ sampleTexel }( uvPrime.xy,material.anisotropyMap, 0 );
 
 				// map rg encode the direction ([-1,1]), b the strength; rotate + scale by the material anisotropy.
@@ -855,7 +855,7 @@ export const getHitEmissionFunc = wgslTagFn/* wgsl */ `
 				vertexData.position = ( matrixWorld * vec4f( vertexData.position, 1.0 ) ).xyz;
 
 				let objectColor = ${ objectsStorage }[ objectIndex ].color;
-				return ${ getSurfaceRecord }( ${ materialsStorage }[ materialIndex ], objectColor, vertexData, hit, view, 0.0 ).emission;
+				return ${ getSurfaceRecord }( materialIndex, objectColor, vertexData, hit, view, 0.0 ).emission;
 
 			}
 		` }

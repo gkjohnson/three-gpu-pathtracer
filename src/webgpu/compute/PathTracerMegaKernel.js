@@ -77,7 +77,6 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const applyDispersionFn = contextProxyFn( 'shadingModel.fns.applyDispersion' );
 		const isAuxSurfaceFn = contextProxyFn( 'shadingModel.fns.isAuxSurface' );
 		const isMatteFn = contextProxyFn( 'shadingModel.fns.isMatte' );
-		const materialsStorage = contextProxy( 'shadingModel.storage.materials' );
 		const objectsStorage = contextProxy( 'bvhData.storage.objects' );
 
 		// environment resources
@@ -493,9 +492,8 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						hit.indices = hitResult.indices.xyz;
 						hit.dist = hitResult.dist;
 
-						// whole structs, not pointer aliases, which Safari fails to compile
+						// a whole struct, not a pointer alias, which Safari fails to compile
 						let objectInfo = ${ objectsStorage }[ hit.objectIndex ];
-						let materialInfo = ${ materialsStorage }[ objectInfo.materialIndex ];
 
 						var vertexData = ${ sampleTrianglePointFn }( hit.barycoord, hit.indices, objectInfo.attributesOffset );
 						vertexData.normal = normalize( transpose( objectInfo.inverseMatrixWorld ) * vec4f( vertexData.normal.xyz, 0.0 ) );
@@ -507,7 +505,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						// blur glossy surfaces after low pdf bounces, Cycles' filter glossy
 						let blurRoughness = sqrt( clamp( 1.0 - filterGlossy * minPdf, 0.0, 1.0 ) ) * 0.5;
 
-						var surface = ${ getSurfaceRecordFn }( materialInfo, objectInfo.color, vertexData, hit, view, blurRoughness );
+						var surface = ${ getSurfaceRecordFn }( objectInfo.materialIndex, objectInfo.color, vertexData, hit, view, blurRoughness );
 						let materialMedium = ${ getMaterialMediumFn }( objectInfo.materialIndex );
 
 						// a matte surface hit by the camera renders transparent. Lights passed stay, added after the loop

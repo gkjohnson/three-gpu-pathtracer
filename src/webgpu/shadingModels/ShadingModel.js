@@ -116,8 +116,9 @@ export class ShadingModel {
 	 * - "structs.surfaceRecord": the struct a surface is evaluated into at a hit.
 	 * - "fns.sampleTexel": ( uv, map, lod ) -> vec4f, sampling a material's texture from the atlas.
 	 * - "fns.getTextureSize": ( map ) -> vec2f, the size of a material's texture in the atlas.
-	 * - "fns.getSurfaceRecord": ( material, objectColor, vertexData, hit, view, blurRoughness ) -> SurfaceRecord,
-	 *   reading the surface from the material struct at a HitRecord, tinted by the object's instance color.
+	 * - "fns.getSurfaceRecord": ( materialIndex, objectColor, vertexData, hit, view, blurRoughness ) -> SurfaceRecord,
+	 *   reading the surface from the material at a HitRecord, tinted by the object's instance color. Reading only the
+	 *   fields used from "storage.materials" is faster than copying the whole material struct.
 	 * - "fns.bsdfSample": ( hit, surface, worldView ) -> ScatterRecord, sampling the next direction, with its
 	 *   "scatterType" set to SCATTER_DIFFUSE, SCATTER_GLOSSY or SCATTER_TRANSMISSION for the bounce limits.
 	 * - "fns.bsdfEvalPdf": ( hit, surface, worldView, worldLight ) -> ScatterRecord, the bsdf value and sampling
@@ -140,7 +141,7 @@ export class ShadingModel {
 	 */
 	updateFunctions() {
 
-		const { structs, fns, textureAtlas } = this;
+		const { structs, storage, fns, textureAtlas } = this;
 		structs.material = materialStruct;
 		structs.surfaceRecord = surfaceRecordStruct;
 
@@ -150,7 +151,7 @@ export class ShadingModel {
 		fns.getSurfaceRecord = wgslTagFn/* wgsl */`
 
 			fn getSurfaceRecord(
-				material: ${ structs.material },
+				materialIndex: u32,
 				objectColor: vec4f,
 				vertexData: ${ contextProxy( 'bvhData.structs.attributes' ) },
 				hit: ${ hitRecordStruct },
@@ -160,7 +161,7 @@ export class ShadingModel {
 
 				var surf: ${ structs.surfaceRecord };
 				surf.normal = hit.normal;
-				surf.color = material.color * objectColor.rgb;
+				surf.color = ${ storage.materials }[ materialIndex ].color * objectColor.rgb;
 				surf.opacity = 1.0;
 				return surf;
 

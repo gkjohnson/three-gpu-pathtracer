@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: Each wavefront pass starts new paths and traces before resolving them, so the first pass after a camera move no longer goes unused and the low resolution preview renders the same image in one pass fewer.
 - WebGPUPathTracer: "maxBounces" defaults to 12 rather than 15, with 4 diffuse, 4 glossy and 12 transmission bounces, as in Cycles' defaults.
 - OIDNDenoiser: Requires "oidn-webgpu" 0.7.1. Takes "loadDenoiser" in place of the deprecated "initUNetFromURL", and the "maxTileSize" and "dynamicTile" options are removed since the library now sizes its own tiles.
+- WebGPUPathTracer: Surfaces read only the material fields they use rather than copying the whole material, which renders slightly faster.
 
 ### Fixed
 - WebGPUPathTracer: Scenes with a FogVolumeNodeMaterial crashing.
