@@ -207,6 +207,14 @@ export class LightsInfoUniformStruct {
 				floatArray[ baseIndex + ( index ++ ) ] = target.x;
 				floatArray[ baseIndex + ( index ++ ) ] = target.y;
 				floatArray[ baseIndex + ( index ++ ) ] = target.z;
+				index ++;
+
+				// sample 4
+				index += 4;
+
+				// sample 5
+				// radius, the angular radius of the light's disk in radians, for soft shadows
+				floatArray[ baseIndex + ( index ++ ) ] = l.radius || 0;
 
 			} else if ( l.isSunLight ) {
 
