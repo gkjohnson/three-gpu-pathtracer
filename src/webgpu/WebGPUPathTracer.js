@@ -386,10 +386,11 @@ function getArrayCameraRayFn( arrayCamera ) {
 export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
-	 * Maximum number of times a ray can scatter before the path is terminated. Higher values
-	 * resolve more indirect light at the cost of speed.
+	 * Maximum number of times a ray can scatter before the path is terminated, of every kind. Higher values
+	 * resolve more indirect light at the cost of speed. See also {@link WebGPUPathTracer#maxDiffuseBounces},
+	 * {@link WebGPUPathTracer#maxGlossyBounces} and {@link WebGPUPathTracer#maxTransmissiveBounces}.
 	 * @type {number}
-	 * @default 15
+	 * @default 12
 	 */
 	get maxBounces() {
 
@@ -449,6 +450,62 @@ export class WebGPUPathTracer extends EventDispatcher {
 	set maxTransparentBounces( v ) {
 
 		this._pathTracer.maxTransparentBounces = v;
+		this.reset();
+
+	}
+
+	/**
+	 * Maximum number of diffuse bounces a path can take, within {@link WebGPUPathTracer#maxBounces}.
+	 * @type {number}
+	 * @default 4
+	 */
+	get maxDiffuseBounces() {
+
+		return this._pathTracer.maxDiffuseBounces;
+
+	}
+
+	set maxDiffuseBounces( v ) {
+
+		this._pathTracer.maxDiffuseBounces = v;
+		this.reset();
+
+	}
+
+	/**
+	 * Maximum number of glossy bounces a path can take, reflections off specular, clearcoat and glass surfaces,
+	 * within {@link WebGPUPathTracer#maxBounces}.
+	 * @type {number}
+	 * @default 4
+	 */
+	get maxGlossyBounces() {
+
+		return this._pathTracer.maxGlossyBounces;
+
+	}
+
+	set maxGlossyBounces( v ) {
+
+		this._pathTracer.maxGlossyBounces = v;
+		this.reset();
+
+	}
+
+	/**
+	 * Maximum number of refractions through transmissive surfaces, like glass and water, a path can take, within
+	 * {@link WebGPUPathTracer#maxBounces}. Kept high so glass stays clear while the other bounces stay few.
+	 * @type {number}
+	 * @default 12
+	 */
+	get maxTransmissiveBounces() {
+
+		return this._pathTracer.maxTransmissiveBounces;
+
+	}
+
+	set maxTransmissiveBounces( v ) {
+
+		this._pathTracer.maxTransmissiveBounces = v;
 		this.reset();
 
 	}

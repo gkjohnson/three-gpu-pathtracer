@@ -103,6 +103,9 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 			kernel,
 			maxBounces,
 			maxTransparentBounces,
+			maxDiffuseBounces,
+			maxGlossyBounces,
+			maxTransmissiveBounces,
 			maxSubsurfaceBounces,
 			maxFogBounces,
 			cameraInVolume,
@@ -120,6 +123,9 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 		kernel.maxBounces = maxBounces;
 		kernel.maxTransparentBounces = maxTransparentBounces;
+		kernel.maxDiffuseBounces = maxDiffuseBounces;
+		kernel.maxGlossyBounces = maxGlossyBounces;
+		kernel.maxTransmissiveBounces = maxTransmissiveBounces;
 		kernel.maxSubsurfaceBounces = maxSubsurfaceBounces;
 		kernel.maxFogBounces = maxFogBounces;
 		kernel.cameraInVolume = Number( cameraInVolume );

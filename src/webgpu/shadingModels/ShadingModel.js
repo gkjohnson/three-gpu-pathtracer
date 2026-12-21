@@ -6,7 +6,7 @@ import { NodeProxyObject } from '../nodes/NodeProxyObject.js';
 import { AtlasTexture } from '../AtlasTexture.js';
 import { rand2, RNG_INDEX_SCATTER_DIRECTION } from '../nodes/random.wgsl.js';
 import { diffuseDirectionFunc } from '../nodes/sampling.wgsl.js';
-import { hitRecordStruct, scatterRecordStruct, materialMediumStruct } from '../nodes/structs.wgsl.js';
+import { hitRecordStruct, scatterRecordStruct, materialMediumStruct, SCATTER_DIFFUSE } from '../nodes/structs.wgsl.js';
 import { getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
 import { getTextureHash } from '../../core/utils/sceneUpdateUtils.js';
 import { MaterialFeatures } from '../../uniforms/MaterialsTexture.js';
@@ -118,7 +118,8 @@ export class ShadingModel {
 	 * - "fns.getTextureSize": ( map ) -> vec2f, the size of a material's texture in the atlas.
 	 * - "fns.getSurfaceRecord": ( material, objectColor, vertexData, hit, view, blurRoughness ) -> SurfaceRecord,
 	 *   reading the surface from the material struct at a HitRecord, tinted by the object's instance color.
-	 * - "fns.bsdfSample": ( hit, surface, worldView ) -> ScatterRecord, sampling the next direction.
+	 * - "fns.bsdfSample": ( hit, surface, worldView ) -> ScatterRecord, sampling the next direction, with its
+	 *   "scatterType" set to SCATTER_DIFFUSE, SCATTER_GLOSSY or SCATTER_TRANSMISSION for the bounce limits.
 	 * - "fns.bsdfEvalPdf": ( hit, surface, worldView, worldLight ) -> ScatterRecord, the bsdf value and sampling
 	 *   pdf for a given light direction, used by next event estimation.
 	 * - "fns.getHitOpacity": ( materialIndex, objectAlpha, indices, attributesOffset, barycoord, side ) -> f32, the
@@ -179,6 +180,7 @@ export class ShadingModel {
 				record.color = surf.color * max( wi.z, 0.0 ) / PI;
 				record.pdf = max( wi.z, 0.0 ) / PI;
 				record.direction = normalize( basis * wi );
+				record.scatterType = ${ SCATTER_DIFFUSE }u;
 
 				return record;
 

@@ -20,6 +20,9 @@ import {
 	materialMediumStruct,
 	materialStruct as gltfMaterialStruct,
 	surfaceRecordStruct as gltfSurfaceRecordStruct,
+	SCATTER_DIFFUSE,
+	SCATTER_GLOSSY,
+	SCATTER_TRANSMISSION,
 } from '../nodes/structs.wgsl.js';
 import { rand1, rand2, RNG_INDEX_SCATTER_DIRECTION, RNG_INDEX_SCATTER_TYPE } from '../nodes/random.wgsl.js';
 import { ifFeature } from '../nodes/features.js';
@@ -382,7 +385,6 @@ export class GLTFShadingModel extends ShadingModel {
 
 				var result: ${ scatterRecordStruct };
 				result.color = vec3f( 0.0 );
-				result.isTransmissive = false;
 				result.direction = vec3f( 0.0 );
 				result.pdf = 0.0;
 
@@ -411,6 +413,9 @@ export class GLTFShadingModel extends ShadingModel {
 				// output
 				var wi: vec3f;
 				var wh: vec3f;
+
+				// the sampled lobe's kind, for the bounce limits
+				var scatterType = ${ SCATTER_GLOSSY }u;
 
 				// TODO: see if we can clean up these flags so they're not necessary
 				var isTransmissionLobe = false;
@@ -490,6 +495,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 						let fresnelSample = ( lobeSample - cdfSpecular ) / ( cdfTransmission - cdfSpecular );
 						let doReflect = fresnelSample < fresnel.reflectProbability;
+						scatterType = select( ${ SCATTER_TRANSMISSION }u, ${ SCATTER_GLOSSY }u, doReflect );
 						if ( doReflect ) {
 
 							wi = - normalize( reflect( wo, wh ) );
@@ -536,6 +542,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 					// diffuse
 					// all diffuse BRDF variants share the EON sampling proposal
+					scatterType = ${ SCATTER_DIFFUSE }u;
 					wi = ${ eonDirectionFunc }( wo, surf.diffuseRoughness, directionUV );
 					wh = normalize( wi + wo );
 
@@ -563,7 +570,6 @@ export class GLTFShadingModel extends ShadingModel {
 							deltaTransmittance * ${ SINGULAR_EVENT_SCALE };
 						result.direction = worldWi;
 						result.pdf = weights.transmission * deltaProbability * ${ SINGULAR_EVENT_SCALE };
-						result.isTransmissive = dot( worldWi, surf.faceNormal ) < 0.0;
 
 					} else
 				` } {
@@ -578,6 +584,7 @@ export class GLTFShadingModel extends ShadingModel {
 				// hemisphere carry no energy - their loss is refunded by the compensation tables
 				let invalid = isDead || ( ! isTransmissionLobe && wi.z <= 0.0 );
 				result.color *= select( 1.0, 0.0, invalid );
+				result.scatterType = scatterType;
 
 				return result;
 
@@ -594,7 +601,6 @@ export class GLTFShadingModel extends ShadingModel {
 
 				var result: ${ scatterRecordStruct };
 				result.color = vec3f( 0.0 );
-				result.isTransmissive = false;
 				result.direction = worldWi;
 				result.pdf = 0.0;
 
@@ -726,9 +732,6 @@ export class GLTFShadingModel extends ShadingModel {
 
 				// evaluate the bsdf for the direction
 				result.color = ${ bsdfEvalFunc }( ctx, surf ) * abs( wi.z );
-
-				// a direction crossing below the surface enters or leaves the volume
-				result.isTransmissive = isTransmission && dot( worldWi, surf.faceNormal ) < 0.0;
 
 				return result;
 
