@@ -7,7 +7,10 @@ import { contextProxyFn, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import {
 	rngInit, rand1, rand2, RNG_INDEX_RAY_JITTER, RNG_INDEX_DISPERSION_WAVELENGTH, RNG_INDEX_MEDIUM_DISTANCE,
 } from '../../nodes/random.wgsl.js';
-import { rayDataStruct, traceQueuedRayStruct, rayQueueStruct, pixelQueueStruct, NO_PIXEL } from './structs.js';
+import {
+	rayDataStruct, traceQueuedRayStruct, rayQueueStruct, pixelQueueStruct, slotListsStruct,
+	NO_PIXEL, SLOT_LIST_COUNT, TRACED_LIST,
+} from './structs.js';
 import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sampleFogDistanceFn } from '../../nodes/medium.wgsl.js';
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
@@ -40,6 +43,7 @@ export class CameraRayKernel extends ComputeKernel {
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
 			pixelQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), pixelQueueStruct ),
 			rayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
+			slotLists: storageStruct( new StorageBufferAttribute( 1, 1 ), slotListsStruct ),
 
 			globalId: globalId,
 		};
@@ -150,7 +154,6 @@ export class CameraRayKernel extends ComputeKernel {
 
 					rayDataStorage[ index ].pixelIndex = ${ NO_PIXEL }u;
 					rayDataStorage[ index ].hit.objectIndex = - 1;
-					rayDataStorage[ index ].rayIntersectionIndex = - 1;
 					rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 					return;
 
@@ -211,6 +214,11 @@ export class CameraRayKernel extends ComputeKernel {
 
 				// a whole struct is written to the buffer, not through the pointer alias, which Safari fails to compile
 				${ params.rayDataStorage }[ index ] = record;
+
+				// add the slot to the traced list
+				let listStride = arrayLength( &${ params.slotLists }.slots ) / ${ SLOT_LIST_COUNT }u;
+				let tracedIndex = atomicAdd( &${ params.slotLists }.tracedLength, 1u );
+				${ params.slotLists }.slots[ ${ TRACED_LIST }u * listStride + tracedIndex ] = index;
 
 				// write the active params & dispatched flag
 				textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ${ SAMPLE_ACTIVE_FLAG }u | ${ SAMPLE_DISPATCHED_FLAG }u | samples ) );

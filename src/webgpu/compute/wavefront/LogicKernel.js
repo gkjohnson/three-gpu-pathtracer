@@ -2,7 +2,7 @@ import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { createAuxTarget, createOutputTarget, createSampleCountTarget } from '../targets.js';
 import { blendAuxFn, AUX_LAYERS } from '../../nodes/auxiliary.wgsl.js';
-import { uniform, storage, textureStore, globalId } from 'three/tsl';
+import { uniform, storage, storageStruct, textureStore, globalId } from 'three/tsl';
 import { proxy, proxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { misHeuristicFn, weightedAlphaBlendFn } from '../../nodes/sampling.wgsl.js';
 import { clampPathContributionFunc, isTerminatingScatterFunc } from '../../nodes/utils.wgsl.js';
@@ -14,7 +14,10 @@ import {
 } from '../../nodes/random.wgsl.js';
 import { LIGHT_FAR_DISTANCE } from '../../nodes/lights.wgsl.js';
 import { scatterRecordStruct } from '../../nodes/structs.wgsl.js';
-import { rayDataStruct, intersectionResultStruct, shadowTraceResultStruct, NO_PIXEL } from './structs.js';
+import {
+	rayDataStruct, intersectionResultStruct, shadowTraceResultStruct, slotListsStruct,
+	NO_PIXEL, SLOT_LIST_COUNT, TRACED_LIST, SHADE_LIST,
+} from './structs.js';
 import { getMediumSegmentWeightFn } from '../../nodes/medium.wgsl.js';
 import { ifFeature } from '../../nodes/features.js';
 import { SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
@@ -42,11 +45,13 @@ export class LogicKernel extends ComputeKernel {
 			// settings
 			globalSeed: uniform( 0, 'uint' ),
 			misEnabled: uniform( 1, 'uint' ),
-			rayCount: uniform( 0, 'uint' ),
 			maxBounces: uniform( 5, 'uint' ),
 			transmissiveBackground: uniform( TRANSMISSIVE_BACKGROUND_OVERLAY ),
 			accumulateAux: uniform( 0, 'uint' ),
 			lowResMode: uniform( 0, 'uint' ),
+
+			// runs over the traced list and fills the shade list
+			slotLists: storageStruct( new StorageBufferAttribute( 1, 1 ), slotListsStruct ),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
 			rayIntersectionsStorage: storage( new StorageBufferAttribute( 1, 1 ), intersectionResultStruct ),
@@ -75,7 +80,6 @@ export class LogicKernel extends ComputeKernel {
 				// settings
 				globalSeed: u32,
 				misEnabled: u32,
-				rayCount: u32,
 				maxBounces: u32,
 				transmissiveBackground: u32,
 				accumulateAux: u32,
@@ -87,24 +91,19 @@ export class LogicKernel extends ComputeKernel {
 				let rayDataStorage = &${ params.rayDataStorage };
 				let rayIntersectionsStorage = &${ params.rayIntersectionsStorage };
 				let shadowRayIntersectionsStorage = &${ params.shadowRayIntersectionsStorage };
+				let listStride = arrayLength( &${ params.slotLists }.slots ) / ${ SLOT_LIST_COUNT }u;
 
-				// bound by "rayCount" rather than the pool length. See MaterialKernel
-				let index = globalId.x;
-				if ( index >= rayCount ) {
+				// past the end of the traced list
+				if ( globalId.x >= atomicLoad( &${ params.slotLists }.logicLength ) ) {
 
 					return;
 
 				}
 
-				// skip slots that have never spawned a ray
+				let index = ${ params.slotLists }.slots[ ${ TRACED_LIST }u * listStride + globalId.x ];
+
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
 				let input = ${ params.rayDataStorage }[ index ];
-				if ( input.rayIntersectionIndex < 0 ) {
-
-					return;
-
-				}
-
 				let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
 				${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth + input.subsurfaceBounces );
 
@@ -389,6 +388,10 @@ export class LogicKernel extends ComputeKernel {
 					rayDataStorage[ index ].pixelIndex = ${ NO_PIXEL }u;
 
 				} else {
+
+					// add the slot to the shade list
+					let shadeIndex = atomicAdd( &${ params.slotLists }.shadeLength, 1u );
+					${ params.slotLists }.slots[ ${ SHADE_LIST }u * listStride + shadeIndex ] = index;
 
 					// the low res preview shows the path so far, which the first sample overwrites
 					if ( lowResMode != 0u && storedSamples == 0u ) {

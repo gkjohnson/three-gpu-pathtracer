@@ -4,10 +4,10 @@ import { ComputeKernel } from '../ComputeKernel.js';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 
 // Converts a queue's atomic length into indirect dispatch arguments so the trace kernels can be dispatched with
-// exactly as many threads as there are queued rays. Every queue's length is its first word.
+// exactly as many threads as there are queued rays. "lengthIndex" is the word that holds the length.
 export class QueueLengthToDispatchKernel extends ComputeKernel {
 
-	constructor( workgroupSize = 64 ) {
+	constructor( lengthIndex = 0, workgroupSize = 64 ) {
 
 		const params = {
 			queue: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toAtomic(),
@@ -19,7 +19,7 @@ export class QueueLengthToDispatchKernel extends ComputeKernel {
 
 				let outputDispatch = &${ params.outputDispatch };
 
-				let queueLength = atomicLoad( &${ params.queue }[ 0 ] );
+				let queueLength = atomicLoad( &${ params.queue }[ ${ lengthIndex }u ] );
 				outputDispatch[ 0 ] = ( queueLength + ${ workgroupSize - 1 }u ) / ${ workgroupSize }u;
 				outputDispatch[ 1 ] = 1u;
 				outputDispatch[ 2 ] = 1u;

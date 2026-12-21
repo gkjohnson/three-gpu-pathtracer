@@ -1,8 +1,8 @@
 import { StorageBufferAttribute } from 'three/webgpu';
-import { uniform, storage, globalId } from 'three/tsl';
+import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { contextProxy, wgslTagFn, wgslTagCode } from 'three-mesh-bvh/webgpu';
-import { rayDataStruct } from './structs.js';
+import { rayDataStruct, slotListsStruct, SLOT_LIST_COUNT, SHADE_LIST } from './structs.js';
 import { ifFeature } from '../../nodes/features.js';
 
 // Sorts the path slots by material graph so neighboring MaterialKernel threads run the same graph. A counting sort, as
@@ -15,12 +15,12 @@ export class SortByMaterialKernel extends ComputeKernel {
 		const { pass = 'count' } = options;
 
 		const params = {
-			rayCount: uniform( 0, 'uint' ),
 			keyCount: uniform( 1, 'uint' ),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ).toReadOnly(),
 			materialSortOffsets: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toAtomic(),
 			materialSortIndices: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ),
+			slotLists: storageStruct( new StorageBufferAttribute( 1, 1 ), slotListsStruct ),
 
 			globalId: globalId,
 		};
@@ -44,12 +44,16 @@ export class SortByMaterialKernel extends ComputeKernel {
 		const slotPass = wgslTagCode/* wgsl */`
 
 			let rayDataStorage = &${ params.rayDataStorage };
-			let index = globalId.x;
-			if ( index >= rayCount ) {
+			let listStride = arrayLength( &${ params.slotLists }.slots ) / ${ SLOT_LIST_COUNT }u;
+
+			// past the end of the shade list
+			if ( globalId.x >= atomicLoad( &${ params.slotLists }.shadeLength ) ) {
 
 				return;
 
 			}
+
+			let index = ${ params.slotLists }.slots[ ${ SHADE_LIST }u * listStride + globalId.x ];
 
 			// the key is the material's graph, which only shading models with material graphs have
 			var key = 0u;
@@ -78,7 +82,7 @@ export class SortByMaterialKernel extends ComputeKernel {
 
 		const fn = wgslTagFn/* wgsl */`
 
-			fn compute( rayCount: u32, keyCount: u32, globalId: vec3u ) -> void {
+			fn compute( keyCount: u32, globalId: vec3u ) -> void {
 
 				${ pass === 'offsets' ? offsetsPass : slotPass }
 

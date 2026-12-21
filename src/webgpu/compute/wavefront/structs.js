@@ -185,5 +185,20 @@ export const pixelQueueStruct = new StructTypeNode( {
 	pixels: 'array<u32>',
 }, 'PixelQueue' );
 
+// The path slots with work, in two lists: "traced" for LogicKernel and "shade" for MaterialKernel. Both are in "slots",
+// one after the other, each with room for every slot. LogicKernel reads "logicLength", since "tracedLength" is reset
+// before it runs
+export const SLOT_LISTS_HEADER = 3;
+export const SHADE_LIST_LENGTH = 1;
+export const SLOT_LIST_COUNT = 2;
+export const TRACED_LIST = 0;
+export const SHADE_LIST = 1;
+export const slotListsStruct = new StructTypeNode( {
+	tracedLength: { type: 'uint', atomic: true },
+	shadeLength: { type: 'uint', atomic: true },
+	logicLength: { type: 'uint', atomic: true },
+	slots: 'array<u32>',
+}, 'SlotLists' );
+
 // the pixel index of an idle path slot
 export const NO_PIXEL = 0xFFFFFFFF;
