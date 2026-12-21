@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Fixed
 - WebGPUPathTracer: Scenes with a FogVolumeNodeMaterial crashing.
+- WebGPUPathTracer: Node materials failing to compile with three.js r188.
 
 ## [0.0.31] - 2026.12.10
 ### Changed
