@@ -2321,6 +2321,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	dispose() {
 
+		// stop a "setScene" call still building, which would otherwise set its scene up on the disposed tracer
+		this._sceneAbortController.abort();
+
 		this._pathTracer.dispose();
 		this._bvhData.dispose();
 		this._lightsInfo.dispose();
