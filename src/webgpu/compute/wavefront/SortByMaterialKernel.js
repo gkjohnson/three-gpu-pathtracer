@@ -3,6 +3,7 @@ import { uniform, storage, globalId } from 'three/tsl';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { contextProxy, wgslTagFn, wgslTagCode } from 'three-mesh-bvh/webgpu';
 import { rayDataStruct } from './structs.js';
+import { ifFeature } from '../../nodes/features.js';
 
 // Sorts the path slots by material graph so neighboring MaterialKernel threads run the same graph. A counting sort, as
 // in Cycles: "count" counts the slots per graph, "offsets" turns the counts into offsets on one thread, and "write"
@@ -50,14 +51,17 @@ export class SortByMaterialKernel extends ComputeKernel {
 
 			}
 
+			// the key is the material's graph, which only shading models with material graphs have
 			var key = 0u;
-			let objectIndex = rayDataStorage[ index ].hit.objectIndex;
-			if ( objectIndex >= 0 && rayDataStorage[ index ].walkPending == 0u && rayDataStorage[ index ].fogScatter == 0u ) {
+			${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
+				let objectIndex = rayDataStorage[ index ].hit.objectIndex;
+				if ( objectIndex >= 0 && rayDataStorage[ index ].walkPending == 0u && rayDataStorage[ index ].fogScatter == 0u ) {
 
-				let materialIndex = ${ objectsStorage }[ u32( objectIndex ) ].materialIndex;
-				key = u32( ${ materialsStorage }[ materialIndex ].graphIndex + 1 );
+					let materialIndex = ${ objectsStorage }[ u32( objectIndex ) ].materialIndex;
+					key = u32( ${ materialsStorage }[ materialIndex ].graphIndex + 1 );
 
-			}
+				}
+			` }
 
 			${ pass === 'write' ? wgslTagCode/* wgsl */`
 
