@@ -1759,6 +1759,16 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			}
 
+		} ).catch( error => {
+
+			// the read back is aborted if the device is destroyed or lost first, such as when the renderer is
+			// disposed with a read in flight. There are no counts to report then
+			if ( error.name !== 'AbortError' ) {
+
+				throw error;
+
+			}
+
 		} );
 
 	}

@@ -682,6 +682,15 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 					unfinishedPixels = counts.unfinishedPixels;
 
+				} ).catch( error => {
+
+					// aborted if the device is destroyed or lost first, as in "WebGPUPathTracer._measureSamples"
+					if ( error.name !== 'AbortError' ) {
+
+						throw error;
+
+					}
+
 				} );
 
 			}
