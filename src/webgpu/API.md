@@ -801,8 +801,8 @@ Replaces the random number generator and recompiles the kernels.
 setCamera( camera: Camera ): void
 ```
 
-Replaces the camera the rays are generated from. Cameras with a `getCameraRayFn`, such as
-`PhysicalCamera` and `EquirectCamera`, provide their own ray generation, and optionally
+Replaces the camera the rays are generated from. `ArrayCamera` renders each camera in its viewport. Cameras with
+a `getCameraRayFn`, such as `PhysicalCamera` and `EquirectCamera`, provide their own ray generation, and optionally
 `getRayOriginBounds( box, boundsToWorld )`, the bounds of where their rays start in camera space.
 Its WGSL `getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray ) -> bool` receives the
 pixel to render and a `[ 0, 1 )` random sample for the point within it, and returns false to skip

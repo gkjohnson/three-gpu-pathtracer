@@ -1,5 +1,5 @@
-import { Box3, DataTexture, RGBAFormat, EventDispatcher, LinearFilter, RepeatWrapping, ClampToEdgeWrapping, MathUtils, Vector2, Vector3, Scene, PerspectiveCamera, Color, NoToneMapping, HalfFloatType, Timer, MeshBasicNodeMaterial, Matrix3, Matrix4, WebGPUCoordinateSystem, RenderTarget, NormalBlending, NoBlending } from 'three/webgpu';
-import { uv, uniform, varying } from 'three/tsl';
+import { Box3, DataTexture, RGBAFormat, EventDispatcher, LinearFilter, RepeatWrapping, ClampToEdgeWrapping, MathUtils, Vector2, Vector3, Scene, PerspectiveCamera, Color, NoToneMapping, HalfFloatType, Timer, MeshBasicNodeMaterial, Matrix3, Matrix4, Vector4, WebGPUCoordinateSystem, RenderTarget, NormalBlending, NoBlending } from 'three/webgpu';
+import { uv, uniform, uniformArray, int, varying } from 'three/tsl';
 import { MeshBVH, SAH } from 'three-mesh-bvh';
 import { ndcToCameraRay, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
@@ -19,7 +19,7 @@ import { AuxDebugMaterial } from './materials/debug/AuxDebugMaterial.js';
 import { setCommonAttributes } from '../core/utils/GeometryPreparationUtils.js';
 import { getLights } from '../core/utils/sceneUpdateUtils.js';
 import { GLTFShadingModel } from './shadingModels/GLTFShadingModel.js';
-import { expandByNearPlane } from './shims/nearPlaneBounds.js';
+import { expandByNearPlane } from '../utils/nearPlaneBounds.js';
 import { TRANSMISSIVE_BACKGROUND_OVERLAY, RANDOM_SOBOL } from './constants.js';
 import { createOutputTarget } from './compute/targets.js';
 /** @import { Camera, Scene, Texture, WebGPURenderer } from 'three/webgpu' */
@@ -47,6 +47,8 @@ const _originToWorld = /* @__PURE__ */ new Matrix4();
 const _rotationMatrix = /* @__PURE__ */ new Matrix4();
 const _outputRegion = /* @__PURE__ */ new Box3();
 const _drawingBufferSize = /* @__PURE__ */ new Vector2();
+const _worldToArrayCamera = /* @__PURE__ */ new Matrix4();
+const _cameraToArrayCamera = /* @__PURE__ */ new Matrix4();
 
 // milliseconds between sample count readbacks while waiting for the render to complete
 const COMPLETE_CHECK_INTERVAL = 250;
@@ -236,6 +238,97 @@ class TextureCache {
 		return needsUpdate;
 
 	}
+
+}
+
+// The ray generation of an "ArrayCamera", each pixel from the camera whose viewport holds it, in the shape a camera's
+// "getCameraRayFn" returns
+function getArrayCameraRayFn( arrayCamera ) {
+
+	const cameraCount = int( 0 );
+	const cameraWorldMatrices = uniformArray( [], 'mat4' );
+	const inverseProjectionMatrices = uniformArray( [], 'mat4' );
+	const viewports = uniformArray( [], 'vec4' );
+
+	const fn = wgslTagFn/* wgsl */`
+		fn getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray: ptr<function, ${ rayStruct }> ) -> bool {
+
+			let point = vec2f( pixel ) + sample;
+
+			for ( var i = 0u; i < ${ cameraCount }u; i ++ ) {
+
+				let viewport = ${ viewports }[ i ];
+				let viewportMax = viewport.xy + viewport.zw;
+				if ( all( point >= viewport.xy ) && all( point < viewportMax ) ) {
+
+					let cameraUv = ( point - viewport.xy ) / viewport.zw;
+					let ndc = cameraUv * 2.0 - vec2f( 1.0 );
+					*ray = ${ ndcToCameraRay }( ndc, ${ cameraWorldMatrices }[ i ], ${ inverseProjectionMatrices }[ i ] );
+					return true;
+
+				}
+
+			}
+
+			return false;
+
+		}
+	`;
+
+	const update = () => {
+
+		const { cameras } = arrayCamera;
+		const needsRebuild = cameraCount.value !== cameras.length;
+		cameraCount.value = cameras.length;
+
+		while ( viewports.array.length < cameras.length ) {
+
+			viewports.array.push( new Vector4() );
+			cameraWorldMatrices.array.push( new Matrix4() );
+			inverseProjectionMatrices.array.push( new Matrix4() );
+
+		}
+
+		cameraWorldMatrices.array.length = cameras.length;
+		inverseProjectionMatrices.array.length = cameras.length;
+		viewports.array.length = cameras.length;
+
+		for ( let i = 0; i < cameras.length; i ++ ) {
+
+			const camera = cameras[ i ];
+			const viewport = camera.viewport;
+
+			camera.coordinateSystem = WebGPUCoordinateSystem;
+			camera.updateMatrixWorld();
+			camera.updateProjectionMatrix();
+
+			cameraWorldMatrices.array[ i ].copy( camera.matrixWorld );
+			inverseProjectionMatrices.array[ i ].copy( camera.projectionMatrixInverse );
+			viewports.array[ i ].copy( viewport );
+
+		}
+
+		return needsRebuild;
+
+	};
+
+	// the near planes of every camera, in the array camera's space
+	const getRayOriginBounds = ( target, boundsToWorld ) => {
+
+		boundsToWorld.copy( arrayCamera.matrixWorld );
+		_worldToArrayCamera.copy( arrayCamera.matrixWorld ).invert();
+		for ( const camera of arrayCamera.cameras ) {
+
+			_cameraToArrayCamera.multiplyMatrices( _worldToArrayCamera, camera.matrixWorld );
+			expandByNearPlane( camera, target, _cameraToArrayCamera );
+
+		}
+
+		return target;
+
+	};
+
+	return { fn, update, getRayOriginBounds };
 
 }
 
@@ -1263,8 +1356,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
-	 * Replaces the camera the rays are generated from. Cameras with a `getCameraRayFn`, such as
-	 * `PhysicalCamera` and `EquirectCamera`, provide their own ray generation, and optionally
+	 * Replaces the camera the rays are generated from. `ArrayCamera` renders each camera in its viewport. Cameras with
+	 * a `getCameraRayFn`, such as `PhysicalCamera` and `EquirectCamera`, provide their own ray generation, and optionally
 	 * `getRayOriginBounds( box, boundsToWorld )`, the bounds of where their rays start in camera space.
 	 * Its WGSL `getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray ) -> bool` receives the
 	 * pixel to render and a `[ 0, 1 )` random sample for the point within it, and returns false to skip
@@ -1279,6 +1372,10 @@ export class WebGPUPathTracer extends EventDispatcher {
 		if ( camera.getCameraRayFn ) {
 
 			this._cameraRayFnHandle = camera.getCameraRayFn();
+
+		} else if ( camera.isArrayCamera ) {
+
+			this._cameraRayFnHandle = getArrayCameraRayFn( camera );
 
 		} else {
 
