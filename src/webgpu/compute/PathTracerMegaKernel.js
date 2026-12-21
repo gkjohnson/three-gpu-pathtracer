@@ -12,7 +12,7 @@ import {
 } from '../nodes/medium.wgsl.js';
 import { proxy, proxyFn, contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
-import { lightRecordStruct, hitRecordStruct, scatterRecordStruct } from '../nodes/structs.wgsl.js';
+import { lightRecordStruct, hitRecordStruct, scatterRecordStruct, SCATTER_TRANSMISSION } from '../nodes/structs.wgsl.js';
 import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
 import { ifFeature } from '../nodes/features.js';
 import { LIGHT_FAR_DISTANCE, getShadowRayFn } from '../nodes/lights.wgsl.js';
@@ -612,7 +612,8 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						}
 
 						isTerminated = all( scatterRec.color == vec3f( 0.0 ) ) || ${ isTerminatingScatterFunc }( scatterRec );
-						isFullyTransmissive = isFullyTransmissive && scatterRec.isTransmissive;
+						let isTransmissive = scatterRec.scatterType == ${ SCATTER_TRANSMISSION }u;
+						isFullyTransmissive = isFullyTransmissive && isTransmissive;
 
 						// the bounce also counts toward its kind's limit
 						let maxTypeBounces = vec3u( maxDiffuseBounces, maxGlossyBounces, maxTransmissiveBounces );
@@ -620,13 +621,15 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 						// transmitting through a surface hidden from shadow rays keeps the previous vertex's pdf for MIS, like
 						// an alpha pass through
-						keepsScatterPdf = isShadowHidden && scatterRec.isTransmissive;
+						keepsScatterPdf = isShadowHidden && isTransmissive;
 
 						// track the smallest pdf seen along the path for the glossy filter
 						minPdf = min( minPdf, scatterRec.pdf );
 
 						// refracting through a volume's surface enters or exits it
-						if ( scatterRec.isTransmissive && materialMedium.volume ) {
+						// TODO: a transmission sample that shading normals bend back out the side it arrived from still
+						// enters or exits here. Also requiring "dot( scatterRec.direction, hit.normal ) < 0.0" would skip it
+						if ( isTransmissive && materialMedium.volume ) {
 
 							var stack = medium.stack;
 							if ( hit.side > 0.0 ) {

@@ -19,7 +19,6 @@ export const SCATTER_TRANSMISSION = 2;
 
 export const scatterRecordStruct = new StructTypeNode( {
 	color: 'vec3f',
-	isTransmissive: 'bool',
 	direction: 'vec3f',
 	pdf: 'float',
 	scatterType: 'uint',

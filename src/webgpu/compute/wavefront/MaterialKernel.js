@@ -10,7 +10,7 @@ import {
 } from '../../nodes/medium.wgsl.js';
 import { sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../../nodes/sampling.wgsl.js';
 import { dispersionColorWeightFunc } from '../../nodes/material.wgsl.js';
-import { scatterRecordStruct } from '../../nodes/structs.wgsl.js';
+import { scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
 import { countBounceFn } from '../../nodes/bounceCounts.wgsl.js';
 import { isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
@@ -350,7 +350,8 @@ export class MaterialKernel extends ComputeKernel {
 						}
 
 						isTerminated = all( scatterRec.color == vec3f( 0.0 ) ) || ${ isTerminatingScatterFunc }( scatterRec );
-						isFullyTransmissive = input.isFullyTransmissive & select( 0u, 1u, scatterRec.isTransmissive );
+						let isTransmissive = scatterRec.scatterType == ${ SCATTER_TRANSMISSION }u;
+						isFullyTransmissive = input.isFullyTransmissive & select( 0u, 1u, isTransmissive );
 
 						// the bounce also counts toward its kind's limit
 						let maxTypeBounces = vec3u( maxDiffuseBounces, maxGlossyBounces, maxTransmissiveBounces );
@@ -358,13 +359,15 @@ export class MaterialKernel extends ComputeKernel {
 
 						// transmitting through a surface hidden from shadow rays keeps the previous vertex's pdf for MIS, like
 						// an alpha pass through
-						keepsScatterPdf = isShadowHidden && scatterRec.isTransmissive;
+						keepsScatterPdf = isShadowHidden && isTransmissive;
 
 						// track the smallest pdf seen along the path for the glossy filter
 						minPdf = min( input.minPdf, scatterRec.pdf );
 
 						// refracting through a volume's surface enters or exits it
-						if ( scatterRec.isTransmissive && materialMedium.volume ) {
+						// TODO: a transmission sample that shading normals bend back out the side it arrived from still
+						// enters or exits here. Also requiring "dot( scatterRec.direction, input.hit.normal ) < 0.0" would skip it
+						if ( isTransmissive && materialMedium.volume ) {
 
 							var stack = medium.stack;
 							if ( input.hit.side > 0.0 ) {

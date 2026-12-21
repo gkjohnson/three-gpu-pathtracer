@@ -385,7 +385,6 @@ export class GLTFShadingModel extends ShadingModel {
 
 				var result: ${ scatterRecordStruct };
 				result.color = vec3f( 0.0 );
-				result.isTransmissive = false;
 				result.direction = vec3f( 0.0 );
 				result.pdf = 0.0;
 
@@ -571,7 +570,6 @@ export class GLTFShadingModel extends ShadingModel {
 							deltaTransmittance * ${ SINGULAR_EVENT_SCALE };
 						result.direction = worldWi;
 						result.pdf = weights.transmission * deltaProbability * ${ SINGULAR_EVENT_SCALE };
-						result.isTransmissive = dot( worldWi, surf.faceNormal ) < 0.0;
 
 					} else
 				` } {
@@ -603,7 +601,6 @@ export class GLTFShadingModel extends ShadingModel {
 
 				var result: ${ scatterRecordStruct };
 				result.color = vec3f( 0.0 );
-				result.isTransmissive = false;
 				result.direction = worldWi;
 				result.pdf = 0.0;
 
@@ -735,9 +732,6 @@ export class GLTFShadingModel extends ShadingModel {
 
 				// evaluate the bsdf for the direction
 				result.color = ${ bsdfEvalFunc }( ctx, surf ) * abs( wi.z );
-
-				// a direction crossing below the surface enters or leaves the volume
-				result.isTransmissive = isTransmission && dot( worldWi, surf.faceNormal ) < 0.0;
 
 				return result;
 
