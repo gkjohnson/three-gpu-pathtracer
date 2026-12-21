@@ -2,7 +2,7 @@ import { Scene, SphereGeometry, MeshPhysicalMaterial, Mesh, PerspectiveCamera, W
 import { GradientEquirectTexture } from 'three-gpu-pathtracer';
 import { WebGPUPathTracer, OIDNDenoiser, RANDOM_SOBOL } from 'three-gpu-pathtracer/webgpu';
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
-import { initUNetFromURL } from 'oidn-webgpu';
+import { loadDenoiser } from 'oidn-webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { LoaderElement } from './src/LoaderElement.js';
@@ -33,10 +33,8 @@ pathTracer.maxSamples = options.maxSamples;
 
 // the library ships neither "oidn-webgpu" nor the network weights, so the app provides both
 const denoiser = new OIDNDenoiser( {
-	initUNetFromURL,
+	loadDenoiser,
 	auxWeightsUrl: new URL( './src/denoise/rt_hdr_alb_nrm.tza', import.meta.url ).toString(),
-	maxTileSize: 512,
-	dynamicTile: false,
 } );
 pathTracer.setDenoiser( denoiser );
 

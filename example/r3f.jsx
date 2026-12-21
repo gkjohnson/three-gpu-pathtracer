@@ -5,7 +5,7 @@ import { Backdrop, Center, Environment, OrbitControls, Resize, useGLTF } from '@
 import { WebGPURenderer } from 'three/webgpu';
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
 import { useControls, folder } from 'leva';
-import { initUNetFromURL } from 'oidn-webgpu';
+import { loadDenoiser } from 'oidn-webgpu';
 import { Upscaler as UpscalerImpl } from '@pmndrs/upscaler';
 import { OIDNDenoiser, FSRUpscaler } from 'three-gpu-pathtracer/webgpu';
 import { WebGPUPathTracer, Denoiser, Upscaler, usePathTracer } from 'three-gpu-pathtracer/r3f';
@@ -17,7 +17,7 @@ const MODEL_URL = 'https://raw.githubusercontent.com/gkjohnson/3d-demo-data/main
 // the library ships neither "oidn-webgpu" nor the network weights, so the app provides both. The instances
 // are kept for the page's lifetime so toggling them doesn't reload the weights
 const denoiser = new OIDNDenoiser( {
-	initUNetFromURL,
+	loadDenoiser,
 	auxWeightsUrl: new URL( './src/denoise/rt_hdr_alb_nrm.tza', import.meta.url ).toString(),
 } );
 const upscaler = new FSRUpscaler( { Upscaler: UpscalerImpl } );

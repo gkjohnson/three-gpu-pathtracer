@@ -11,7 +11,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GradientEquirectTexture } from 'three-gpu-pathtracer';
 import { WebGPUPathTracer, OIDNDenoiser } from 'three-gpu-pathtracer/webgpu';
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
-import { initUNetFromURL } from 'oidn-webgpu';
+import { loadDenoiser } from 'oidn-webgpu';
 import { LoaderElement } from './src/LoaderElement.js';
 import { getScaledSettings } from './src/getScaledSettings.js';
 
@@ -51,10 +51,8 @@ pathTracer.maxSamples = params.maxSamples;
 
 // the library ships neither "oidn-webgpu" nor the network weights, so the app provides both
 const denoiser = new OIDNDenoiser( {
-	initUNetFromURL,
+	loadDenoiser,
 	auxWeightsUrl: new URL( './src/denoise/rt_hdr_alb_nrm.tza', import.meta.url ).toString(),
-	maxTileSize: 512,
-	dynamicTile: false,
 } );
 pathTracer.setDenoiser( denoiser );
 
