@@ -65,6 +65,9 @@ const rayDataMembers = {
 	subsurfaceBounces: 'uint',
 	fogBounces: 'uint',
 
+	// the diffuse, glossy and transmission bounces taken, 8 bits each, for their own limits. See "bounceCounts.wgsl.js"
+	bounceCounts: 'uint',
+
 	// whether SubsurfaceKernel walks the path's next segment, cleared once the walk reaches a surface or ends
 	walkPending: 'uint',
 

@@ -664,6 +664,9 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				materialKernel.materialSortIndices = materialSortIndices;
 				materialKernel.rayCount = rayCount;
 				materialKernel.maxTransparentBounces = maxTransparentBounces;
+				materialKernel.maxDiffuseBounces = this.maxDiffuseBounces;
+				materialKernel.maxGlossyBounces = this.maxGlossyBounces;
+				materialKernel.maxTransmissiveBounces = this.maxTransmissiveBounces;
 				materialKernel.maxBounces = this.maxBounces;
 				materialKernel.maxFogBounces = this.maxFogBounces;
 				this.dispatch( materialKernel, materialKernel.getDispatchSize( rayCount, 1, 1 ) );

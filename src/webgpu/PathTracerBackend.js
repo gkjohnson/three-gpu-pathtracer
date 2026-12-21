@@ -25,13 +25,16 @@ export class PathTracerBackend {
 	constructor( renderer ) {
 
 		this.renderer = renderer;
-		this.maxBounces = 15;
+		this.maxBounces = 12;
 
 		// how much work a single update dispatches, in path slots. Lower values keep frames
 		// responsive on slower hardware; the unit is resolution independent.
 		this.frameBudget = 250000;
 
 		this.maxTransparentBounces = 15;
+		this.maxDiffuseBounces = 4;
+		this.maxGlossyBounces = 4;
+		this.maxTransmissiveBounces = 12;
 		this.maxSubsurfaceBounces = 256;
 		this.maxFogBounces = 0;
 		this.lowResMode = false;

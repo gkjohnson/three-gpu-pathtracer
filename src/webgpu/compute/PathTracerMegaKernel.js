@@ -13,6 +13,7 @@ import {
 import { proxy, proxyFn, contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
 import { lightRecordStruct, hitRecordStruct, scatterRecordStruct } from '../nodes/structs.wgsl.js';
+import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
 import { ifFeature } from '../nodes/features.js';
 import { LIGHT_FAR_DISTANCE, getShadowRayFn } from '../nodes/lights.wgsl.js';
 import { dispersionColorWeightFunc, sampleDispersionWavelengthFunc } from '../nodes/material.wgsl.js';
@@ -39,6 +40,9 @@ export class PathTracerMegaKernel extends ComputeKernel {
 			globalSeed: uniform( 0, 'uint' ),
 			maxBounces: uniform( 5, 'uint' ),
 			maxTransparentBounces: uniform( 5, 'uint' ),
+			maxDiffuseBounces: uniform( 4, 'uint' ),
+			maxGlossyBounces: uniform( 4, 'uint' ),
+			maxTransmissiveBounces: uniform( 12, 'uint' ),
 			maxSubsurfaceBounces: uniform( 256, 'uint' ),
 			maxFogBounces: uniform( 0, 'uint' ),
 			cameraInVolume: uniform( 1, 'uint' ),
@@ -143,6 +147,9 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				globalSeed: u32,
 				maxBounces: u32,
 				maxTransparentBounces: u32,
+				maxDiffuseBounces: u32,
+				maxGlossyBounces: u32,
+				maxTransmissiveBounces: u32,
 				maxSubsurfaceBounces: u32,
 				maxFogBounces: u32,
 				cameraInVolume: u32,
@@ -221,6 +228,9 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				// scatter events in subsurface walks and fog, counted apart from bounces
 				var subsurfaceBounces = 0u;
 				var fogBounces = 0u;
+
+				// the diffuse, glossy and transmission bounces taken, for their own limits
+				var bounceCounts = 0u;
 
 				// set after a subsurface scatter, where no light is sampled
 				var mediumScattered = false;
@@ -603,6 +613,10 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 						isTerminated = all( scatterRec.color == vec3f( 0.0 ) ) || ${ isTerminatingScatterFunc }( scatterRec );
 						isFullyTransmissive = isFullyTransmissive && scatterRec.isTransmissive;
+
+						// the bounce also counts toward its kind's limit
+						let maxTypeBounces = vec3u( maxDiffuseBounces, maxGlossyBounces, maxTransmissiveBounces );
+						isTerminated = isTerminated || ${ countBounceFn }( &bounceCounts, scatterRec.scatterType, maxTypeBounces );
 
 						// transmitting through a surface hidden from shadow rays keeps the previous vertex's pdf for MIS, like
 						// an alpha pass through

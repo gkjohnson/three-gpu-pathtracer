@@ -20,6 +20,9 @@ import {
 	materialMediumStruct,
 	materialStruct as gltfMaterialStruct,
 	surfaceRecordStruct as gltfSurfaceRecordStruct,
+	SCATTER_DIFFUSE,
+	SCATTER_GLOSSY,
+	SCATTER_TRANSMISSION,
 } from '../nodes/structs.wgsl.js';
 import { rand1, rand2, RNG_INDEX_SCATTER_DIRECTION, RNG_INDEX_SCATTER_TYPE } from '../nodes/random.wgsl.js';
 import { ifFeature } from '../nodes/features.js';
@@ -412,6 +415,9 @@ export class GLTFShadingModel extends ShadingModel {
 				var wi: vec3f;
 				var wh: vec3f;
 
+				// the sampled lobe's kind, for the bounce limits
+				var scatterType = ${ SCATTER_GLOSSY }u;
+
 				// TODO: see if we can clean up these flags so they're not necessary
 				var isTransmissionLobe = false;
 				var isDead = false;
@@ -490,6 +496,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 						let fresnelSample = ( lobeSample - cdfSpecular ) / ( cdfTransmission - cdfSpecular );
 						let doReflect = fresnelSample < fresnel.reflectProbability;
+						scatterType = select( ${ SCATTER_TRANSMISSION }u, ${ SCATTER_GLOSSY }u, doReflect );
 						if ( doReflect ) {
 
 							wi = - normalize( reflect( wo, wh ) );
@@ -536,6 +543,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 					// diffuse
 					// all diffuse BRDF variants share the EON sampling proposal
+					scatterType = ${ SCATTER_DIFFUSE }u;
 					wi = ${ eonDirectionFunc }( wo, surf.diffuseRoughness, directionUV );
 					wh = normalize( wi + wo );
 
@@ -578,6 +586,7 @@ export class GLTFShadingModel extends ShadingModel {
 				// hemisphere carry no energy - their loss is refunded by the compensation tables
 				let invalid = isDead || ( ! isTransmissionLobe && wi.z <= 0.0 );
 				result.color *= select( 1.0, 0.0, invalid );
+				result.scatterType = scatterType;
 
 				return result;
 

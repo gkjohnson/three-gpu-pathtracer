@@ -7,12 +7,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ## Unreleased
 ### Added
 - WebGPUPathTracer: `DirectionalLight.radius`, the angular radius of the light's disk in radians, for soft shadows.
+- WebGPUPathTracer: "maxDiffuseBounces", "maxGlossyBounces" and "maxTransmissiveBounces", limiting each kind of bounce within "maxBounces", as in Cycles.
 
 ### Changed
 - WebGPUPathTracer: Requires three.js r188. Frame times are measured with three's GPUTimer, so the renderer no longer needs `trackTimestamp`.
 - WebGPUPathTracer: The low resolution preview cross fades into the full render rather than the render fading in over it, so partially transparent pixels no longer pop when the fade ends.
 - WebGPUPathTracer: The wavefront spawns, places and queues camera rays in one kernel rather than two, which renders faster.
 - WebGPUPathTracer: Each wavefront pass starts new paths and traces before resolving them, so the first pass after a camera move no longer goes unused and the low resolution preview renders the same image in one pass fewer.
+- WebGPUPathTracer: "maxBounces" defaults to 12 rather than 15, with 4 diffuse, 4 glossy and 12 transmission bounces, as in Cycles' defaults.
 
 ### Fixed
 - WebGPUPathTracer: Scenes with a FogVolumeNodeMaterial crashing.

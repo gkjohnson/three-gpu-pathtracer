@@ -12,11 +12,17 @@ export const constants = wgsl( /* wgsl */ `
 
 ` );
 
+// the kinds of scatter a ScatterRecord's "scatterType" holds, each with its own bounce limit
+export const SCATTER_DIFFUSE = 0;
+export const SCATTER_GLOSSY = 1;
+export const SCATTER_TRANSMISSION = 2;
+
 export const scatterRecordStruct = new StructTypeNode( {
 	color: 'vec3f',
 	isTransmissive: 'bool',
 	direction: 'vec3f',
 	pdf: 'float',
+	scatterType: 'uint',
 }, 'ScatterRecord' );
 
 // a material's volume, from the shading model's "getMaterialMedium": whether it's a fog volume or a closed volume
