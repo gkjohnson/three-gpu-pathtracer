@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Fixed
 - WebGPUPathTracer: Scenes with a FogVolumeNodeMaterial crashing.
 - WebGPUPathTracer: Shading models whose material has no "graphIndex" failing to compile on the wavefront backend.
+- WebGPUPathTracer: Scenes with more than one light rendering a different image on each page load, even with "stableNoise".
 
 ## [0.0.31] - 2026.12.10
 ### Changed
