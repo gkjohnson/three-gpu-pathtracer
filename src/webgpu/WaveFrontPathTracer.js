@@ -377,17 +377,17 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 	}
 
-	// the iterations a preview runs, one per path segment, so its samples finish within the frame
+	// a preview runs at least this many iterations so its samples finish within the frame
 	_getPreviewIterations() {
 
 		return Math.max( 1, Math.min( this.maxBounces, LOW_RES_ITERATIONS ) );
 
 	}
 
-	// the budget is split over a preview's iterations plus the shading after them, so it covers that many fewer pixels
+	// a preview steps every path several times, so it covers that many fewer pixels than the budget
 	getPreviewPixelBudget() {
 
-		return Math.min( this.frameBudget / ( this._getPreviewIterations() + 1 ), MAX_RAY_DATA_COUNT );
+		return Math.min( this.frameBudget / this._getPreviewIterations(), MAX_RAY_DATA_COUNT );
 
 	}
 
@@ -514,10 +514,11 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		while ( true ) {
 
 			// the iterations that spend the budget over the paths in flight, which the pixels left to sample limit once
-			// most have finished. Each still dispatches over every slot, so they're capped. A preview runs its own count
+			// most have finished. Each still dispatches over every slot, so they're capped
 			const activeSlots = Math.max( 1, Math.min( this.rayCount, pixelCount, unfinishedPixels ) );
+			const minIterations = this.lowResMode ? this._getPreviewIterations() : 1;
 			const budgetIterations = Math.round( this.frameBudget / activeSlots );
-			const iter = this.lowResMode ? this._getPreviewIterations() : Math.min( MAX_SAMPLE_ITERATIONS, Math.max( 1, budgetIterations ) );
+			const iter = Math.min( MAX_SAMPLE_ITERATIONS, Math.max( minIterations, budgetIterations ) );
 
 			// the path steps this update runs
 			let updateWork = 0;
@@ -525,11 +526,12 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 				updateWork += activeSlots;
 
-				// each pass traces before it resolves, so the first pass after a reset resolves its camera rays. The slots
-				// in use, before LogicKernel resizes the pool
+				// The pass starts new paths and traces before LogicKernel, so the first pass after a reset resolves its
+				// camera rays and the last pass before one has no traces to drop. The slots in use as the pass begins,
+				// before LogicKernel resizes the pool
 				const spawnCount = Math.min( this.rayCount, pixelCount );
 
-				// Step 1: rebuild the pixel queue when it's used up, then start camera rays in the free slots and queue them
+				// rebuild the pixel queue once the slots have popped all of it
 				pixelQueueRebuildDispatchKernel.targetDimensions.copy( targetDimensions );
 				this.dispatch( pixelQueueRebuildDispatchKernel, [ 1, 1, 1 ] );
 
@@ -539,6 +541,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				rebuildPixelQueueKernel.targetDimensions.copy( targetDimensions );
 				this.dispatch( rebuildPixelQueueKernel, pixelQueueRebuildDispatchKernel.outputDispatch );
 
+				// spawn camera rays for the freed slots, find the volumes they start inside of and queue them
 				cameraRayKernel.rayDataStorage = this.rayDataStorage;
 				cameraRayKernel.pixelQueue = this.pixelQueue;
 				cameraRayKernel.rayQueue = this.rayQueue;
@@ -549,7 +552,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				cameraRayKernel.targetDimensions.copy( targetDimensions );
 				this.dispatch( cameraRayKernel, cameraRayKernel.getDispatchSize( spawnCount, 1, 1 ) );
 
-				// Step 2: convert the queue lengths into indirect dispatch sizes and trace
+				// Step 1: convert the queue lengths into indirect dispatch sizes and trace
 				rayDispatchConverter.queue = this.rayQueue;
 				this.dispatch( rayDispatchConverter, [ 1, 1, 1 ] );
 
@@ -564,7 +567,8 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				traceShadowRayKernel.shadowRayIntersectionsStorage = this.shadowRayIntersectionsStorage;
 				this.dispatch( traceShadowRayKernel, shadowDispatchConverter.outputDispatch );
 
-				// Step 3: walk the paths inside subsurface media, a capped number of steps
+				// Step 2: walk the paths inside media for a capped number of steps
+				// only subsurface volumes start walks
 				if ( walksMedia ) {
 
 					queueMediumWalksKernel.rayDataStorage = this.rayDataStorage;
@@ -591,7 +595,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				logicKernel.accumulateAux = this.auxTarget ? 1 : 0;
 				logicKernel.lowResMode = this.lowResMode ? 1 : 0;
 
-				// Step 4: resolve the trace results — accumulate NEE / emission / env, terminate
+				// Step 3: resolve the trace results — accumulate NEE / emission / env, terminate
 				// finished paths into the output, and pick the next NEE light for each live path
 				logicKernel.rayDataStorage = this.rayDataStorage;
 				logicKernel.rayIntersectionsStorage = this.rayIntersectionsStorage;
@@ -615,7 +619,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				// slots past the pixel count never run
 				const rayCount = Math.min( this.rayCount, pixelCount );
 
-				// Step 5: reset the trace queues for the next pass's population, only their lengths need zeroing
+				// Step 4: reset the trace queues for the next pass's population, only their lengths need zeroing
 				zeroDispatchKernel.target = rayQueue;
 				this.dispatch( zeroDispatchKernel, [ RAY_QUEUE_HEADER ] );
 
@@ -652,7 +656,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 				}
 
-				// Step 6: evaluate materials — sample the bsdf, and enqueue the bounce + shadow rays for the next pass, which
+				// Step 5: evaluate materials — sample the bsdf, and enqueue the bounce + shadow rays for the next pass, which
 				// may be in the next update
 				materialKernel.rayDataStorage = rayDataStorage;
 				materialKernel.rayQueue = rayQueue;
