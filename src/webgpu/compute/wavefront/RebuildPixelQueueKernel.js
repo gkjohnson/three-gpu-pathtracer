@@ -1,11 +1,11 @@
 import { Vector2 } from 'three';
 import { StorageBufferAttribute } from 'three/webgpu';
-import { uniform, storage, textureStore, globalId } from 'three/tsl';
+import { uniform, storageStruct, textureStore, globalId } from 'three/tsl';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { createSampleCountTarget } from '../targets.js';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK } from '../../constants.js';
-import { pixelQueueInfoStruct } from './structs.js';
+import { pixelQueueStruct } from './structs.js';
 
 // Rebuilds the pixel queue, putting the pixels with fewer samples at the front
 export class RebuildPixelQueueKernel extends ComputeKernel {
@@ -16,8 +16,7 @@ export class RebuildPixelQueueKernel extends ComputeKernel {
 			maxSamples: uniform( 0, 'uint' ),
 			targetDimensions: uniform( new Vector2() ),
 			sampleCountTarget: textureStore( createSampleCountTarget() ).toReadOnly(),
-			pixelQueue: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ),
-			pixelQueueInfo: storage( new StorageBufferAttribute( 1, 1 ), pixelQueueInfoStruct ),
+			pixelQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), pixelQueueStruct ),
 			globalId: globalId,
 		};
 
@@ -44,28 +43,28 @@ export class RebuildPixelQueueKernel extends ComputeKernel {
 				// TODO: the midpoint comes from the previous rebuild's sample range, a pass late. Measuring the range
 				// before the rebuild needs another full resolution pass
 				var queueIndex: u32;
-				if ( samples <= atomicLoad( &${ params.pixelQueueInfo }[ 0 ].sampleCountMidpoint ) ) {
+				if ( samples <= atomicLoad( &${ params.pixelQueue }.sampleCountMidpoint ) ) {
 
-					queueIndex = atomicAdd( &${ params.pixelQueueInfo }[ 0 ].frontCount, 1u );
+					queueIndex = atomicAdd( &${ params.pixelQueue }.frontCount, 1u );
 
 				} else {
 
-					queueIndex = arrayLength( &${ params.pixelQueue } ) - 1u - atomicAdd( &${ params.pixelQueueInfo }[ 0 ].backCount, 1u );
+					queueIndex = arrayLength( &${ params.pixelQueue }.pixels ) - 1u - atomicAdd( &${ params.pixelQueue }.backCount, 1u );
 
 				}
 
-				${ params.pixelQueue }[ queueIndex ] = ( uv.x << 16 ) | uv.y;
+				${ params.pixelQueue }.pixels[ queueIndex ] = ( uv.x << 16 ) | uv.y;
 
 				// checked first so most threads skip the atomics
-				if ( samples < atomicLoad( &${ params.pixelQueueInfo }[ 0 ].minSamples ) ) {
+				if ( samples < atomicLoad( &${ params.pixelQueue }.minSamples ) ) {
 
-					atomicMin( &${ params.pixelQueueInfo }[ 0 ].minSamples, samples );
+					atomicMin( &${ params.pixelQueue }.minSamples, samples );
 
 				}
 
-				if ( samples > atomicLoad( &${ params.pixelQueueInfo }[ 0 ].maxSamples ) ) {
+				if ( samples > atomicLoad( &${ params.pixelQueue }.maxSamples ) ) {
 
-					atomicMax( &${ params.pixelQueueInfo }[ 0 ].maxSamples, samples );
+					atomicMax( &${ params.pixelQueue }.maxSamples, samples );
 
 				}
 

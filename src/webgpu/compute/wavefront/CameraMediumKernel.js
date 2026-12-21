@@ -1,10 +1,10 @@
 import { StorageBufferAttribute } from 'three/webgpu';
-import { uniform, storage, globalId } from 'three/tsl';
+import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { rngInit, rand2, RNG_INDEX_MEDIUM_DISTANCE } from '../../nodes/random.wgsl.js';
 import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sampleFogDistanceFn } from '../../nodes/medium.wgsl.js';
-import { rayDataStruct, traceQueuedRayStruct, RAY_QUEUE_LENGTH } from './structs.js';
+import { rayDataStruct, traceQueuedRayStruct, rayQueueStruct } from './structs.js';
 import { ifFeature } from '../../nodes/features.js';
 
 // Sets the medium of the camera rays CameraRayKernel spawned from the volumes around their origin, then queues
@@ -22,8 +22,7 @@ export class CameraMediumKernel extends ComputeKernel {
 			cameraInVolume: uniform( 1, 'uint' ),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
-			rayQueue: storage( new StorageBufferAttribute( 1, 1 ), traceQueuedRayStruct ),
-			queueCounters: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toAtomic(),
+			rayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
 
 			globalId: globalId,
 		};
@@ -32,9 +31,8 @@ export class CameraMediumKernel extends ComputeKernel {
 
 			fn compute( globalSeed: u32, rayCount: u32, cameraInVolume: u32, globalId: vec3u ) -> void {
 
+				${ [ traceQueuedRayStruct ] }
 				let rayDataStorage = &${ params.rayDataStorage };
-				let rayQueue = &${ params.rayQueue };
-				let queueCounters = &${ params.queueCounters };
 
 				let index = globalId.x;
 				if ( index >= rayCount ) {
@@ -72,13 +70,13 @@ export class CameraMediumKernel extends ComputeKernel {
 				` }
 				rayDataStorage[ index ].scatterDist = scatterDist;
 
-				let rayIndex = atomicAdd( &queueCounters[ ${ RAY_QUEUE_LENGTH }u ], 1u );
-				rayQueue[ rayIndex ].origin = input.origin;
-				rayQueue[ rayIndex ].direction = input.direction;
-				rayQueue[ rayIndex ].pixelIndex = input.pixelIndex;
-				rayQueue[ rayIndex ].rngIndex = 0u;
-				rayQueue[ rayIndex ].sampleIndex = input.sampleIndex;
-				rayQueue[ rayIndex ].maxDist = select( input.maxDist, select( scatterDist, min( input.maxDist, scatterDist ), input.maxDist > 0.0 ), scatterDist > 0.0 );
+				let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );
+				${ params.rayQueue }.rays[ rayIndex ].origin = input.origin;
+				${ params.rayQueue }.rays[ rayIndex ].direction = input.direction;
+				${ params.rayQueue }.rays[ rayIndex ].pixelIndex = input.pixelIndex;
+				${ params.rayQueue }.rays[ rayIndex ].rngIndex = 0u;
+				${ params.rayQueue }.rays[ rayIndex ].sampleIndex = input.sampleIndex;
+				${ params.rayQueue }.rays[ rayIndex ].maxDist = select( input.maxDist, select( scatterDist, min( input.maxDist, scatterDist ), input.maxDist > 0.0 ), scatterDist > 0.0 );
 				rayDataStorage[ index ].rayIntersectionIndex = i32( rayIndex );
 
 			}

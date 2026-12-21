@@ -1,9 +1,9 @@
 import { Vector2 } from 'three';
 import { StorageBufferAttribute } from 'three/webgpu';
-import { uniform, storage, globalId } from 'three/tsl';
+import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
-import { rayDataStruct, pixelQueueInfoStruct, NO_PIXEL } from './structs.js';
+import { rayDataStruct, pixelQueueStruct, NO_PIXEL } from './structs.js';
 
 // Runs once per reset: starts the path slots in use idle and queues every pixel
 export class PopulatePixelIndicesKernel extends ComputeKernel {
@@ -12,8 +12,7 @@ export class PopulatePixelIndicesKernel extends ComputeKernel {
 
 		const params = {
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
-			pixelQueue: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ),
-			pixelQueueInfo: storage( new StorageBufferAttribute( 1, 1 ), pixelQueueInfoStruct ),
+			pixelQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), pixelQueueStruct ),
 			targetDimensions: uniform( new Vector2() ),
 			frameBudget: uniform( 0, 'uint' ),
 			globalId: globalId,
@@ -23,7 +22,6 @@ export class PopulatePixelIndicesKernel extends ComputeKernel {
 			fn compute( targetDimensions: vec2u, frameBudget: u32, globalId: vec3u ) -> void {
 
 				let rayDataStorage = &${ params.rayDataStorage };
-				let pixelQueue = &${ params.pixelQueue };
 
 				if ( globalId.x >= targetDimensions.x || globalId.y >= targetDimensions.y ) {
 
@@ -45,8 +43,8 @@ export class PopulatePixelIndicesKernel extends ComputeKernel {
 
 				}
 
-				let queueIndex = atomicAdd( &${ params.pixelQueueInfo }[ 0 ].frontCount, 1u );
-				pixelQueue[ queueIndex ] = ( globalId.x << 16 ) | globalId.y;
+				let queueIndex = atomicAdd( &${ params.pixelQueue }.frontCount, 1u );
+				${ params.pixelQueue }.pixels[ queueIndex ] = ( globalId.x << 16 ) | globalId.y;
 
 			}
 		`;
