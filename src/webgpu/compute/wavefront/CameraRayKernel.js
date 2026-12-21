@@ -8,6 +8,7 @@ import {
 	rngInit, rand1, rand2, RNG_INDEX_RAY_JITTER, RNG_INDEX_DISPERSION_WAVELENGTH, RNG_INDEX_MEDIUM_DISTANCE,
 } from '../../nodes/random.wgsl.js';
 import { rayDataStruct, traceQueuedRayStruct, rayQueueStruct, pixelQueueStruct, NO_PIXEL } from './structs.js';
+import { FLAG_FULLY_TRANSMISSIVE } from './pathState.wgsl.js';
 import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sampleFogDistanceFn } from '../../nodes/medium.wgsl.js';
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
@@ -173,7 +174,7 @@ export class CameraRayKernel extends ComputeKernel {
 				record.scatterColor = vec3f( 1.0 );
 				record.scatterPdf = 1.0;
 				record.minPdf = 1.0;
-				record.isFullyTransmissive = 1u;
+				record.flags = ${ FLAG_FULLY_TRANSMISSIVE }u;
 				record.maxDist = ray.maxDist;
 				record.shadowRayIntersectionIndex = - 1;
 				record.dispersionWavelength = - ${ sampleDispersionWavelengthFunc }( ${ rand1 }( ${ RNG_INDEX_DISPERSION_WAVELENGTH } ) );

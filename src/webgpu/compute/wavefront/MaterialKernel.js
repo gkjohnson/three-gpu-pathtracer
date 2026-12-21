@@ -11,9 +11,23 @@ import {
 import { sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../../nodes/sampling.wgsl.js';
 import { dispersionColorWeightFunc } from '../../nodes/material.wgsl.js';
 import { scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
-import { countBounceFn } from '../../nodes/bounceCounts.wgsl.js';
+import { countBounceFn, addBounceFn, getBounceCountFn, BOUNCE_TRANSPARENT } from '../../nodes/bounceCounts.wgsl.js';
 import { isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
-import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
+import { getShadowRayFn, getUnshadowedLightFn } from '../../nodes/lights.wgsl.js';
+import {
+	FLAG_FULLY_TRANSMISSIVE,
+	FLAG_WALK_PENDING,
+	FLAG_MEDIUM_SCATTERED,
+	FLAG_FOG_SCATTER,
+	FLAG_CAMERA_HIT_LIGHT,
+	FLAG_LIGHT_MIS_WEIGHTED,
+	hasFlagFn,
+	setFlagFn,
+	getFogBouncesFn,
+	getSubsurfaceBouncesFn,
+	packMediumBounceCountsFn,
+	getRandomDepthFn,
+} from './pathState.wgsl.js';
 import { ifFeature } from '../../nodes/features.js';
 
 // Pure material evaluation: live slots evaluate the vertex staged by LogicKernel, a surface or a scatter event in
@@ -66,7 +80,7 @@ export class MaterialKernel extends ComputeKernel {
 				queuedRay.direction = shadowRay.direction;
 				queuedRay.maxDist = shadowRay.maxDist;
 				queuedRay.pixelIndex = input.pixelIndex;
-				queuedRay.rngIndex = input.hit.bounce + input.alphaDepth + input.subsurfaceBounces;
+				queuedRay.rngIndex = ${ getRandomDepthFn }( input.hit.bounce, input.bounceCounts, input.mediumBounceCounts );
 				queuedRay.sampleIndex = input.sampleIndex;
 				queuedRay.mediumDepth = ${ getShadowMediumDepthFn }( stack, queuedRay.maxDist );
 
@@ -142,12 +156,12 @@ export class MaterialKernel extends ComputeKernel {
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
 				let input = ${ params.rayDataStorage }[ index ];
-				if ( input.hit.objectIndex >= 0 && input.walkPending == 0u ) {
+				if ( input.hit.objectIndex >= 0 && ! ${ hasFlagFn }( input.flags, ${ FLAG_WALK_PENDING }u ) ) {
 
 					// evaluate the vertex staged by LogicKernel. Paths still walking a medium have none, and
 					// CameraRayKernel starts new paths in the free slots
 					let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
-					${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth + input.subsurfaceBounces );
+					${ rngInit }( globalSeed, indexUV, input.sampleIndex, ${ getRandomDepthFn }( input.hit.bounce, input.bounceCounts, input.mediumBounceCounts ) );
 
 					// the medium the path is in, which the bsdf sample may enter or exit
 					var medium = input.medium;
@@ -165,15 +179,15 @@ export class MaterialKernel extends ComputeKernel {
 					var shadowStack = medium.stack;
 					var emission = vec3f( 0.0 );
 					var minPdf = input.minPdf;
-					var isFullyTransmissive = 0u;
+					var isFullyTransmissive = false;
 					var keepsScatterPdf = false;
-					var fogBounces = input.fogBounces;
+					var fogBounces = ${ getFogBouncesFn }( input.mediumBounceCounts );
 					var bounceCounts = input.bounceCounts;
 					var isTerminated = false;
 
 					// without fog the surface branch below is a plain block
 					${ ifFeature( 'FOG' )/* wgsl */`
-						if ( input.fogScatter != 0u ) {
+						if ( ${ hasFlagFn }( input.flags, ${ FLAG_FOG_SCATTER }u ) ) {
 
 							// A scatter event in fog, staged at "origin" by LogicKernel. The phase function is its own pdf, so a
 							// sample's weight is one. Out of fog bounces the path ends here, keeping the light sampled at it
@@ -209,10 +223,11 @@ export class MaterialKernel extends ComputeKernel {
 						let isMatte = ${ isMatteFn }( surface ) && input.hit.bounce == 0u;
 						if ( isMatte ) {
 
-							rayDataStorage[ index ].resultColor = vec4f( input.resultColor.rgb, select( 0.0, 1.0, input.cameraHitLight != 0u ) );
+							let cameraHitLight = ${ hasFlagFn }( input.flags, ${ FLAG_CAMERA_HIT_LIGHT }u );
+							rayDataStorage[ index ].resultColor = vec4f( input.resultColor.rgb, select( 0.0, 1.0, cameraHitLight ) );
 							rayDataStorage[ index ].throughputColor = vec3f( 0.0 );
 							rayDataStorage[ index ].emission = vec3f( 0.0 );
-							rayDataStorage[ index ].lightPdf = 0.0;
+							rayDataStorage[ index ].lightWeight = 0.0;
 							rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 							return;
 
@@ -226,11 +241,12 @@ export class MaterialKernel extends ComputeKernel {
 
 							// out of transparent bounces, so stop rather than shading a surface that
 							// should be invisible. A zeroed throughput terminates in LogicKernel.
-							if ( input.alphaDepth >= maxTransparentBounces ) {
+							let transparentBounces = ${ getBounceCountFn }( input.bounceCounts, ${ BOUNCE_TRANSPARENT }u );
+							if ( transparentBounces >= maxTransparentBounces ) {
 
 								rayDataStorage[ index ].throughputColor = vec3f( 0.0 );
 								rayDataStorage[ index ].emission = vec3f( 0.0 );
-								rayDataStorage[ index ].lightPdf = 0.0;
+								rayDataStorage[ index ].lightWeight = 0.0;
 								rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 								return;
 
@@ -257,12 +273,14 @@ export class MaterialKernel extends ComputeKernel {
 								}
 							` }
 
+							// the pass through counts as a transparent bounce
+							let alphaBounceCounts = ${ addBounceFn }( input.bounceCounts, ${ BOUNCE_TRANSPARENT }u );
 							let alphaOrigin = ${ offsetRayOriginFunc }( vertexData.position.xyz, input.direction, input.hit.normal );
 							if ( medium.subsurface != 0u ) {
 
 								// inside a medium, SubsurfaceKernel walks on past the surface, from the surface. No fog
 								// distance is sampled for a walked segment
-								rayDataStorage[ index ].walkPending = 1u;
+								rayDataStorage[ index ].flags = ${ setFlagFn }( input.flags, ${ FLAG_WALK_PENDING }u, true );
 								rayDataStorage[ index ].origin = alphaOrigin;
 								rayDataStorage[ index ].rayStart = 0.0;
 								rayDataStorage[ index ].scatterDist = 0.0;
@@ -273,7 +291,8 @@ export class MaterialKernel extends ComputeKernel {
 								// traced. The ray keeps its origin, and only the queued traversal starts past the surface
 								let maxDist = max( input.maxDist - input.hit.dist, 0.0 );
 								${ queueRayFn }(
-									index, input, alphaOrigin, input.direction, input.hit.bounce + input.alphaDepth + 1u + input.subsurfaceBounces,
+									index, input, alphaOrigin, input.direction,
+									${ getRandomDepthFn }( input.hit.bounce, alphaBounceCounts, input.mediumBounceCounts ),
 									maxDist, medium, throughputColor,
 								);
 								rayDataStorage[ index ].rayStart = input.rayStart + input.hit.dist;
@@ -284,10 +303,10 @@ export class MaterialKernel extends ComputeKernel {
 							// the surface is skipped, so no scatter or emission is staged for LogicKernel.
 							// "pdf" is left alone so the previous scatter still weights the forward MIS,
 							// and "bsdf" matches it so applying the scatter leaves the throughput as is.
-							rayDataStorage[ index ].alphaDepth = input.alphaDepth + 1u;
+							rayDataStorage[ index ].bounceCounts = alphaBounceCounts;
 							rayDataStorage[ index ].emission = vec3f( 0.0 );
 							rayDataStorage[ index ].scatterColor = vec3f( input.scatterPdf );
-							rayDataStorage[ index ].lightPdf = 0.0;
+							rayDataStorage[ index ].lightWeight = 0.0;
 							rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 							return;
 
@@ -311,12 +330,13 @@ export class MaterialKernel extends ComputeKernel {
 
 						// the previous vertex's light sample already passed a surface hidden from shadow rays, so this one
 						// skips lights behind it. Camera rays have no previous light sample
-						let isMISWeighted = input.hit.bounce > 0u && input.mediumScattered == 0u;
+						let isMISWeighted = input.hit.bounce > 0u && ! ${ hasFlagFn }( input.flags, ${ FLAG_MEDIUM_SCATTERED }u );
 						let isShadowHidden = isMISWeighted && objectInfo.visibleToShadowRays == 0u;
 						let skipsLight = isShadowHidden && dot( input.lightDirection, input.hit.normal ) < 0.0;
 
-						// evaluate the bsdf toward the light LogicKernel selected. The light pdf is 0 if NEE is disabled
-						if ( input.lightPdf > 0.0 && ! skipsLight ) {
+						// evaluate the bsdf toward the light LogicKernel selected, whose pdf is in "lightWeight". It's 0 if NEE is
+						// disabled
+						if ( input.lightWeight > 0.0 && ! skipsLight ) {
 
 							let evalRec = ${ bsdfEvalPdfFn }( input.hit, surface, view, input.lightDirection );
 							lightEvalColor = evalRec.color;
@@ -349,7 +369,7 @@ export class MaterialKernel extends ComputeKernel {
 
 						isTerminated = all( scatterRec.color == vec3f( 0.0 ) ) || ${ isTerminatingScatterFunc }( scatterRec );
 						let isTransmissive = scatterRec.scatterType == ${ SCATTER_TRANSMISSION }u;
-						isFullyTransmissive = input.isFullyTransmissive & select( 0u, 1u, isTransmissive );
+						isFullyTransmissive = ${ hasFlagFn }( input.flags, ${ FLAG_FULLY_TRANSMISSIVE }u ) && isTransmissive;
 
 						// the bounce also counts toward its kind's limit
 						let maxTypeBounces = vec3u( maxDiffuseBounces, maxGlossyBounces, maxTransmissiveBounces );
@@ -422,32 +442,38 @@ export class MaterialKernel extends ComputeKernel {
 					rayDataStorage[ index ].scatterPdf = select( scatterRec.pdf, 0.0, isTerminated );
 					rayDataStorage[ index ].misPdf = select( scatterRec.pdf, input.misPdf, keepsScatterPdf );
 					rayDataStorage[ index ].minPdf = minPdf;
-					rayDataStorage[ index ].isFullyTransmissive = isFullyTransmissive;
 					rayDataStorage[ index ].emission = emission;
 					rayDataStorage[ index ].hit.bounce = newBounce;
-					rayDataStorage[ index ].fogBounces = fogBounces;
 					rayDataStorage[ index ].bounceCounts = bounceCounts;
-					rayDataStorage[ index ].mediumScattered = 0u;
-					rayDataStorage[ index ].fogScatter = 0u;
+					rayDataStorage[ index ].mediumBounceCounts = ${ packMediumBounceCountsFn }( fogBounces, ${ getSubsurfaceBouncesFn }( input.mediumBounceCounts ) );
+
+					// the staged vertex is resolved. Inside a medium, SubsurfaceKernel walks the next segment
+					let walksNext = ! isTerminated && medium.subsurface != 0u;
+					var flags = input.flags;
+					flags = ${ setFlagFn }( flags, ${ FLAG_FULLY_TRANSMISSIVE }u, isFullyTransmissive );
+					flags = ${ setFlagFn }( flags, ${ FLAG_MEDIUM_SCATTERED }u, false );
+					flags = ${ setFlagFn }( flags, ${ FLAG_FOG_SCATTER }u, false );
+					flags = ${ setFlagFn }( flags, ${ FLAG_WALK_PENDING }u, walksNext );
+					rayDataStorage[ index ].flags = flags;
 
 					// the NEE shadow ray below still resolves the vertex's direct light, so only
-					// the bounce segment is skipped for finished paths. Inside a medium, SubsurfaceKernel walks it
+					// the bounce segment is skipped for finished paths
 					if ( ! isTerminated ) {
 
 						rayDataStorage[ index ].origin = bounceOrigin;
 						rayDataStorage[ index ].direction = scatterRec.direction;
 						rayDataStorage[ index ].rayStart = 0.0;
 						rayDataStorage[ index ].maxDist = 0.0;
-						if ( medium.subsurface != 0u ) {
+						if ( walksNext ) {
 
 							// no fog distance is sampled for a walked segment
-							rayDataStorage[ index ].walkPending = 1u;
 							rayDataStorage[ index ].scatterDist = 0.0;
 
 						} else {
 
 							${ queueRayFn }(
-								index, input, bounceOrigin, scatterRec.direction, newBounce + input.alphaDepth + input.subsurfaceBounces,
+								index, input, bounceOrigin, scatterRec.direction,
+								${ getRandomDepthFn }( newBounce, input.bounceCounts, input.mediumBounceCounts ),
 								0.0, medium, throughputColor * scatterRec.color / scatterRec.pdf,
 							);
 
@@ -455,16 +481,22 @@ export class MaterialKernel extends ComputeKernel {
 
 					}
 
-					// enqueue the shadow ray toward the light LogicKernel selected
-					if ( input.lightPdf > 0.0 && lightEvalPdf > 0.0 ) {
+					// enqueue the shadow ray toward the light LogicKernel selected, and stage its unshadowed light for
+					// LogicKernel in place of the light's emission and pdf
+					if ( input.lightWeight > 0.0 && lightEvalPdf > 0.0 ) {
 
-						rayDataStorage[ index ].lightEvalColor = lightEvalColor;
-						rayDataStorage[ index ].lightEvalPdf = lightEvalPdf;
+						let isMISWeightLight = ${ hasFlagFn }( input.flags, ${ FLAG_LIGHT_MIS_WEIGHTED }u );
+						let light = ${ getUnshadowedLightFn }(
+							input.lightWeight, input.lightColor, isMISWeightLight, lightEvalColor, lightEvalPdf,
+							throughputColor, newBounce, maxBounces,
+						);
+						rayDataStorage[ index ].lightColor = light.rgb;
+						rayDataStorage[ index ].lightWeight = light.a;
 						rayDataStorage[ index ].shadowRayIntersectionIndex = ${ queueShadowRayFn }( input, shadowHitPoint, shadowHitNormal, shadowStack );
 
 					} else {
 
-						rayDataStorage[ index ].lightPdf = 0.0;
+						rayDataStorage[ index ].lightWeight = 0.0;
 						rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 
 					}

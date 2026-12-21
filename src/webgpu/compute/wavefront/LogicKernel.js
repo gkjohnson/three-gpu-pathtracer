@@ -12,9 +12,20 @@ import {
 	RNG_INDEX_BACKGROUND_SAMPLE,
 	RNG_INDEX_DIRECT_LIGHT_SAMPLE,
 } from '../../nodes/random.wgsl.js';
-import { LIGHT_FAR_DISTANCE } from '../../nodes/lights.wgsl.js';
+import { LIGHT_FAR_DISTANCE, applyLightShadowFn, isMISWeightLightFn } from '../../nodes/lights.wgsl.js';
 import { scatterRecordStruct } from '../../nodes/structs.wgsl.js';
 import { rayDataStruct, intersectionResultStruct, shadowTraceResultStruct, NO_PIXEL } from './structs.js';
+import {
+	FLAG_FULLY_TRANSMISSIVE,
+	FLAG_MEDIUM_SCATTERED,
+	FLAG_FOG_SCATTER,
+	FLAG_CAMERA_HIT_LIGHT,
+	FLAG_LIGHT_MIS_WEIGHTED,
+	FLAG_WALK_PENDING,
+	hasFlagFn,
+	setFlagFn,
+	getRandomDepthFn,
+} from './pathState.wgsl.js';
 import { getMediumSegmentWeightFn } from '../../nodes/medium.wgsl.js';
 import { ifFeature } from '../../nodes/features.js';
 import { SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
@@ -63,7 +74,6 @@ export class LogicKernel extends ComputeKernel {
 		const sampleBackground = proxy( 'backgroundInfo.value.sampleColor', params );
 
 		// analytic scene lights pulled off the lightsInfo provider (LightsInfoNode)
-		const getDirectLightFn = proxyFn( 'lightsInfo.value.getDirectLight', params );
 		const getLightHitsFn = proxyFn( 'lightsInfo.value.getLightHits', params );
 		const getEnvironmentPdfFn = proxyFn( 'lightsInfo.value.getEnvironmentPdf', params );
 		const getEmissiveHitWeightFn = proxyFn( 'lightsInfo.value.getEmissiveHitWeight', params );
@@ -106,27 +116,28 @@ export class LogicKernel extends ComputeKernel {
 				}
 
 				let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
-				${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth + input.subsurfaceBounces );
+				${ rngInit }( globalSeed, indexUV, input.sampleIndex, ${ getRandomDepthFn }( input.hit.bounce, input.bounceCounts, input.mediumBounceCounts ) );
 
 				var resultColor = input.resultColor;
 				var throughputColor = input.throughputColor;
 
+				// written back with the slot's state when the path continues
+				var flags = input.flags;
+
 				// added last, since a camera ray miss overwrites the pixel with the background
 				var lightHitColor = vec3f( 0.0 );
-				var cameraHitLight = input.cameraHitLight != 0u;
+				var cameraHitLight = ${ hasFlagFn }( flags, ${ FLAG_CAMERA_HIT_LIGHT }u );
 
-				// resolve the previous surface's NEE shadow ray (pre-scatter throughput). The index
+				// resolve the previous surface's NEE shadow ray, whose unshadowed light MaterialKernel staged. The index
 				// is negative when no shadow ray was enqueued last frame
-				if ( input.shadowRayIntersectionIndex >= 0 && input.lightPdf > 0.0 ) {
+				if ( input.shadowRayIntersectionIndex >= 0 && input.lightWeight > 0.0 ) {
 
 					let shadowHit = ${ params.shadowRayIntersectionsStorage }[ u32( input.shadowRayIntersectionIndex ) ];
 					let occluded = shadowHit.objectIndex >= 0;
 					if ( ! occluded ) {
 
-						let directLight = ${ getDirectLightFn }(
-							input.lightPdf, input.lightEmission, input.lightType, input.lightEvalColor, input.lightEvalPdf,
-							shadowHit.transmittance, shadowHit.skippedOcclusion, throughputColor, input.hit.bounce, maxBounces,
-						);
+						let light = vec4f( input.lightColor, input.lightWeight );
+						let directLight = ${ applyLightShadowFn }( light, shadowHit.transmittance, shadowHit.skippedOcclusion, input.hit.bounce );
 						resultColor += vec4f( directLight, 0.0 );
 
 					}
@@ -154,13 +165,13 @@ export class LogicKernel extends ComputeKernel {
 
 				}
 
-				let isWalking = ! isTerminated && input.walkPending != 0u;
+				let isWalking = ! isTerminated && ${ hasFlagFn }( flags, ${ FLAG_WALK_PENDING }u );
 				if ( isWalking ) {
 
 					// the walk hasn't reached a surface yet, so there's no hit to stage. Clear what was
 					// resolved and let SubsurfaceKernel accumulate the walk's weight
 					rayDataStorage[ index ].emission = vec3f( 0.0 );
-					rayDataStorage[ index ].lightPdf = 0.0;
+					rayDataStorage[ index ].lightWeight = 0.0;
 					rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 					rayDataStorage[ index ].scatterColor = vec3f( 1.0 );
 					rayDataStorage[ index ].scatterPdf = 1.0;
@@ -184,7 +195,7 @@ export class LogicKernel extends ComputeKernel {
 
 					// MIS weights against the light sampling at the vertex this segment left. Camera segments have none,
 					// and neither do scatter events in a subsurface walk
-					let isMISWeighted = misEnabled != 0u && input.hit.bounce > 0u && input.mediumScattered == 0u;
+					let isMISWeighted = misEnabled != 0u && input.hit.bounce > 0u && ! ${ hasFlagFn }( flags, ${ FLAG_MEDIUM_SCATTERED }u );
 
 					// forward hits on area lights along the traced segment, which starts "rayStart" along the ray
 					let segmentLightHits = ${ getLightHitsFn }( input.origin, input.direction, input.rayStart, input.rayStart + segmentDist, throughputColor, input.misPdf, isMISWeighted, input.hit.bounce );
@@ -200,7 +211,7 @@ export class LogicKernel extends ComputeKernel {
 						rayDataStorage[ index ].hit.indices = hitResult.indices.xyz;
 						rayDataStorage[ index ].hit.dist = hitResult.dist;
 						${ ifFeature( 'FOG' )/* wgsl */`
-							rayDataStorage[ index ].fogScatter = select( 0u, 1u, isFogScatter );
+							flags = ${ setFlagFn }( flags, ${ FLAG_FOG_SCATTER }u, isFogScatter );
 						` }
 
 						// a fog scatter has no object, and is staged at "origin". Any non-negative index keeps the slot from
@@ -237,21 +248,21 @@ export class LogicKernel extends ComputeKernel {
 
 								lightPdf = lightRec.pdf;
 								rayDataStorage[ index ].lightDirection = lightRec.direction;
-								rayDataStorage[ index ].lightEmission = lightRec.emission;
 								rayDataStorage[ index ].lightDist = lightRec.dist;
-								rayDataStorage[ index ].lightType = lightRec.lightType;
+								rayDataStorage[ index ].lightColor = lightRec.emission;
+								flags = ${ setFlagFn }( flags, ${ FLAG_LIGHT_MIS_WEIGHTED }u, ${ isMISWeightLightFn }( lightRec.lightType ) );
 
 							}
 
 						}
 
-						rayDataStorage[ index ].lightPdf = lightPdf;
+						rayDataStorage[ index ].lightWeight = lightPdf;
 
 					} else {
 
 						// the segment escaped the scene: gather the environment for opaque paths, or
 						// the background for camera segments and fully transmissive paths
-						if ( input.hit.bounce > 0u && input.isFullyTransmissive == 0u ) {
+						if ( input.hit.bounce > 0u && ! ${ hasFlagFn }( flags, ${ FLAG_FULLY_TRANSMISSIVE }u ) ) {
 
 							var misWeight = 1.0;
 							if ( isMISWeighted ) {
@@ -402,7 +413,7 @@ export class LogicKernel extends ComputeKernel {
 
 					rayDataStorage[ index ].resultColor = resultColor;
 					rayDataStorage[ index ].throughputColor = throughputColor;
-					rayDataStorage[ index ].cameraHitLight = select( 0u, 1u, cameraHitLight );
+					rayDataStorage[ index ].flags = ${ setFlagFn }( flags, ${ FLAG_CAMERA_HIT_LIGHT }u, cameraHitLight );
 
 				}
 
