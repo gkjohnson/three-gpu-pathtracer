@@ -2,13 +2,13 @@
 // runs on CI machines without a GPU. Fails on any page error, an unfinished render or black pixels.
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
-import { PNG } from 'pngjs';
 
 const TIMEOUT_MS = 5 * 60 * 1000;
 const POLL_MS = 250;
 
-// most pixels see the bright environment, so any black ones come from NaNs or terminated paths
-const BLACK_LEVEL = 8;
+// most pixels see the bright environment, so fully black ones come from NaNs or terminated paths. The
+// values are linear, so dark shadows sit only a few levels above zero
+const BLACK_LEVEL = 1;
 const MAX_BLACK_SHARE = 0.01;
 
 // the center of the glass sphere, so transmission has to render too
@@ -116,11 +116,9 @@ async function renderBackend( backend ) {
 
 	}
 
-	const canvas = await page.$( 'canvas' );
-	const image = PNG.sync.read( await canvas.screenshot() );
 	await page.close();
 
-	const { width, height, data } = image;
+	const { size: width, size: height, pixels: data } = state;
 	let black = 0;
 	for ( let i = 0; i < width * height; i ++ ) {
 

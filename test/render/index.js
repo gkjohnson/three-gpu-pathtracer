@@ -1,4 +1,4 @@
-import { Scene, SphereGeometry, BoxGeometry, MeshPhysicalMaterial, MeshStandardMaterial, Mesh, PerspectiveCamera, WebGPURenderer } from 'three/webgpu';
+import { Scene, SphereGeometry, BoxGeometry, MeshPhysicalMaterial, MeshStandardMaterial, Mesh, PerspectiveCamera, WebGPURenderer, RenderTarget } from 'three/webgpu';
 import { GradientEquirectTexture } from 'three-gpu-pathtracer';
 import { WebGPUPathTracer } from 'three-gpu-pathtracer/webgpu';
 
@@ -7,7 +7,7 @@ import { WebGPUPathTracer } from 'three-gpu-pathtracer/webgpu';
 const SIZE = 64;
 const MAX_SAMPLES = 4;
 
-window.renderTest = { done: false };
+window.renderTest = { done: false, size: SIZE, pixels: null };
 init();
 
 async function init() {
@@ -16,7 +16,10 @@ async function init() {
 	await renderer.init();
 	renderer.setSize( SIZE, SIZE );
 	renderer.setPixelRatio( 1 );
-	document.body.appendChild( renderer.domElement );
+
+	// the result is drawn to a render target and read back since headless Chrome on Linux can't
+	// create the canvas's swap chain texture with SwiftShader
+	const target = new RenderTarget( SIZE, SIZE );
 
 	const pathTracer = new WebGPUPathTracer( renderer );
 	pathTracer.useMegakernel( new URLSearchParams( location.search ).has( 'megakernel' ) );
@@ -54,16 +57,22 @@ async function init() {
 
 	await pathTracer.setScene( scene, camera );
 
-	pathTracer.addEventListener( 'complete', () => {
+	let complete = false;
+	pathTracer.addEventListener( 'complete', async () => {
 
+		complete = true;
+
+		const pixels = await renderer.readRenderTargetPixelsAsync( target, 0, 0, SIZE, SIZE );
+		window.renderTest.pixels = Array.from( pixels );
 		window.renderTest.done = true;
 
 	} );
 
 	renderer.setAnimationLoop( () => {
 
-		if ( ! window.renderTest.done ) {
+		if ( ! complete ) {
 
+			renderer.setRenderTarget( target );
 			pathTracer.renderSample();
 
 		}
