@@ -39,6 +39,12 @@ declare module 'three' {
 
 	}
 
+	export interface DirectionalLight {
+
+		radius?: number;
+
+	}
+
 	export interface RectAreaLight {
 
 		isCircular?: boolean;
@@ -115,12 +121,10 @@ export class FSRUpscaler {
 
 export interface OIDNDenoiserOptions {
 
-	initUNetFromURL: Function;
+	loadDenoiser: Function;
 	auxWeightsUrl: string;
 	colorWeightsUrl?: string;
 	useAuxiliaryBuffers?: boolean;
-	maxTileSize?: number | null;
-	dynamicTile?: boolean | object | null;
 
 }
 
@@ -135,12 +139,10 @@ export class OIDNDenoiser extends EventDispatcher<OIDNDenoiserEventMap> {
 
 	constructor( options: OIDNDenoiserOptions );
 
-	initUNetFromURL: Function;
+	loadDenoiser: Function;
 	auxWeightsUrl: string;
 	colorWeightsUrl: string | undefined;
 	useAuxiliaryBuffers: boolean;
-	maxTileSize: number | null;
-	dynamicTile: boolean | object | null;
 
 	readonly texture: ExternalTexture | null;
 	readonly complete: boolean;
@@ -202,6 +204,9 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	adaptiveFrameBudget: boolean;
 	targetFrameTime: number;
 	maxTransparentBounces: number;
+	maxDiffuseBounces: number;
+	maxGlossyBounces: number;
+	maxTransmissiveBounces: number;
 	maxSubsurfaceBounces: number;
 	maxFogBounces: number;
 	maxSamples: number;

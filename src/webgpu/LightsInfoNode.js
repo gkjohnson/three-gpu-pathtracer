@@ -6,7 +6,7 @@ import { EquirectHdrInfoNode } from './EquirectHdrInfoNode.js';
 import { EmissiveTrianglesInfo } from './EmissiveTrianglesInfo.js';
 import { LightsInfoUniformStruct } from '../uniforms/LightsInfoUniformStruct.js';
 import { lightStruct, lightRecordStruct } from './nodes/structs.wgsl.js';
-import { clampPathContributionFunc } from './nodes/utils.wgsl.js';
+import { clampPathContributionFunc, getBasisFromNormalFunc } from './nodes/utils.wgsl.js';
 import { luminanceFn, misHeuristicFn } from './nodes/sampling.wgsl.js';
 import { ifFeature } from './nodes/features.js';
 import {
@@ -321,9 +321,20 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 
 				} else if ( light.lightType == ${ DIR_LIGHT_TYPE } ) {
 
-					// the directional light's direction is packed into the u slot
+					// the directional light's direction is packed into the u slot. A radius spreads it uniformly over a cone of
+					// that angle, a disk in the sky, for soft shadows
+					var direction = light.u;
+					if ( light.radius > 0.0 ) {
+
+						let cosTheta = 1.0 - ruv.x * ( 1.0 - cos( light.radius ) );
+						let sinTheta = sqrt( max( 0.0, 1.0 - cosTheta * cosTheta ) );
+						let phi = 2.0 * PI * ruv.y;
+						direction = normalize( ${ getBasisFromNormalFunc }( direction ) * vec3f( sinTheta * cos( phi ), sinTheta * sin( phi ), cosTheta ) );
+
+					}
+
 					result.dist = ${ LIGHT_FAR_DISTANCE };
-					result.direction = light.u;
+					result.direction = direction;
 					result.pdf = 1.0;
 					result.emission = light.color * light.intensity;
 					result.lightType = light.lightType;

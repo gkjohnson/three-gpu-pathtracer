@@ -43,12 +43,12 @@ Any settable property of the path tracer can be set as a prop, and its events re
 The `Denoiser` and `Upscaler` components attach an instance the app creates and owns, so it can be kept across remounts without reloading the denoiser weights. The instance's properties can be set as props.
 
 ```jsx
-import { initUNetFromURL } from 'oidn-webgpu';
+import { loadDenoiser } from 'oidn-webgpu';
 import { Upscaler as UpscalerImpl } from '@pmndrs/upscaler';
 import { OIDNDenoiser, FSRUpscaler } from 'three-gpu-pathtracer/webgpu';
 import { WebGPUPathTracer, Denoiser, Upscaler } from 'three-gpu-pathtracer/r3f';
 
-const denoiser = new OIDNDenoiser( { initUNetFromURL, auxWeightsUrl: /* url of rt_hdr_alb_nrm.tza */ } );
+const denoiser = new OIDNDenoiser( { loadDenoiser, auxWeightsUrl: /* url of rt_hdr_alb_nrm.tza */ } );
 const upscaler = new FSRUpscaler( { Upscaler: UpscalerImpl } );
 
 <WebGPUPathTracer renderScale={ 0.5 }>

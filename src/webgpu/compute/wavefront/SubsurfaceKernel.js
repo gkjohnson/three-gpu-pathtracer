@@ -1,10 +1,10 @@
 import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
-import { storage, uniform, globalId } from 'three/tsl';
+import { storage, storageStruct, uniform, globalId } from 'three/tsl';
 import { contextProxy, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { rngInit, rngNextBounce } from '../../nodes/random.wgsl.js';
 import { walkMediumStepFn, MEDIUM_WALK_SURFACE, MEDIUM_WALK_TERMINATED } from '../../nodes/medium.wgsl.js';
-import { rayDataStruct, intersectionResultStruct, MEDIUM_QUEUE_LENGTH, MEDIUM_QUEUE_HEADER } from './structs.js';
+import { rayDataStruct, intersectionResultStruct, mediumQueueStruct } from './structs.js';
 
 // Random walks through scattering media, as in Cycles' subsurface kernel but capped per pass. A walk that
 // reaches a surface hands its hit to LogicKernel like a traced ray, one that doesn't resumes next pass. The
@@ -20,7 +20,7 @@ export class SubsurfaceKernel extends ComputeKernel {
 			rayCount: uniform( 0, 'uint' ),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
-			mediumQueue: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ),
+			mediumQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), mediumQueueStruct ),
 			rayIntersectionsStorage: storage( new StorageBufferAttribute( 1, 1 ), intersectionResultStruct ),
 
 			globalId: globalId,
@@ -33,16 +33,15 @@ export class SubsurfaceKernel extends ComputeKernel {
 			fn compute( globalSeed: u32, maxSubsurfaceBounces: u32, stepsPerPass: u32, rayCount: u32, globalId: vec3u ) -> void {
 
 				let rayDataStorage = &${ params.rayDataStorage };
-				let mediumQueue = &${ params.mediumQueue };
 				let rayIntersectionsStorage = &${ params.rayIntersectionsStorage };
 
-				if ( globalId.x >= mediumQueue[ ${ MEDIUM_QUEUE_LENGTH }u ] ) {
+				if ( globalId.x >= atomicLoad( &${ params.mediumQueue }.length ) ) {
 
 					return;
 
 				}
 
-				let index = mediumQueue[ ${ MEDIUM_QUEUE_HEADER }u + globalId.x ];
+				let index = ${ params.mediumQueue }.slots[ globalId.x ];
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
 				let input = ${ params.rayDataStorage }[ index ];
 				let medium = input.medium;

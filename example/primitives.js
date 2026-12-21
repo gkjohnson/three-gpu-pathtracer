@@ -55,7 +55,7 @@ camera.position.set( 0, 1, - 5 );
 camera.lookAt( 0, 0, 0 );
 
 // renderer
-const renderer = new WebGPURenderer( { antialias: true, trackTimestamp: true } );
+const renderer = new WebGPURenderer( { antialias: true } );
 renderer.init();
 renderer.toneMapping = ACESFilmicToneMapping;
 document.body.appendChild( renderer.domElement );

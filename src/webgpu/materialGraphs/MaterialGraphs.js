@@ -40,7 +40,12 @@ export class MaterialGraphs {
 		this.graphIndices.clear();
 		materials.forEach( material => {
 
-			if ( ! material.isNodeMaterial ) {
+			// a fog volume's nodes draw its raster preview, while the path tracer reads its density directly
+			// TODO: this check works around FogVolumeNodeMaterial putting its raster preview in "opacityNode". The preview's
+			// uniforms update from the drawn mesh, so built into the kernels they throw in a compute dispatch, which has
+			// none. Move the preview out of "opacityNode" so fog needs no check here, and skip graph outputs that use raster
+			// only nodes, like object uniforms and viewport textures, rather than throwing on every dispatch
+			if ( ! material.isNodeMaterial || material.isFogVolumeMaterial ) {
 
 				return;
 

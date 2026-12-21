@@ -1,5 +1,5 @@
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
-import { scatterRecordStruct } from './structs.wgsl.js';
+import { scatterRecordStruct, SCATTER_TRANSMISSION } from './structs.wgsl.js';
 
 // The denoiser's auxiliary images, the first hit albedo and normal, accumulate in an "r32uint" array
 // texture, the one kind of storage texture core WebGPU can both read and write. Each layer packs two
@@ -17,7 +17,7 @@ export const isAuxSurfaceFn = wgslTagFn/* wgsl */`
 	fn isAuxSurface( surface: SurfaceRecord, scatterRec: ${ scatterRecordStruct } ) -> bool {
 
 		let isMirror = surface.roughness <= ${ AUX_MIRROR_MAX_ROUGHNESS } && surface.metalness >= ${ AUX_MIRROR_MIN_METALNESS };
-		return ! scatterRec.isTransmissive && ! isMirror;
+		return scatterRec.scatterType != ${ SCATTER_TRANSMISSION }u && ! isMirror;
 
 	}
 

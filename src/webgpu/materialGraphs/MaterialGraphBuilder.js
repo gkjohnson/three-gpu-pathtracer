@@ -274,10 +274,16 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 
 	}
 
+	// the code the graphs call, like helper functions, is declared in the kernel
 	getCodeFromNode( node, type ) {
 
-		const { kernelBuilder } = this;
-		return kernelBuilder.getCodeFromNode( node, type, kernelBuilder.shaderStage );
+		return this.kernelBuilder.getCodeFromNode( node, type );
+
+	}
+
+	addCode( node ) {
+
+		this.kernelBuilder.addCode( node );
 
 	}
 

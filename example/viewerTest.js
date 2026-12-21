@@ -25,7 +25,7 @@ import {
 	TRANSMISSIVE_BACKGROUND_TRANSPARENT,
 } from 'three-gpu-pathtracer/webgpu';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { initUNetFromURL } from 'oidn-webgpu';
+import { loadDenoiser } from 'oidn-webgpu';
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
 import { LoaderElement } from './src/LoaderElement.js';
 
@@ -127,7 +127,7 @@ async function init() {
 async function createRenderer() {
 
 	// renderer - WebGPU version
-	renderer = new WebGPURenderer( { antialias: true, trackTimestamp: true } );
+	renderer = new WebGPURenderer( { antialias: true } );
 	await renderer.init();
 	renderer.toneMapping = ACESFilmicToneMapping;
 	renderer.setClearAlpha( 0 );
@@ -147,10 +147,8 @@ async function createRenderer() {
 
 	// the library ships neither "oidn-webgpu" nor the network weights, so the app provides both
 	const denoiser = new OIDNDenoiser( {
-		initUNetFromURL,
+		loadDenoiser,
 		auxWeightsUrl: new URL( './src/denoise/rt_hdr_alb_nrm.tza', import.meta.url ).toString(),
-		maxTileSize: 512,
-		dynamicTile: false,
 	} );
 	pathTracer.setDenoiser( denoiser );
 

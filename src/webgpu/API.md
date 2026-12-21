@@ -335,6 +335,7 @@ the accumulated image restarts it.
 >   transmissive materials, following the proposed "KHR_materials_scatter" glTF extension.
 > - `Light.visibleToCameraRays`: whether camera rays see the light's surface.
 > - `SpotLight.radius`: the size of the light, for soft shadows.
+> - `DirectionalLight.radius`: the angular radius of the light's disk in radians, for soft shadows.
 > - `RectAreaLight.isCircular`: makes the light a disk inscribed in its rectangle.
 
 
@@ -379,8 +380,7 @@ readonly frameTime: number
 ```
 
 GPU time in milliseconds of a recent [WebGPUPathTracer#renderSample](#rendersample) call. Only measured on a device
-with the "timestamp-query" feature and, before three.js r188, with a renderer created with
-`trackTimestamp: true`.
+with the "timestamp-query" feature.
 
 
 
@@ -604,8 +604,7 @@ adaptiveFrameBudget: boolean = true
 
 Whether [WebGPUPathTracer#frameBudget](#framebudget) is adjusted to keep each
 [WebGPUPathTracer#renderSample](#rendersample) call near [WebGPUPathTracer#targetFrameTime](#targetframetime) of
-GPU time. Requires a device with the "timestamp-query" feature and, before three.js r188, a renderer
-created with `trackTimestamp: true`.
+GPU time. Requires a device with the "timestamp-query" feature.
 
 
 
@@ -803,8 +802,8 @@ Replaces the random number generator and recompiles the kernels.
 setCamera( camera: Camera ): void
 ```
 
-Replaces the camera the rays are generated from. Cameras with a `getCameraRayFn`, such as
-`PhysicalCamera` and `EquirectCamera`, provide their own ray generation, and optionally
+Replaces the camera the rays are generated from. `ArrayCamera` renders each camera in its viewport. Cameras with
+a `getCameraRayFn`, such as `PhysicalCamera` and `EquirectCamera`, provide their own ray generation, and optionally
 `getRayOriginBounds( box, boundsToWorld )`, the bounds of where their rays start in camera space.
 Its WGSL `getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray ) -> bool` receives the
 pixel to render and a `[ 0, 1 )` random sample for the point within it, and returns false to skip

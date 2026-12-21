@@ -1,7 +1,11 @@
 import { MeshBasicNodeMaterial, NoToneMapping } from 'three/webgpu';
 import { uv, varying, texture, vec4, toneMapping, uniform, wgslFn, Fn, materialOpacity } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
-import { createOutputTarget } from '../compute/targets.js';
+import { createOutputTarget, createSampleCountTarget } from '../compute/targets.js';
+import { SAMPLE_ACTIVE_FLAG } from '../constants.js';
+
+// the coverage below which a cross faded pixel is treated as empty
+const COVERAGE_EPSILON = 1e-6;
 
 // the color at a texel of the path tracer's output target, which stores a channel per layer. It's sampled rather than
 // bound as a storage texture since Firefox doesn't accept storage textures as function arguments
@@ -129,6 +133,18 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 
 	}
 
+	get sampleCountTexture() {
+
+		return this._sampleCountTexNode.value;
+
+	}
+
+	set sampleCountTexture( v ) {
+
+		this._sampleCountTexNode.value = v;
+
+	}
+
 	get toneMapping() {
 
 		return this._toneMapping.toneMapping;
@@ -248,6 +264,10 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 		const fromTexNode = texture( createOutputTarget() );
 		this._fromTexNode = fromTexNode;
 
+		// the render's samples per pixel, which tell the pixels it has reached
+		const sampleCountTexNode = texture( createSampleCountTarget() );
+		this._sampleCountTexNode = sampleCountTexNode;
+
 		const texUV = varying( uv() );
 
 		const transitionUniform = uniform( 1.0 );
@@ -275,7 +295,8 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 
 		} );
 
-		// the render faded in over the preview, which shows through the pixels the render hasn't reached
+		// the render cross faded with the preview as they'd each be drawn, their colors weighted by their coverage. The
+		// preview shows alone in the pixels the render hasn't sampled yet
 		// NOTE: varyings cannot be referenced directly and must be passed as arguments
 		const getFadedColorFn = wgslTagFn/* wgsl */`
 			fn fade( color: vec4f, uv: vec2f ) -> vec4f {
@@ -287,8 +308,28 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 				}
 
 				let preview = ${ sampleArrayTexelFn }( ${ fromTexNode }, uv, ${ nearestUniform } );
-				let colorAlpha = color.a * ${ transitionUniform };
-				return vec4f( mix( preview.rgb, color.rgb, colorAlpha ), mix( preview.a, 1.0, colorAlpha ) );
+
+				// the sample count of the pixel under this uv. The path tracer stores its rows top down
+				let countSize = textureDimensions( ${ sampleCountTexNode } );
+				let topDownUv = vec2f( uv.x, 1.0 - uv.y );
+				let lastPixel = countSize - 1u;
+				let pixel = min( vec2u( topDownUv * vec2f( countSize ) ), lastPixel );
+				let samples = textureLoad( ${ sampleCountTexNode }, pixel, 0 ).r & ~${ SAMPLE_ACTIVE_FLAG }u;
+
+				// the preview alone until the render has a sample here
+				let hasSamples = samples > 0u;
+				let weight = select( 0.0, ${ transitionUniform }, hasSamples );
+
+				// mix the two as they'd be drawn, each color weighted by its coverage
+				let alpha = mix( preview.a, color.a, weight );
+				let previewDrawn = preview.rgb * preview.a;
+				let colorDrawn = color.rgb * color.a;
+				let drawn = mix( previewDrawn, colorDrawn, weight );
+
+				// back to a color the blend multiplies by alpha, none where nothing is covered
+				let isCovered = alpha > ${ COVERAGE_EPSILON };
+				let rgb = select( vec3f( 0.0 ), drawn / alpha, isCovered );
+				return vec4f( rgb, alpha );
 
 			}
 		`;
