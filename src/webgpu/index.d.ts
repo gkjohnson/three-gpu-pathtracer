@@ -19,6 +19,11 @@ declare module 'three' {
 		multiscatterColor?: Color;
 		scatterAnisotropy?: number;
 
+		// diffuse transmission from "KHR_materials_diffuse_transmission"
+		diffuseTransmission?: number;
+		diffuseTransmissionColor?: Color;
+		diffuseTransmissionColorMap?: Texture | null;
+
 	}
 
 	export interface Object3D {

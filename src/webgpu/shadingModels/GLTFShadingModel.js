@@ -36,6 +36,9 @@ const _luminanceCoefficients = /* @__PURE__ */ new Vector3();
 const CLEARCOAT_IOR = float( 1.5 );
 const SINGULAR_EVENT_SCALE = float( 1e6 );
 
+// the smallest diffuse lobe weight the diffuse transmission share is divided by
+const DIFFUSE_LOBE_EPSILON = float( 1e-7 );
+
 export class GLTFShadingModel extends ShadingModel {
 
 	constructor( options = {} ) {
@@ -386,11 +389,28 @@ export class GLTFShadingModel extends ShadingModel {
 					// is carried by the glass lobe above
 					let diffuseVdotH = sqrt( saturate( 0.5 * ( 1.0 + dot( ctx.V, ctx.L ) ) ) );
 					let reflection = ${ this.diffuseBrdf }( NdotV, NdotL, diffuseVdotH, surf );
-					let diffuse = ( 1.0 - surf.transmission ) * reflection;
+					let diffuse = ( 1.0 - surf.transmission ) * ( 1.0 - surf.diffuseTransmission ) * reflection;
 
 					result += attenuation * diffuse;
 
 				}
+
+				${ ifFeature( 'DIFFUSE_TRANSMISSION' )/* wgsl */`
+					// diffuse transmission
+					// the diffuse base's transmitted share scatters into the other hemisphere in its own color, as the
+					// diffuse reflection mirrored through the surface
+					if ( NdotL < 0.0 && surf.diffuseTransmission > 0.0 ) {
+
+						let mirrored = vec3f( ctx.L.xy, - ctx.L.z );
+						let diffuseVdotH = sqrt( saturate( 0.5 * ( 1.0 + dot( ctx.V, mirrored ) ) ) );
+						var transmitted = surf;
+						transmitted.color = surf.diffuseTransmissionColor;
+						let transmission = ${ this.diffuseBrdf }( NdotV, - NdotL, diffuseVdotH, transmitted );
+
+						result += attenuation * ( 1.0 - surf.transmission ) * surf.diffuseTransmission * transmission;
+
+					}
+				` }
 
 				return result;
 
@@ -577,6 +597,19 @@ export class GLTFShadingModel extends ShadingModel {
 
 					}
 
+					${ ifFeature( 'DIFFUSE_TRANSMISSION' )/* wgsl */`
+						// the diffuse transmission's share of the lobe mirrors the sample through the surface, a
+						// transmission bounce as in Cycles
+						let diffuseSample = ( lobeSample - cdfTransmission ) / max( cdfTotal - cdfTransmission, ${ DIFFUSE_LOBE_EPSILON } );
+						if ( diffuseSample < surf.diffuseTransmission ) {
+
+							wi = vec3f( wi.xy, - wi.z );
+							isTransmissionLobe = true;
+							scatterType = ${ SCATTER_TRANSMISSION }u;
+
+						}
+					` }
+
 				}
 
 				// the straight through ray stays exactly opposite the view, which is how it's identified
@@ -733,7 +766,12 @@ export class GLTFShadingModel extends ShadingModel {
 				// diffuse
 				if ( weights.diffuse > 0.0 ) {
 
-					result.pdf += weights.diffuse * ${ eonPDFFunc }( wo, wi, surf.diffuseRoughness );
+					result.pdf += weights.diffuse * ( 1.0 - surf.diffuseTransmission ) * ${ eonPDFFunc }( wo, wi, surf.diffuseRoughness );
+
+					${ ifFeature( 'DIFFUSE_TRANSMISSION' )/* wgsl */`
+						// the transmitted share samples the mirrored direction
+						result.pdf += weights.diffuse * surf.diffuseTransmission * ${ eonPDFFunc }( wo, vec3f( wi.xy, - wi.z ), surf.diffuseRoughness );
+					` }
 
 				}
 
@@ -851,6 +889,12 @@ export class GLTFShadingModel extends ShadingModel {
 		if ( this.getField( material, 'transmission', 0.0 ) > 0.0 || material.transmissionNode ) {
 
 			features.setUsed( 'TRANSMISSION' );
+
+		}
+
+		if ( this.getField( material, 'diffuseTransmission', 0.0 ) > 0.0 ) {
+
+			features.setUsed( 'DIFFUSE_TRANSMISSION' );
 
 		}
 
@@ -1205,8 +1249,19 @@ export class GLTFShadingModel extends ShadingModel {
 			// graphIndex - offset 293
 			intArray[ index ++ ] = this.materialGraphs.getGraphIndex( m );
 
-			// padding to the struct's 16 byte alignment
-			index += 2;
+			// diffuse transmission - offset 294, following "KHR_materials_diffuse_transmission"
+			floatArray[ index ++ ] = this.getField( m, 'diffuseTransmission', 0.0 );
+			intArray[ index ++ ] = this.getTextureDescriptor( m, 'diffuseTransmissionColorMap' );
+
+			// diffuseTransmissionColor - offset 296
+			const diffuseTransmissionColor = this.getField( m, 'diffuseTransmissionColor', null );
+			floatArray[ index ++ ] = diffuseTransmissionColor ? diffuseTransmissionColor.r : 1.0;
+			floatArray[ index ++ ] = diffuseTransmissionColor ? diffuseTransmissionColor.g : 1.0;
+			floatArray[ index ++ ] = diffuseTransmissionColor ? diffuseTransmissionColor.b : 1.0;
+			index ++; // padding for mat3 alignment
+
+			// diffuseTransmissionColorMap transform - offset 300
+			index += this.writeTextureMatrixToArray( m, 'diffuseTransmissionColorMap', floatArray, index );
 
 		}
 

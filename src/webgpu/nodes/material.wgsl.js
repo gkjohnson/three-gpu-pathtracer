@@ -362,6 +362,19 @@ export const getSurfaceRecordFunc = ( {
 			}
 		` }
 
+		// without diffuse transmission these stay zero, so the diffuse base only reflects
+		${ ifFeature( 'DIFFUSE_TRANSMISSION' )/* wgsl */`
+			surf.diffuseTransmission = material.diffuseTransmission;
+			surf.diffuseTransmissionColor = material.diffuseTransmissionColor;
+			if ( material.diffuseTransmissionColorMap != -1 ) {
+
+				let uvPrime = ${ materialsStorage }[ materialIndex ].diffuseTransmissionColorMapTransform * vec3f( ${ getUvFromChannel }( vertexData, material.diffuseTransmissionColorMap ), 1 );
+				let texColor = ${ sampleTexel }( uvPrime.xy, material.diffuseTransmissionColorMap, 0 );
+				surf.diffuseTransmissionColor *= texColor.rgb;
+
+			}
+		` }
+
 		// without iridescence these stay zero, so the film mix in the specular lobe drops out
 		${ ifFeature( 'IRIDESCENCE' )/* wgsl */`
 			surf.iridescence = material.iridescence;

@@ -185,7 +185,16 @@ export const materialStruct = new StructTypeNode( {
 	// offset 293 floats
 	// -1 without material graphs
 	graphIndex: 'int',
-	// total size = 296
+
+	// offset 294 floats
+	// the diffuse base's share that scatters through the surface, from "KHR_materials_diffuse_transmission"
+	diffuseTransmission: 'float',
+	diffuseTransmissionColorMap: 'int',
+	// offset 296 floats
+	diffuseTransmissionColor: 'vec3',
+	// offset 300 floats
+	diffuseTransmissionColorMapTransform: 'mat3',
+	// total size = 312
 }, 'Material' );
 
 // A ray's surface hit. "normal" is the face normal on the hit side, "side" is -1 for back face hits and
@@ -256,6 +265,10 @@ export const surfaceRecordStruct = new StructTypeNode( {
 	// specular
 	specularColor: 'vec3f',
 	specularIntensity: 'f32',
+
+	// diffuse transmission
+	diffuseTransmission: 'f32',
+	diffuseTransmissionColor: 'vec3f',
 }, 'SurfaceRecord' );
 
 // Result of importance-sampling the environment map: a world-space direction,
