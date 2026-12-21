@@ -39,6 +39,12 @@ declare module 'three' {
 
 	}
 
+	export interface DirectionalLight {
+
+		radius?: number;
+
+	}
+
 	export interface RectAreaLight {
 
 		isCircular?: boolean;

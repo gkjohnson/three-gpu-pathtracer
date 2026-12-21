@@ -335,6 +335,7 @@ the accumulated image restarts it.
 >   transmissive materials, following the proposed "KHR_materials_scatter" glTF extension.
 > - `Light.visibleToCameraRays`: whether camera rays see the light's surface.
 > - `SpotLight.radius`: the size of the light, for soft shadows.
+> - `DirectionalLight.radius`: the angular radius of the light's disk in radians, for soft shadows.
 > - `RectAreaLight.isCircular`: makes the light a disk inscribed in its rectangle.
 
 
