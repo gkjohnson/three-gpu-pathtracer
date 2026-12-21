@@ -21,7 +21,7 @@ const options = {
 };
 
 // renderers
-const renderer = new WebGPURenderer( { antialias: true, trackTimestamp: true } );
+const renderer = new WebGPURenderer( { antialias: true } );
 renderer.init();
 
 const pathTracer = new WebGPUPathTracer( renderer );

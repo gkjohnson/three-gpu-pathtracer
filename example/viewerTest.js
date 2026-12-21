@@ -127,7 +127,7 @@ async function init() {
 async function createRenderer() {
 
 	// renderer - WebGPU version
-	renderer = new WebGPURenderer( { antialias: true, trackTimestamp: true } );
+	renderer = new WebGPURenderer( { antialias: true } );
 	await renderer.init();
 	renderer.toneMapping = ACESFilmicToneMapping;
 	renderer.setClearAlpha( 0 );

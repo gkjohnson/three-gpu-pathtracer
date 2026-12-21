@@ -58,7 +58,7 @@ async function init() {
 	RectAreaLightNode.setLTC( RectAreaLightTexturesLib );
 
 	// renderer
-	renderer = new WebGPURenderer( { antialias: true, trackTimestamp: true } );
+	renderer = new WebGPURenderer( { antialias: true } );
 	renderer.init();
 	renderer.toneMapping = AgXToneMapping;
 	document.body.appendChild( renderer.domElement );

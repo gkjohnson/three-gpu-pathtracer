@@ -103,7 +103,7 @@ async function init() {
 	imgEl = document.getElementById( 'materialImage' );
 
 	// renderer
-	renderer = new WebGPURenderer( { antialias: true, alpha: true, trackTimestamp: true } );
+	renderer = new WebGPURenderer( { antialias: true, alpha: true } );
 	renderer.init();
 	renderer.toneMapping = AgXToneMapping;
 	renderer.toneMappingExposure = 1;
