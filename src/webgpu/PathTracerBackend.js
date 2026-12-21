@@ -1,5 +1,4 @@
-import * as THREE from 'three/webgpu';
-import { StorageBufferAttribute, TimestampQuery } from 'three/webgpu';
+import { StorageBufferAttribute, GPUTimer } from 'three/webgpu';
 import { uniform } from 'three/tsl';
 import { ZeroOutKernel } from './compute/ZeroOutKernel.js';
 import { createAuxTarget, createOutputTarget, createSampleCountTarget } from './compute/targets.js';
@@ -26,13 +25,16 @@ export class PathTracerBackend {
 	constructor( renderer ) {
 
 		this.renderer = renderer;
-		this.maxBounces = 15;
+		this.maxBounces = 12;
 
 		// how much work a single update dispatches, in path slots. Lower values keep frames
 		// responsive on slower hardware; the unit is resolution independent.
 		this.frameBudget = 250000;
 
 		this.maxTransparentBounces = 15;
+		this.maxDiffuseBounces = 4;
+		this.maxGlossyBounces = 4;
+		this.maxTransmissiveBounces = 12;
 		this.maxSubsurfaceBounces = 256;
 		this.maxFogBounces = 0;
 		this.lowResMode = false;
@@ -57,14 +59,12 @@ export class PathTracerBackend {
 		this._renderTask = null;
 		this._compileState = new WeakMap();
 
-		// the timestamp ids of the dispatches in the update being timed, and whether a measurement is
-		// still reading back
-		this._timestampUIDs = null;
+		// the dispatches in the current update, and whether a measurement is still reading back
+		this._dispatchCount = 0;
 		this._timingFrame = false;
 
-		// times the updates from three.js r188, which replaces the renderer's "trackTimestamp" with GPUTimer. Read
-		// as a member since older versions don't export it, which a named import would fail to load
-		this.gpuTimer = THREE.GPUTimer ? new THREE.GPUTimer( renderer ) : null;
+		// times the updates
+		this.gpuTimer = new GPUTimer( renderer );
 
 		this.outputTarget = createOutputTarget( 'Output' );
 		this.sampleCountTarget = createSampleCountTarget( 'Sample Count' );
@@ -260,8 +260,8 @@ export class PathTracerBackend {
 		// time this update unless the last measurement is still reading back
 		const { gpuTimer } = this;
 		const timed = this.canMeasureFrameTime() && ! this._timingFrame;
-		this._timestampUIDs = timed ? [] : null;
-		if ( timed && gpuTimer ) {
+		this._dispatchCount = 0;
+		if ( timed ) {
 
 			gpuTimer.begin();
 
@@ -269,37 +269,29 @@ export class PathTracerBackend {
 
 		// the task yields the work the update dispatched
 		const work = this._renderTask.next().value;
-		const timerResult = timed && gpuTimer ? gpuTimer.end() : null;
+		const timerResult = timed ? gpuTimer.end() : null;
 
 		// an update that dispatched nothing, such as one waiting on kernels to compile, isn't kept
-		if ( timed && this._timestampUIDs.length > 0 ) {
+		if ( timed && this._dispatchCount > 0 ) {
 
-			const frameTime = gpuTimer
-				? timerResult.then( result => result ? result.delta : null )
-				: this._readTimestamps( this._timestampUIDs );
-
-			this._measureFrameTime( frameTime, work );
+			this._measureFrameTime( timerResult.then( result => result ? result.delta : null ), work );
 
 		}
-
-		this._timestampUIDs = null;
 
 	}
 
 	// Whether the gpu time of an update can be measured, which the adaptive frame budget needs
 	canMeasureFrameTime() {
 
-		const { renderer } = this;
-		return this.gpuTimer ? renderer.hasFeature( 'timestamp-query' ) : renderer.backend.trackTimestamp;
+		return this.renderer.hasFeature( 'timestamp-query' );
 
 	}
 
-	// Dispatches a kernel, recording its timestamp id while the update is being timed
+	// Dispatches a kernel, counting it for the update's timing
 	dispatch( kernel, dispatchSize ) {
 
-		const { renderer } = this;
-		renderer.compute( kernel.kernel, dispatchSize );
-		this._timestampUIDs?.push( renderer.backend.getTimestampUID( kernel.kernel ) );
+		this.renderer.compute( kernel.kernel, dispatchSize );
+		this._dispatchCount ++;
 
 	}
 
@@ -323,24 +315,6 @@ export class PathTracerBackend {
 		timing.frameBudget = frameBudget;
 		timing.frameWork = work;
 		timing.count ++;
-
-	}
-
-	// Resolves the "trackTimestamp" queries of an update's dispatches, before three.js r188, to their summed gpu time
-	async _readTimestamps( uids ) {
-
-		const { renderer } = this;
-		const { backend } = renderer;
-		await renderer.resolveTimestampsAsync( TimestampQuery.COMPUTE );
-
-		// a resolve already in flight when the update dispatched won't hold its queries
-		if ( ! uids.every( uid => backend.hasTimestampQuery( uid ) ) ) {
-
-			return null;
-
-		}
-
-		return uids.reduce( ( sum, uid ) => sum + backend.getTimestamp( uid ), 0 );
 
 	}
 

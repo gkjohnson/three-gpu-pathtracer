@@ -107,7 +107,7 @@ function App() {
 			camera={ { position: [ 0, 1.4, 6 ], fov: 40 } }
 			gl={ async props => {
 
-				const renderer = new WebGPURenderer( { ...props, trackTimestamp: true } );
+				const renderer = new WebGPURenderer( props );
 				await renderer.init();
 				return renderer;
 

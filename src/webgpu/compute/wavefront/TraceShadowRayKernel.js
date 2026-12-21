@@ -1,10 +1,10 @@
 import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
-import { storage, uniform, globalId } from 'three/tsl';
+import { storage, storageStruct, uniform, globalId } from 'three/tsl';
 import { contextProxy, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { rngInit } from '../../nodes/random.wgsl.js';
 import { getShadowTransmittanceFn } from '../../nodes/medium.wgsl.js';
-import { traceQueuedRayStruct, shadowTraceResultStruct, SHADOW_RAY_QUEUE_LENGTH } from './structs.js';
+import { traceQueuedRayStruct, shadowTraceResultStruct, rayQueueStruct } from './structs.js';
 
 // Pure BVH traversal over the queued shadow rays. Uses an any-hit traversal without face culling that
 // passes partially transparent surfaces and fog volume boundaries, accumulating the light they block.
@@ -15,8 +15,7 @@ export class TraceShadowRayKernel extends ComputeKernel {
 		const params = {
 
 			globalSeed: uniform( 0, 'uint' ),
-			shadowRayQueue: storage( new StorageBufferAttribute( 1, 1 ), traceQueuedRayStruct ),
-			queueCounters: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ),
+			shadowRayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
 			shadowRayIntersectionsStorage: storage( new StorageBufferAttribute( 1, 1 ), shadowTraceResultStruct ),
 
 			globalId: globalId,
@@ -29,19 +28,17 @@ export class TraceShadowRayKernel extends ComputeKernel {
 
 			fn compute( globalSeed: u32, globalId: vec3u ) -> void {
 
-				let shadowRayQueue = &${ params.shadowRayQueue };
-				let queueCounters = &${ params.queueCounters };
 				let shadowRayIntersectionsStorage = &${ params.shadowRayIntersectionsStorage };
 
 				let index = globalId.x;
-				if ( index >= queueCounters[ ${ SHADOW_RAY_QUEUE_LENGTH }u ] ) {
+				if ( index >= atomicLoad( &${ params.shadowRayQueue }.length ) ) {
 
 					return;
 
 				}
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
-				let queuedRay = ${ params.shadowRayQueue }[ index ];
+				let queuedRay: ${ traceQueuedRayStruct } = ${ params.shadowRayQueue }.rays[ index ];
 				let indexUV = vec2u( queuedRay.pixelIndex >> 16, queuedRay.pixelIndex & 0xFFFF );
 				${ rngInit }( globalSeed, indexUV, queuedRay.sampleIndex, queuedRay.rngIndex );
 

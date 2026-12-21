@@ -1,16 +1,17 @@
 import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
-import { uniform, storage, globalId } from 'three/tsl';
+import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
 import { rngInit, rand1, rand2, RNG_INDEX_ALPHA_TEST, RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_MEDIUM_DIRECTION, RNG_INDEX_MEDIUM_DISTANCE } from '../../nodes/random.wgsl.js';
-import { rayDataStruct, traceQueuedRayStruct, RAY_QUEUE_LENGTH, SHADOW_RAY_QUEUE_LENGTH } from './structs.js';
+import { rayDataStruct, traceQueuedRayStruct, rayQueueStruct } from './structs.js';
 import {
 	mediumStruct, mediumStackStruct, addToMediumStackFn, removeFromMediumStackFn, getCombinedMediumFn, getSubsurfaceMediumFn,
 	isSubsurfaceMaterialFn, getShadowMediumStackFn, getShadowMediumDepthFn, sampleFogDistanceFn,
 } from '../../nodes/medium.wgsl.js';
 import { sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../../nodes/sampling.wgsl.js';
 import { dispersionColorWeightFunc } from '../../nodes/material.wgsl.js';
-import { scatterRecordStruct } from '../../nodes/structs.wgsl.js';
+import { scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
+import { countBounceFn } from '../../nodes/bounceCounts.wgsl.js';
 import { isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
 import { ifFeature } from '../../nodes/features.js';
@@ -27,13 +28,15 @@ export class MaterialKernel extends ComputeKernel {
 			rayCount: uniform( 0, 'uint' ),
 			filterGlossy: uniform( 1 ),
 			maxTransparentBounces: uniform( 5, 'uint' ),
+			maxDiffuseBounces: uniform( 4, 'uint' ),
+			maxGlossyBounces: uniform( 4, 'uint' ),
+			maxTransmissiveBounces: uniform( 12, 'uint' ),
 			maxBounces: uniform( 5, 'uint' ),
 			maxFogBounces: uniform( 0, 'uint' ),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
-			rayQueue: storage( new StorageBufferAttribute( 1, 1 ), traceQueuedRayStruct ),
-			shadowRayQueue: storage( new StorageBufferAttribute( 1, 1 ), traceQueuedRayStruct ),
-			queueCounters: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toAtomic(),
+			rayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
+			shadowRayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
 			materialSortIndices: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toReadOnly(),
 
 			globalId: globalId,
@@ -68,8 +71,8 @@ export class MaterialKernel extends ComputeKernel {
 				queuedRay.sampleIndex = input.sampleIndex;
 				queuedRay.mediumDepth = ${ getShadowMediumDepthFn }( stack, queuedRay.maxDist );
 
-				let shadowIndex = atomicAdd( &${ params.queueCounters }[ ${ SHADOW_RAY_QUEUE_LENGTH }u ], 1u );
-				${ params.shadowRayQueue }[ shadowIndex ] = queuedRay;
+				let shadowIndex = atomicAdd( &${ params.shadowRayQueue }.length, 1u );
+				${ params.shadowRayQueue }.rays[ shadowIndex ] = queuedRay;
 				return i32( shadowIndex );
 
 			}
@@ -98,8 +101,8 @@ export class MaterialKernel extends ComputeKernel {
 				queuedRay.sampleIndex = input.sampleIndex;
 				queuedRay.maxDist = select( maxDist, select( scatterDist, min( maxDist, scatterDist ), maxDist > 0.0 ), scatterDist > 0.0 );
 
-				let rayIndex = atomicAdd( &${ params.queueCounters }[ ${ RAY_QUEUE_LENGTH }u ], 1u );
-				${ params.rayQueue }[ rayIndex ] = queuedRay;
+				let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );
+				${ params.rayQueue }.rays[ rayIndex ] = queuedRay;
 				${ params.rayDataStorage }[ index ].rayIntersectionIndex = i32( rayIndex );
 				${ params.rayDataStorage }[ index ].scatterDist = scatterDist;
 
@@ -113,6 +116,9 @@ export class MaterialKernel extends ComputeKernel {
 				rayCount: u32,
 				filterGlossy: f32,
 				maxTransparentBounces: u32,
+				maxDiffuseBounces: u32,
+				maxGlossyBounces: u32,
+				maxTransmissiveBounces: u32,
 				maxBounces: u32,
 				maxFogBounces: u32,
 
@@ -163,6 +169,7 @@ export class MaterialKernel extends ComputeKernel {
 					var isFullyTransmissive = 0u;
 					var keepsScatterPdf = false;
 					var fogBounces = input.fogBounces;
+					var bounceCounts = input.bounceCounts;
 					var isTerminated = false;
 
 					// without fog the surface branch below is a plain block
@@ -343,17 +350,22 @@ export class MaterialKernel extends ComputeKernel {
 						}
 
 						isTerminated = all( scatterRec.color == vec3f( 0.0 ) ) || ${ isTerminatingScatterFunc }( scatterRec );
-						isFullyTransmissive = input.isFullyTransmissive & select( 0u, 1u, scatterRec.isTransmissive );
+						let isTransmissive = scatterRec.scatterType == ${ SCATTER_TRANSMISSION }u;
+						isFullyTransmissive = input.isFullyTransmissive & select( 0u, 1u, isTransmissive );
+
+						// the bounce also counts toward its kind's limit
+						let maxTypeBounces = vec3u( maxDiffuseBounces, maxGlossyBounces, maxTransmissiveBounces );
+						isTerminated = isTerminated || ${ countBounceFn }( &bounceCounts, scatterRec.scatterType, maxTypeBounces );
 
 						// transmitting through a surface hidden from shadow rays keeps the previous vertex's pdf for MIS, like
 						// an alpha pass through
-						keepsScatterPdf = isShadowHidden && scatterRec.isTransmissive;
+						keepsScatterPdf = isShadowHidden && isTransmissive;
 
 						// track the smallest pdf seen along the path for the glossy filter
 						minPdf = min( input.minPdf, scatterRec.pdf );
 
 						// refracting through a volume's surface enters or exits it
-						if ( scatterRec.isTransmissive && materialMedium.volume ) {
+						if ( isTransmissive && materialMedium.volume ) {
 
 							var stack = medium.stack;
 							if ( input.hit.side > 0.0 ) {
@@ -416,6 +428,7 @@ export class MaterialKernel extends ComputeKernel {
 					rayDataStorage[ index ].emission = emission;
 					rayDataStorage[ index ].hit.bounce = newBounce;
 					rayDataStorage[ index ].fogBounces = fogBounces;
+					rayDataStorage[ index ].bounceCounts = bounceCounts;
 					rayDataStorage[ index ].mediumScattered = 0u;
 					rayDataStorage[ index ].fogScatter = 0u;
 

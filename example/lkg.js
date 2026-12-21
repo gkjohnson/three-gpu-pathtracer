@@ -112,7 +112,7 @@ async function init() {
 	loader.attach( document.body );
 
 	// init renderer
-	renderer = new WebGPURenderer( { antialias: true, trackTimestamp: true } );
+	renderer = new WebGPURenderer( { antialias: true } );
 	await renderer.init();
 	renderer.toneMapping = ACESFilmicToneMapping;
 	document.body.appendChild( renderer.domElement );

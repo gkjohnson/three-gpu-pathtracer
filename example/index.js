@@ -256,7 +256,7 @@ async function init() {
 	RectAreaLightNode.setLTC( RectAreaLightTexturesLib );
 
 	// renderer
-	renderer = new WebGPURenderer( { antialias: true, requiredLimits, trackTimestamp: true } );
+	renderer = new WebGPURenderer( { antialias: true, requiredLimits } );
 	await renderer.init();
 	renderer.toneMapping = ACESFilmicToneMapping;
 	document.body.appendChild( renderer.domElement );

@@ -39,6 +39,12 @@ declare module 'three' {
 
 	}
 
+	export interface DirectionalLight {
+
+		radius?: number;
+
+	}
+
 	export interface RectAreaLight {
 
 		isCircular?: boolean;
@@ -202,6 +208,9 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	adaptiveFrameBudget: boolean;
 	targetFrameTime: number;
 	maxTransparentBounces: number;
+	maxDiffuseBounces: number;
+	maxGlossyBounces: number;
+	maxTransmissiveBounces: number;
 	maxSubsurfaceBounces: number;
 	maxFogBounces: number;
 	maxSamples: number;

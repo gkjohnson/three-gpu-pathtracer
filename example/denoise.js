@@ -49,7 +49,7 @@ async function init() {
 	loader = new LoaderElement();
 	loader.attach( document.body );
 
-	renderer = new WebGPURenderer( { antialias: true, trackTimestamp: true } );
+	renderer = new WebGPURenderer( { antialias: true } );
 	await renderer.init();
 	renderer.toneMapping = ACESFilmicToneMapping;
 	document.body.appendChild( renderer.domElement );

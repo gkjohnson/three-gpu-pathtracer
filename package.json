@@ -16,7 +16,6 @@
   "type": "module",
   "types": "src/index.d.ts",
   "sideEffects": [
-    "./src/webgpu/index.js",
     "./src/webgpu/shims/*.js"
   ],
   "files": [
@@ -70,7 +69,7 @@
     "react-dom": "19.2",
     "rollup": "^2.70.0",
     "simple-git": "^3.10.0",
-    "three": "^0.187.0",
+    "three": "^0.188.0",
     "three-mesh-bvh": "^0.10.1",
     "typescript": "^5.9.2",
     "vite": "^8.2.2",
@@ -79,7 +78,7 @@
   "peerDependencies": {
     "@react-three/fiber": "^9.0.0",
     "react": "^19.0.0",
-    "three": ">=0.187.0",
+    "three": ">=0.188.0",
     "three-mesh-bvh": ">=0.10.1"
   },
   "peerDependenciesMeta": {

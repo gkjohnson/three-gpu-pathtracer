@@ -65,6 +65,9 @@ const rayDataMembers = {
 	subsurfaceBounces: 'uint',
 	fogBounces: 'uint',
 
+	// the diffuse, glossy and transmission bounces taken, 8 bits each, for their own limits. See "bounceCounts.wgsl.js"
+	bounceCounts: 'uint',
+
 	// whether SubsurfaceKernel walks the path's next segment, cleared once the walk reaches a surface or ends
 	walkPending: 'uint',
 
@@ -149,22 +152,29 @@ export const shadowTraceResultStruct = new StructTypeNode( {
 
 }, 'ShadowTraceResult' );
 
-// The ray and shadow ray queues are plain arrays of queued rays, with their append-only lengths in a
-// separate counters buffer: storage buffers are always bound as arrays, which can't hold a struct
-// ending in a runtime-sized array.
-export const RAY_QUEUE_LENGTH = 0;
-export const SHADOW_RAY_QUEUE_LENGTH = 1;
-export const QUEUE_COUNTER_COUNT = 2;
+// The queues are each one buffer bound with "storageStruct", their length or counters ahead of their elements. The
+// length is always the first word, where QueueLengthToDispatchKernel reads it, and "*_QUEUE_HEADER" is the words
+// before the elements.
 
-// The path slots walking through a medium this pass, for SubsurfaceKernel. Its length leads the same u32
-// array, ahead of the elements, as SubsurfaceKernel is at its storage buffer limit.
-export const MEDIUM_QUEUE_LENGTH = 0;
+// The ray and shadow ray queues. The length is padded to the rays' 16 byte alignment. The queue only names the rays'
+// struct, so the kernels type the rays they read and write with "traceQueuedRayStruct", which declares it
+export const RAY_QUEUE_HEADER = 4;
+export const rayQueueStruct = new StructTypeNode( {
+	length: { type: 'uint', atomic: true },
+	rays: 'array<TraceQueuedRay>',
+}, 'RayQueue' );
+
+// The path slots walking through a medium this pass, for SubsurfaceKernel
 export const MEDIUM_QUEUE_HEADER = 1;
+export const mediumQueueStruct = new StructTypeNode( {
+	length: { type: 'uint', atomic: true },
+	slots: 'array<u32>',
+}, 'MediumQueue' );
 
-// The counters of the pixel queue, which is rebuilt after each pass. Pixels behind the rest fill it from the
-// front and the others from the back, split at the midpoint of the last rebuild's sample count range.
-// TODO: merge into the pixel queue buffer once three can bind a struct ending in a runtime-sized array
-export const pixelQueueInfoStruct = new StructTypeNode( {
+// The pixel queue, which is rebuilt after each pass. Pixels behind the rest fill it from the front and the others
+// from the back, split at the midpoint of the last rebuild's sample count range.
+export const PIXEL_QUEUE_HEADER = 7;
+export const pixelQueueStruct = new StructTypeNode( {
 	frontCount: { type: 'uint', atomic: true },
 	backCount: { type: 'uint', atomic: true },
 	frontCursor: { type: 'uint', atomic: true },
@@ -172,7 +182,8 @@ export const pixelQueueInfoStruct = new StructTypeNode( {
 	minSamples: { type: 'uint', atomic: true },
 	maxSamples: { type: 'uint', atomic: true },
 	sampleCountMidpoint: { type: 'uint', atomic: true },
-}, 'PixelQueueInfo' );
+	pixels: 'array<u32>',
+}, 'PixelQueue' );
 
 // the pixel index of an idle path slot
 export const NO_PIXEL = 0xFFFFFFFF;

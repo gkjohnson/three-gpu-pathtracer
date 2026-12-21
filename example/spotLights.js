@@ -70,7 +70,7 @@ async function init() {
 	loader.attach( document.body );
 
 	// renderer
-	renderer = new WebGPURenderer( { trackTimestamp: true } );
+	renderer = new WebGPURenderer();
 	renderer.init();
 	renderer.shadowMap.enabled = true;
 	renderer.shadowMap.type = PCFSoftShadowMap;
