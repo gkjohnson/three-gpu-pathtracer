@@ -1,16 +1,12 @@
 import { Color, NoColorSpace, SRGBColorSpace, Source } from 'three/webgpu';
 
-// GLTFLoader plugins assigning the glTF material extensions that GLTFLoader doesn't read yet to the MeshPhysicalMaterial
-// fields the path tracer supports, e.g.
-// new GLTFLoader().register( parser => new GLTFMaterialsScatterExtension( parser ) )
-// The fields are assigned once the scene is built, since GLTFLoader only passes on fields a material class defines.
+// GLTFLoader plugins for material extensions it doesn't read yet. The fields are set after the scene is built, since
+// GLTFLoader drops fields a material class doesn't define
 
-// "KHR_materials_scatter"'s anisotropy for a surface that scatters forward only, which its guideline for
-// "KHR_materials_diffuse_transmission" uses
+// forward only scattering, as the scatter extension converts diffuse transmission
 const FORWARD_SCATTER_ANISOTROPY = 0.999;
 
-// The proposed "KHR_materials_scatter": "scatterStrength", "scatterStrengthMap", "multiscatterColor",
-// "multiscatterColorMap" and "scatterAnisotropy", which scatter in a volume or through a thin walled surface
+// the proposed "KHR_materials_scatter"
 export class GLTFMaterialsScatterExtension {
 
 	constructor( parser ) {
@@ -46,9 +42,7 @@ export class GLTFMaterialsScatterExtension {
 
 }
 
-// "KHR_materials_diffuse_transmission", read as the thin walled "KHR_materials_scatter" that replaces it, following its
-// guideline: the diffuse transmission is a transmission that scatters forward only, in the diffuse transmission color.
-// A transmission the material already has passes the diffuse transmission's share of the rest as glass
+// "KHR_materials_diffuse_transmission", converted to the "KHR_materials_scatter" that replaces it, following its guideline
 export class GLTFMaterialsDiffuseTransmissionExtension {
 
 	constructor( parser ) {
@@ -63,7 +57,7 @@ export class GLTFMaterialsDiffuseTransmissionExtension {
 		return forEachExtendedMaterial( this.parser, result, this.name, async ( material, extension ) => {
 
 			const diffuseTransmission = extension.diffuseTransmissionFactor ?? 0;
-			// a material with no other physical extension loads as a MeshStandardMaterial, without a transmission
+			// undefined on a MeshStandardMaterial
 			const glass = material.transmission ?? 0;
 			const transmission = glass + ( 1 - glass ) * diffuseTransmission;
 
@@ -72,8 +66,7 @@ export class GLTFMaterialsDiffuseTransmissionExtension {
 			material.scatterAnisotropy = FORWARD_SCATTER_ANISOTROPY;
 			material.multiscatterColor = new Color().fromArray( extension.diffuseTransmissionColorFactor ?? [ 1, 1, 1 ] );
 
-			// the strength texture moves from its alpha channel to the transmission texture's red one. Only without a
-			// transmission of its own, which would need the two combined
+			// the strength texture's alpha becomes the transmission texture's red, unless glass would need them combined
 			if ( extension.diffuseTransmissionTexture && glass === 0 ) {
 
 				const texture = await getTexture( this.parser, extension.diffuseTransmissionTexture, NoColorSpace );
@@ -93,7 +86,7 @@ export class GLTFMaterialsDiffuseTransmissionExtension {
 
 }
 
-// calls "callback" with each material in the loaded scenes whose glTF material uses the extension, and its extension
+// calls "callback" for each loaded material that uses the extension
 async function forEachExtendedMaterial( parser, result, name, callback ) {
 
 	const materialDefs = parser.json.materials ?? [];
@@ -130,7 +123,7 @@ async function forEachExtendedMaterial( parser, result, name, callback ) {
 
 }
 
-// the texture a glTF texture info refers to, with its transform and color space
+// loads a glTF texture with its transform and color space
 async function getTexture( parser, textureInfo, colorSpace ) {
 
 	const params = {};
@@ -139,8 +132,7 @@ async function getTexture( parser, textureInfo, colorSpace ) {
 
 }
 
-// A copy of the texture with its alpha channel in every color channel, and the same sampling and transform. It gets its
-// own image, since the texture's may be shared with other maps
+// a copy of the texture with its alpha in the color channels, on its own image since the original may be shared
 function getAlphaAsRedTexture( texture ) {
 
 	const { image } = texture;
