@@ -512,7 +512,7 @@ export const getSurfaceRecordFunc = ( {
 
 				// the diffuse base is the reflected and the scattered light
 				let scattered = surf.transmission * strength;
-				let forward = scattered * 0.5 * ( 1.0 + material.scatterAnisotropy );
+				let forward = scattered * 0.5 * ( 1.0 + clamp( material.scatterAnisotropy, - 1.0, 1.0 ) );
 				let backward = scattered - forward;
 				let reflected = 1.0 - surf.transmission;
 				let base = reflected + scattered;

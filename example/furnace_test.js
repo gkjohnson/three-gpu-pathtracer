@@ -320,26 +320,17 @@ function buildGrid() {
 
 		} else if ( field === 'thin wall scatter' ) {
 
-			// the share of the transmission that scatters diffusely, forward through the surface unless the other axis
-			// sets the anisotropy
+			// the share of the transmission that scatters diffusely, forward through the surface
 			material.transmission = 1.0;
 			material.scatterStrength = val;
-			if ( material.scatterAnisotropy === undefined ) {
-
-				material.scatterAnisotropy = FORWARD_SCATTER_ANISOTROPY;
-
-			}
+			material.scatterAnisotropy = FORWARD_SCATTER_ANISOTROPY;
 
 		} else if ( field === 'thin wall scatter anisotropy' ) {
 
 			// fully scattering transmission, from back scattering only to forward scattering only
 			material.transmission = 1.0;
 			material.scatterAnisotropy = ( val * 2.0 - 1.0 ) * FORWARD_SCATTER_ANISOTROPY;
-			if ( material.scatterStrength === undefined ) {
-
-				material.scatterStrength = 1.0;
-
-			}
+			material.scatterStrength = 1.0;
 
 		} else if ( field === 'subsurface' ) {
 
