@@ -177,7 +177,7 @@ export const materialStruct = new StructTypeNode( {
 	bumpMapTransform: 'mat3',
 
 	// offset 288 floats
-	// the volume's scattering, from "KHR_materials_scatter"
+	// the scattering of "KHR_materials_scatter": in a volume, or through a thin walled surface
 	multiscatterColor: 'vec3',
 	scatterStrength: 'float',
 	scatterAnisotropy: 'float',
@@ -187,18 +187,14 @@ export const materialStruct = new StructTypeNode( {
 	graphIndex: 'int',
 
 	// offset 294 floats
-	// the diffuse base's share that scatters through the surface, from "KHR_materials_diffuse_transmission"
-	diffuseTransmission: 'float',
-	diffuseTransmissionColorMap: 'int',
+	// the scatter strength's texture, read from its alpha channel, and the multiscatter color's
+	scatterStrengthMap: 'int',
+	multiscatterColorMap: 'int',
 	// offset 296 floats
-	diffuseTransmissionColor: 'vec3',
-	// the share's texture, read from its alpha channel
-	diffuseTransmissionMap: 'int',
-	// offset 300 floats
-	diffuseTransmissionColorMapTransform: 'mat3',
-	// offset 312 floats
-	diffuseTransmissionMapTransform: 'mat3',
-	// total size = 324
+	scatterStrengthMapTransform: 'mat3',
+	// offset 308 floats
+	multiscatterColorMapTransform: 'mat3',
+	// total size = 320
 }, 'Material' );
 
 // A ray's surface hit. "normal" is the face normal on the hit side, "side" is -1 for back face hits and
@@ -270,7 +266,7 @@ export const surfaceRecordStruct = new StructTypeNode( {
 	specularColor: 'vec3f',
 	specularIntensity: 'f32',
 
-	// diffuse transmission
+	// the diffuse base's share that scatters through the surface in its own color, from thin walled scattering
 	diffuseTransmission: 'f32',
 	diffuseTransmissionColor: 'vec3f',
 }, 'SurfaceRecord' );

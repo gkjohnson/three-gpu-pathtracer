@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Added
 - WebGPUPathTracer: `DirectionalLight.radius`, the angular radius of the light's disk in radians, for soft shadows.
 - WebGPUPathTracer: "maxDiffuseBounces", "maxGlossyBounces" and "maxTransmissiveBounces", limiting each kind of bounce within "maxBounces", as in Cycles.
-- WebGPUPathTracer: Diffuse transmission through thin surfaces like leaves and paper, or into volumes like wax, with `MeshPhysicalMaterial.diffuseTransmission`, `diffuseTransmissionMap`, `diffuseTransmissionColor` and `diffuseTransmissionColorMap`, following "KHR_materials_diffuse_transmission".
+- WebGPUPathTracer: Thin walled scattering, following "KHR_materials_scatter": a thin walled transmissive material's `scatterStrength` share scatters diffusely through the surface, like a leaf or paper, in its `multiscatterColor`, and `MeshPhysicalMaterial.scatterStrengthMap` and `multiscatterColorMap` texture them.
 
 ### Changed
 - WebGPUPathTracer: Requires three.js r188. Frame times are measured with three's GPUTimer, so the renderer no longer needs `trackTimestamp`.

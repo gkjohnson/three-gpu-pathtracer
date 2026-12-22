@@ -8,10 +8,13 @@ import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { LoaderElement } from './src/LoaderElement.js';
 
 // material properties that can be assigned to a grid axis
-const AXIS_PROPERTIES = [ 'metalness', 'roughness', 'diffuse roughness', 'specular intensity', 'specular color', 'iridescence', 'clearcoat', 'thin wall transmission', 'volume transmission', 'thin wall diffuse transmission', 'volume diffuse transmission', 'subsurface', 'opacity', 'none' ];
+const AXIS_PROPERTIES = [ 'metalness', 'roughness', 'diffuse roughness', 'specular intensity', 'specular color', 'iridescence', 'clearcoat', 'thin wall transmission', 'volume transmission', 'thin wall scatter', 'thin wall scatter anisotropy', 'subsurface', 'opacity', 'none' ];
 
 // every bounce limit, high enough that paths bouncing inside the spheres aren't cut short, which would darken them
 const BOUNCES = 64;
+
+// the anisotropy closest to scattering only forward or back, within "KHR_materials_scatter"'s open range
+const FORWARD_SCATTER_ANISOTROPY = 0.999;
 
 const _labelPosition = /* @__PURE__ */ new Vector3();
 const _labelDirection = /* @__PURE__ */ new Vector3();
@@ -316,15 +319,28 @@ function buildGrid() {
 			material.transmission = val;
 			material.thickness = 1.0;
 
-		} else if ( field === 'thin wall diffuse transmission' ) {
+		} else if ( field === 'thin wall scatter' ) {
 
-			material.diffuseTransmission = val;
+			// the share of the transmission that scatters diffusely, forward through the surface unless the other axis
+			// sets the anisotropy
+			material.transmission = 1.0;
+			material.scatterStrength = val;
+			if ( material.scatterAnisotropy === undefined ) {
 
-		} else if ( field === 'volume diffuse transmission' ) {
+				material.scatterAnisotropy = FORWARD_SCATTER_ANISOTROPY;
 
-			// any non zero thickness marks the material as a solid volume in the path tracer
-			material.diffuseTransmission = val;
-			material.thickness = 1.0;
+			}
+
+		} else if ( field === 'thin wall scatter anisotropy' ) {
+
+			// fully scattering transmission, from back scattering only to forward scattering only
+			material.transmission = 1.0;
+			material.scatterAnisotropy = ( val * 2.0 - 1.0 ) * FORWARD_SCATTER_ANISOTROPY;
+			if ( material.scatterStrength === undefined ) {
+
+				material.scatterStrength = 1.0;
+
+			}
 
 		} else if ( field === 'subsurface' ) {
 

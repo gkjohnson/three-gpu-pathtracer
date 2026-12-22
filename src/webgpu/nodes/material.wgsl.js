@@ -362,26 +362,6 @@ export const getSurfaceRecordFunc = ( {
 			}
 		` }
 
-		// without diffuse transmission these stay zero, so the diffuse base only reflects
-		${ ifFeature( 'DIFFUSE_TRANSMISSION' )/* wgsl */`
-			surf.diffuseTransmission = material.diffuseTransmission;
-			if ( material.diffuseTransmissionMap != -1 ) {
-
-				let uvPrime = ${ materialsStorage }[ materialIndex ].diffuseTransmissionMapTransform * vec3f( ${ getUvFromChannel }( vertexData, material.diffuseTransmissionMap ), 1 );
-				surf.diffuseTransmission *= ${ sampleTexel }( uvPrime.xy, material.diffuseTransmissionMap, 0 ).a;
-
-			}
-
-			surf.diffuseTransmissionColor = material.diffuseTransmissionColor;
-			if ( material.diffuseTransmissionColorMap != -1 ) {
-
-				let uvPrime = ${ materialsStorage }[ materialIndex ].diffuseTransmissionColorMapTransform * vec3f( ${ getUvFromChannel }( vertexData, material.diffuseTransmissionColorMap ), 1 );
-				let texColor = ${ sampleTexel }( uvPrime.xy, material.diffuseTransmissionColorMap, 0 );
-				surf.diffuseTransmissionColor *= texColor.rgb;
-
-			}
-		` }
-
 		// without iridescence these stay zero, so the film mix in the specular lobe drops out
 		${ ifFeature( 'IRIDESCENCE' )/* wgsl */`
 			surf.iridescence = material.iridescence;
@@ -508,6 +488,47 @@ export const getSurfaceRecordFunc = ( {
 		let alphaTested = discarded || opacity < material.alphaTest;
 		surf.opacity = select( select( 1.0, opacity, material.transparent != 0 ), 0.0, alphaTested );
 		surf.matte = material.matte != 0;
+
+		// Thin walled "KHR_materials_scatter": the scatter strength's share of the transmission scatters diffusely
+		// rather than passing through as glass, its anisotropy's forward share through the surface and the rest back off
+		// it, both in the multiscatter color. That's the diffuse transmission lobe and the diffuse reflection, under the
+		// same layers, so it's written to them: the transmission keeps the glass that's left. Without the feature the
+		// diffuse transmission stays zero and the diffuse base only reflects
+		${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
+			if ( surf.thinWall && surf.transmission > 0.0 ) {
+
+				var strength = material.scatterStrength;
+				if ( material.scatterStrengthMap != -1 ) {
+
+					let uvPrime = ${ materialsStorage }[ materialIndex ].scatterStrengthMapTransform * vec3f( ${ getUvFromChannel }( vertexData, material.scatterStrengthMap ), 1 );
+					strength *= ${ sampleTexel }( uvPrime.xy, material.scatterStrengthMap, 0 ).a;
+
+				}
+
+				var scatterColor = material.multiscatterColor;
+				if ( material.multiscatterColorMap != -1 ) {
+
+					let uvPrime = ${ materialsStorage }[ materialIndex ].multiscatterColorMapTransform * vec3f( ${ getUvFromChannel }( vertexData, material.multiscatterColorMap ), 1 );
+					scatterColor *= ${ sampleTexel }( uvPrime.xy, material.multiscatterColorMap, 0 ).rgb;
+
+				}
+
+				// the base the diffuse lobes share is the diffuse reflection's and the scattered light's
+				let scattered = surf.transmission * strength;
+				let forward = scattered * 0.5 * ( 1.0 + material.scatterAnisotropy );
+				let backward = scattered - forward;
+				let reflected = 1.0 - surf.transmission;
+				let base = reflected + scattered;
+				surf.transmission -= scattered;
+				surf.diffuseTransmission = select( 0.0, forward / base, base > 0.0 );
+				surf.diffuseTransmissionColor = scatterColor;
+
+				// the diffuse reflection takes the base color and the backward scattered color by their shares
+				let reflectedShare = reflected + backward;
+				surf.color = select( surf.color, ( reflected * surf.color + backward * scatterColor ) / reflectedShare, reflectedShare > 0.0 );
+
+			}
+		` }
 
 		let minRoughness = max( MIN_ROUGHNESS, blurRoughness );
 		surf.roughness = clamp( surf.roughness, minRoughness, 1.0 );

@@ -376,12 +376,11 @@ function getArrayCameraRayFn( arrayCamera ) {
  * @note These fields on three.js objects are read in addition to their own:
  * - `Object3D.visibleToShadowRays`: set to false so the object casts no shadows from sampled lights.
  * - `Material.matte`: renders the object transparent against the rest of the scene, for compositing.
- * - `MeshPhysicalMaterial.scatterStrength`, `multiscatterColor` and `scatterAnisotropy`: volume scattering inside
- *   transmissive materials, following the proposed "KHR_materials_scatter" glTF extension.
- * - `MeshPhysicalMaterial.diffuseTransmission`, `diffuseTransmissionMap` (alpha channel), `diffuseTransmissionColor`
- *   and `diffuseTransmissionColorMap`: the share of the diffuse base that scatters through the surface, for thin
- *   surfaces like leaves and paper, or into the volume of a material with a thickness, like wax, following the
- *   "KHR_materials_diffuse_transmission" glTF extension. These surfaces are rendered from both sides.
+ * - `MeshPhysicalMaterial.scatterStrength`, `scatterStrengthMap` (alpha channel), `multiscatterColor`,
+ *   `multiscatterColorMap` and `scatterAnisotropy`: scattering in transmissive materials, following the proposed
+ *   "KHR_materials_scatter" glTF extension. A material with a thickness scatters inside its volume. A thin walled one,
+ *   like a leaf or paper, scatters its transmission diffusely through the surface, forward or back by the anisotropy,
+ *   and is rendered from both sides. The scatter maps only apply to thin walled materials.
  * - `Light.visibleToCameraRays`: whether camera rays see the light's surface.
  * - `SpotLight.radius`: the size of the light, for soft shadows.
  * - `DirectionalLight.radius`: the angular radius of the light's disk in radians, for soft shadows.

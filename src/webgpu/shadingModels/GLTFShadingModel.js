@@ -181,7 +181,7 @@ export class GLTFShadingModel extends ShadingModel {
 				// transmitting base leaves it as its diffuse reflection toward the mirrored direction would, so the
 				// clearcoat, sheen and specular layers attenuate it there, as "fresnel_mix" layers the base
 				var layerCtx = ctx;
-				${ ifFeature( 'DIFFUSE_TRANSMISSION' )/* wgsl */`
+				${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
 					if ( NdotL < 0.0 && surf.diffuseTransmission > 0.0 ) {
 
 						layerCtx.L = vec3f( ctx.L.xy, - ctx.L.z );
@@ -416,7 +416,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 				}
 
-				${ ifFeature( 'DIFFUSE_TRANSMISSION' )/* wgsl */`
+				${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
 					// diffuse transmission
 					// the diffuse base's transmitted share scatters into the other hemisphere in its own color, a
 					// Lambertian lobe as "KHR_materials_diffuse_transmission" defines it, past the layers above the base
@@ -614,7 +614,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 					}
 
-					${ ifFeature( 'DIFFUSE_TRANSMISSION' )/* wgsl */`
+					${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
 						// the diffuse transmission's share of the lobe samples its Lambertian lobe, a cosine weighted
 						// direction on the other side of the surface, a transmission bounce as in Cycles
 						let diffuseSample = ( lobeSample - cdfTransmission ) / max( cdfTotal - cdfTransmission, ${ DIFFUSE_LOBE_EPSILON } );
@@ -786,7 +786,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 					result.pdf += weights.diffuse * ( 1.0 - surf.diffuseTransmission ) * ${ eonPDFFunc }( wo, wi, surf.diffuseRoughness );
 
-					${ ifFeature( 'DIFFUSE_TRANSMISSION' )/* wgsl */`
+					${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
 						// the transmitted share samples the cosine lobe on the other side
 						result.pdf += weights.diffuse * surf.diffuseTransmission * max( - wi.z, 0.0 ) / PI;
 					` }
@@ -827,9 +827,7 @@ export class GLTFShadingModel extends ShadingModel {
 				medium.multiscatterColor = material.multiscatterColor;
 				medium.scatterStrength = material.scatterStrength;
 				medium.scatterAnisotropy = material.scatterAnisotropy;
-				// light diffusely transmitted through a volume's surface enters it too, as "KHR_materials_volume" describes
-				let transmits = material.transmission > 0.0 || material.diffuseTransmission > 0.0;
-				medium.volume = medium.fogVolume || ( transmits && material.thinWall == 0 );
+				medium.volume = medium.fogVolume || ( material.transmission > 0.0 && material.thinWall == 0 );
 				return medium;
 
 			}
@@ -862,14 +860,31 @@ export class GLTFShadingModel extends ShadingModel {
 	}
 
 	/**
-	 * Returns whether the material is a volume: fog, or transmissive or diffusely transmissive and not thin walled.
+	 * Returns whether the material is a volume: fog, or transmissive and not thin walled.
 	 */
 	isVolumeMaterial( material ) {
 
 		const isFogVolume = Boolean( material.isFogVolumeMaterial );
-		const isThinWall = this.getField( material, 'thickness', 0.0 ) === 0.0 && this.getField( material, 'attenuationDistance', Infinity ) === Infinity;
-		const transmits = material.transmission > 0.0 || this.getField( material, 'diffuseTransmission', 0.0 ) > 0.0;
-		return ( ! isThinWall && transmits ) || isFogVolume;
+		return ( ! this.isThinWallMaterial( material ) && material.transmission > 0.0 ) || isFogVolume;
+
+	}
+
+	/**
+	 * Returns whether the material has no volume, without a thickness or an attenuation distance.
+	 */
+	isThinWallMaterial( material ) {
+
+		return this.getField( material, 'thickness', 0.0 ) === 0.0 && this.getField( material, 'attenuationDistance', Infinity ) === Infinity;
+
+	}
+
+	/**
+	 * Returns whether the material scatters through a thin wall, "KHR_materials_scatter"'s thin walled mode: some of
+	 * its transmission scatters diffusely rather than passing through as glass.
+	 */
+	isThinScatterMaterial( material ) {
+
+		return this.isThinWallMaterial( material ) && material.transmission > 0.0 && this.getField( material, 'scatterStrength', 0.0 ) > 0.0;
 
 	}
 
@@ -913,14 +928,15 @@ export class GLTFShadingModel extends ShadingModel {
 
 		}
 
-		if ( this.getField( material, 'diffuseTransmission', 0.0 ) > 0.0 ) {
+		if ( this.isThinScatterMaterial( material ) ) {
 
-			features.setUsed( 'DIFFUSE_TRANSMISSION' );
+			features.setUsed( 'THIN_SCATTER' );
 
 		}
 
-		// a superset of "isSubsurfaceMaterial", which also needs a scattering color and extinction
-		if ( this.getField( material, 'scatterStrength', 0.0 ) > 0.0 ) {
+		// a superset of "isSubsurfaceMaterial", which also needs a scattering color and extinction. A thin walled
+		// material scatters at its surface instead
+		if ( this.getField( material, 'scatterStrength', 0.0 ) > 0.0 && ! this.isThinWallMaterial( material ) ) {
 
 			features.setUsed( 'SUBSURFACE' );
 
@@ -1139,10 +1155,10 @@ export class GLTFShadingModel extends ShadingModel {
 			floatArray[ index ++ ] = m.opacity;
 			floatArray[ index ++ ] = m.alphaTest;
 
-			// side - offset 51. Volumes are entered and left through both faces, and diffuse transmission passes light
+			// side - offset 51. Volumes are entered and left through both faces, and thin walled scattering passes light
 			// to the back of the surface, so both are hit from either side. Otherwise rays would pass a back face that
 			// shadow rays stop at
-			if ( this.isVolumeMaterial( m ) || this.getField( m, 'diffuseTransmission', 0.0 ) > 0.0 ) {
+			if ( this.isVolumeMaterial( m ) || this.isThinScatterMaterial( m ) ) {
 
 				floatArray[ index ++ ] = 0;
 
@@ -1272,22 +1288,15 @@ export class GLTFShadingModel extends ShadingModel {
 			// graphIndex - offset 293
 			intArray[ index ++ ] = this.materialGraphs.getGraphIndex( m );
 
-			// diffuse transmission - offset 294, following "KHR_materials_diffuse_transmission"
-			floatArray[ index ++ ] = this.getField( m, 'diffuseTransmission', 0.0 );
-			intArray[ index ++ ] = this.getTextureDescriptor( m, 'diffuseTransmissionColorMap' );
+			// scatter textures - offset 294, following "KHR_materials_scatter"
+			intArray[ index ++ ] = this.getTextureDescriptor( m, 'scatterStrengthMap' );
+			intArray[ index ++ ] = this.getTextureDescriptor( m, 'multiscatterColorMap' );
 
-			// diffuseTransmissionColor - offset 296
-			const diffuseTransmissionColor = this.getField( m, 'diffuseTransmissionColor', null );
-			floatArray[ index ++ ] = diffuseTransmissionColor ? diffuseTransmissionColor.r : 1.0;
-			floatArray[ index ++ ] = diffuseTransmissionColor ? diffuseTransmissionColor.g : 1.0;
-			floatArray[ index ++ ] = diffuseTransmissionColor ? diffuseTransmissionColor.b : 1.0;
-			intArray[ index ++ ] = this.getTextureDescriptor( m, 'diffuseTransmissionMap' );
+			// scatterStrengthMap transform - offset 296
+			index += this.writeTextureMatrixToArray( m, 'scatterStrengthMap', floatArray, index );
 
-			// diffuseTransmissionColorMap transform - offset 300
-			index += this.writeTextureMatrixToArray( m, 'diffuseTransmissionColorMap', floatArray, index );
-
-			// diffuseTransmissionMap transform - offset 312
-			index += this.writeTextureMatrixToArray( m, 'diffuseTransmissionMap', floatArray, index );
+			// multiscatterColorMap transform - offset 308
+			index += this.writeTextureMatrixToArray( m, 'multiscatterColorMap', floatArray, index );
 
 		}
 
