@@ -803,11 +803,18 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	useMegakernel( value ) {
 
-		const maxSamples = this._pathTracer.maxSamples;
+		const previous = this._pathTracer;
 
-		this._pathTracer.dispose();
+		previous.dispose();
 		this._pathTracer = value ? new MegaKernelPathTracer( this._renderer ) : new WaveFrontPathTracer( this._renderer );
-		this._pathTracer.maxSamples = maxSamples;
+		this._pathTracer.maxSamples = previous.maxSamples;
+		this._pathTracer.maxBounces = previous.maxBounces;
+		this._pathTracer.maxTransparentBounces = previous.maxTransparentBounces;
+		this._pathTracer.maxDiffuseBounces = previous.maxDiffuseBounces;
+		this._pathTracer.maxGlossyBounces = previous.maxGlossyBounces;
+		this._pathTracer.maxTransmissiveBounces = previous.maxTransmissiveBounces;
+		this._pathTracer.maxSubsurfaceBounces = previous.maxSubsurfaceBounces;
+		this._pathTracer.maxFogBounces = previous.maxFogBounces;
 		this._timingCount = 0;
 		this._pathTracer.setBVHData( this._bvhData );
 		this._pathTracer.setLightsInfo( this._lightsInfo );

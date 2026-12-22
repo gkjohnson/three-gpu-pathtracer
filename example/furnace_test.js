@@ -46,7 +46,10 @@ pathTracer.setRandom( RANDOM_SOBOL );
 pathTracer.useMegakernel( options.useMegakernel );
 pathTracer.renderScale = options.renderScale;
 pathTracer.maxSamples = options.maxSamples;
-applyBounceLimits();
+pathTracer.maxBounces = BOUNCES;
+pathTracer.maxDiffuseBounces = BOUNCES;
+pathTracer.maxGlossyBounces = BOUNCES;
+pathTracer.maxTransmissiveBounces = BOUNCES;
 
 // the library ships neither "oidn-webgpu" nor the network weights, so the app provides both
 const denoiser = new OIDNDenoiser( {
@@ -109,9 +112,7 @@ ptFolder.add( options, 'renderScale', 0.1, 1 ).onChange( v => {
 } );
 gui.add( options, 'useMegakernel' ).onChange( () => {
 
-	// switching makes a new backend, so its bounce limits are set again
 	pathTracer.useMegakernel( options.useMegakernel );
-	applyBounceLimits();
 	pathTracer.setScene( scene, camera );
 
 } );
@@ -132,15 +133,6 @@ function rebuild() {
 
 	buildGrid();
 	pathTracer.setScene( scene, camera );
-
-}
-
-function applyBounceLimits() {
-
-	pathTracer.maxBounces = BOUNCES;
-	pathTracer.maxDiffuseBounces = BOUNCES;
-	pathTracer.maxGlossyBounces = BOUNCES;
-	pathTracer.maxTransmissiveBounces = BOUNCES;
 
 }
 
