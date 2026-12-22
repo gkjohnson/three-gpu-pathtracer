@@ -1,8 +1,15 @@
-// textures are unique by their image, its version and their color space, since each color space can be written to the
-// texture atlas differently
+// A new version of the same image must keep its atlas index. Different color
+// spaces can require different encodings, so they get separate entries.
+export function getTextureKey( t ) {
+
+	return `${ t.source.uuid }:${ t.colorSpace }`;
+
+}
+
+// Only the atlas needs the version to detect when to repack the pixels.
 export function getTextureHash( t ) {
 
-	return `${ t.source.uuid }:${ t.source.version }:${ t.colorSpace }`;
+	return `${ getTextureKey( t ) }:${ t.source.version }`;
 
 }
 

@@ -8,7 +8,7 @@ import { rand2, RNG_INDEX_SCATTER_DIRECTION } from '../nodes/random.wgsl.js';
 import { diffuseDirectionFunc } from '../nodes/sampling.wgsl.js';
 import { hitRecordStruct, scatterRecordStruct, materialMediumStruct, SCATTER_DIFFUSE } from '../nodes/structs.wgsl.js';
 import { getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
-import { getTextureHash } from '../../core/utils/sceneUpdateUtils.js';
+import { getTextureKey } from '../../core/utils/sceneUpdateUtils.js';
 import { MaterialFeatures } from '../../uniforms/MaterialsTexture.js';
 
 function encodeTextureWrap( wrap ) {
@@ -379,11 +379,11 @@ export class ShadingModel {
 	addTexture( texture ) {
 
 		const { textures, texturesMap } = this;
-		const hash = getTextureHash( texture );
+		const key = getTextureKey( texture );
 
-		if ( ! texturesMap.has( hash ) ) {
+		if ( ! texturesMap.has( key ) ) {
 
-			texturesMap.set( hash, textures.length );
+			texturesMap.set( key, textures.length );
 			textures.push( texture );
 
 		}
@@ -395,7 +395,7 @@ export class ShadingModel {
 	 */
 	getAtlasDescriptor( texture ) {
 
-		const idx = this.texturesMap.get( getTextureHash( texture ) );	// 22 bits
+		const idx = this.texturesMap.get( getTextureKey( texture ) );	// 22 bits
 		const channel = texture.channel & 7;							// 3 bits
 		const wrapS = encodeTextureWrap( texture.wrapS );				// 2 bits
 		const wrapT = encodeTextureWrap( texture.wrapT );				// 2 bits
