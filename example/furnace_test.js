@@ -8,7 +8,14 @@ import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { LoaderElement } from './src/LoaderElement.js';
 
 // material properties that can be assigned to a grid axis
-const AXIS_PROPERTIES = [ 'metalness', 'roughness', 'diffuse roughness', 'specular intensity', 'specular color', 'iridescence', 'clearcoat', 'thin wall transmission', 'volume transmission', 'thin wall scatter', 'thin wall scatter anisotropy', 'subsurface', 'opacity', 'none' ];
+const AXIS_PROPERTIES = [
+	'metalness', 'roughness', 'diffuse roughness',
+	'specular intensity', 'specular color',
+	'iridescence', 'clearcoat',
+	'thin wall transmission', 'volume transmission',
+	'thin wall scatter', 'thin wall scatter anisotropy',
+	'subsurface', 'opacity', 'none',
+];
 
 // every bounce limit, high enough that paths bouncing inside the spheres aren't cut short, which would darken them
 const BOUNCES = 64;
