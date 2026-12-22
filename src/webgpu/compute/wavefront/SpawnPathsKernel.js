@@ -4,8 +4,7 @@ import { ComputeKernel } from '../ComputeKernel.js';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { slotListsStruct } from './structs.js';
 
-// Decides whether CameraRayKernel runs this pass: once "minFreeSlots" slots are free it dispatches over all "rayCount"
-// slots and the count restarts, otherwise it dispatches nothing, so new paths start together, as in Cycles.
+// Dispatches CameraRayKernel over all slots once "minFreeSlots" are free, otherwise not at all.
 export class SpawnPathsKernel extends ComputeKernel {
 
 	constructor( workgroupSize = 64 ) {
