@@ -365,6 +365,13 @@ export const getSurfaceRecordFunc = ( {
 		// without diffuse transmission these stay zero, so the diffuse base only reflects
 		${ ifFeature( 'DIFFUSE_TRANSMISSION' )/* wgsl */`
 			surf.diffuseTransmission = material.diffuseTransmission;
+			if ( material.diffuseTransmissionMap != -1 ) {
+
+				let uvPrime = ${ materialsStorage }[ materialIndex ].diffuseTransmissionMapTransform * vec3f( ${ getUvFromChannel }( vertexData, material.diffuseTransmissionMap ), 1 );
+				surf.diffuseTransmission *= ${ sampleTexel }( uvPrime.xy, material.diffuseTransmissionMap, 0 ).a;
+
+			}
+
 			surf.diffuseTransmissionColor = material.diffuseTransmissionColor;
 			if ( material.diffuseTransmissionColorMap != -1 ) {
 

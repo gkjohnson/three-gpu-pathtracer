@@ -378,9 +378,10 @@ function getArrayCameraRayFn( arrayCamera ) {
  * - `Material.matte`: renders the object transparent against the rest of the scene, for compositing.
  * - `MeshPhysicalMaterial.scatterStrength`, `multiscatterColor` and `scatterAnisotropy`: volume scattering inside
  *   transmissive materials, following the proposed "KHR_materials_scatter" glTF extension.
- * - `MeshPhysicalMaterial.diffuseTransmission`, `diffuseTransmissionColor` and `diffuseTransmissionColorMap`: the share
- *   of the diffuse base that scatters through thin surfaces like leaves and paper, following the
- *   "KHR_materials_diffuse_transmission" glTF extension.
+ * - `MeshPhysicalMaterial.diffuseTransmission`, `diffuseTransmissionMap` (alpha channel), `diffuseTransmissionColor`
+ *   and `diffuseTransmissionColorMap`: the share of the diffuse base that scatters through the surface, for thin
+ *   surfaces like leaves and paper, or into the volume of a material with a thickness, like wax, following the
+ *   "KHR_materials_diffuse_transmission" glTF extension. These surfaces are rendered from both sides.
  * - `Light.visibleToCameraRays`: whether camera rays see the light's surface.
  * - `SpotLight.radius`: the size of the light, for soft shadows.
  * - `DirectionalLight.radius`: the angular radius of the light's disk in radians, for soft shadows.

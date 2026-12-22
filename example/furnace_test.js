@@ -1,4 +1,4 @@
-import { Scene, SphereGeometry, MeshPhysicalMaterial, Mesh, PerspectiveCamera, WebGPURenderer, Color } from 'three/webgpu';
+import { Scene, SphereGeometry, MeshPhysicalMaterial, Mesh, PerspectiveCamera, WebGPURenderer, Color, Vector3 } from 'three/webgpu';
 import { GradientEquirectTexture } from 'three-gpu-pathtracer';
 import { WebGPUPathTracer, OIDNDenoiser, RANDOM_SOBOL } from 'three-gpu-pathtracer/webgpu';
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
@@ -8,7 +8,13 @@ import GUI from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { LoaderElement } from './src/LoaderElement.js';
 
 // material properties that can be assigned to a grid axis
-const AXIS_PROPERTIES = [ 'metalness', 'roughness', 'diffuse roughness', 'specular intensity', 'specular color', 'iridescence', 'clearcoat', 'thin wall transmission', 'volume transmission', 'subsurface', 'opacity', 'none' ];
+const AXIS_PROPERTIES = [ 'metalness', 'roughness', 'diffuse roughness', 'specular intensity', 'specular color', 'iridescence', 'clearcoat', 'thin wall transmission', 'volume transmission', 'thin wall diffuse transmission', 'volume diffuse transmission', 'subsurface', 'opacity', 'none' ];
+
+// every bounce limit, high enough that paths bouncing inside the spheres aren't cut short, which would darken them
+const BOUNCES = 64;
+
+const _labelPosition = /* @__PURE__ */ new Vector3();
+const _labelDirection = /* @__PURE__ */ new Vector3();
 
 const options = {
 	enable: true,
@@ -30,6 +36,7 @@ pathTracer.setRandom( RANDOM_SOBOL );
 pathTracer.useMegakernel( options.useMegakernel );
 pathTracer.renderScale = options.renderScale;
 pathTracer.maxSamples = options.maxSamples;
+applyBounceLimits();
 
 // the library ships neither "oidn-webgpu" nor the network weights, so the app provides both
 const denoiser = new OIDNDenoiser( {
@@ -92,7 +99,9 @@ ptFolder.add( options, 'renderScale', 0.1, 1 ).onChange( v => {
 } );
 gui.add( options, 'useMegakernel' ).onChange( () => {
 
+	// switching makes a new backend, so its bounce limits are set again
 	pathTracer.useMegakernel( options.useMegakernel );
+	applyBounceLimits();
 	pathTracer.setScene( scene, camera );
 
 } );
@@ -100,10 +109,77 @@ gui.add( options, 'whiteBackground' ).onChange( updateBackground );
 gui.add( options, 'xAxis', AXIS_PROPERTIES ).onChange( rebuild );
 gui.add( options, 'yAxis', AXIS_PROPERTIES ).onChange( rebuild );
 
+// axis labels over the grid: where both properties are 0, and which way each grows to 1
+const labels = document.createElement( 'div' );
+labels.style.cssText = 'position: absolute; inset: 0; pointer-events: none; font: 14px sans-serif; color: rgba( 0, 0, 0, 0.35 );';
+document.body.appendChild( labels );
+
+const originLabel = createLabel();
+const xLabel = createLabel();
+const yLabel = createLabel();
+
 function rebuild() {
 
 	buildGrid();
 	pathTracer.setScene( scene, camera );
+
+}
+
+function applyBounceLimits() {
+
+	pathTracer.maxBounces = BOUNCES;
+	pathTracer.maxDiffuseBounces = BOUNCES;
+	pathTracer.maxGlossyBounces = BOUNCES;
+	pathTracer.maxTransmissiveBounces = BOUNCES;
+
+}
+
+function createLabel() {
+
+	const label = document.createElement( 'div' );
+	label.style.cssText = 'position: absolute; white-space: nowrap;';
+	labels.appendChild( label );
+	return label;
+
+}
+
+// places a label at a point in the grid's plane, turned to run along the grid direction "dx", "dy" on screen
+function placeLabel( label, x, y, dx, dy ) {
+
+	_labelPosition.set( x, y, 0 ).project( camera );
+	_labelDirection.set( x + dx, y + dy, 0 ).project( camera );
+
+	const left = ( _labelPosition.x + 1 ) * 0.5 * window.innerWidth;
+	const top = ( 1 - _labelPosition.y ) * 0.5 * window.innerHeight;
+	const angle = Math.atan2(
+		( _labelPosition.y - _labelDirection.y ) * window.innerHeight,
+		( _labelDirection.x - _labelPosition.x ) * window.innerWidth,
+	);
+
+	label.style.left = `${ left }px`;
+	label.style.top = `${ top }px`;
+	label.style.transform = `translate( -50%, -50% ) rotate( ${ angle }rad )`;
+
+}
+
+// the grid's top left corner, where both properties are 0, and its top and left edges, along which they grow
+function updateLabels() {
+
+	const xCount = options.xAxis === 'none' ? 1 : 11;
+	const yCount = options.yAxis === 'none' ? 1 : 11;
+	const left = - xCount / 2;
+	const top = yCount / 2;
+
+	originLabel.textContent = '0';
+	xLabel.textContent = options.xAxis;
+	yLabel.textContent = options.yAxis;
+	xLabel.style.display = options.xAxis === 'none' ? 'none' : '';
+	yLabel.style.display = options.yAxis === 'none' ? 'none' : '';
+
+	// the x label runs left to right along the top edge, the y label top to bottom along the left edge
+	placeLabel( originLabel, left - 0.15, top + 0.15, 1, 0 );
+	placeLabel( xLabel, 0, top + 0.35, 1, 0 );
+	placeLabel( yLabel, left - 0.35, 0, 0, - 1 );
 
 }
 
@@ -115,6 +191,8 @@ onResize();
 window.addEventListener( 'resize', onResize );
 
 function animate() {
+
+	updateLabels();
 
 	if ( options.enable ) {
 
@@ -236,6 +314,16 @@ function buildGrid() {
 
 			// any non zero thickness marks the material as a solid volume in the path tracer
 			material.transmission = val;
+			material.thickness = 1.0;
+
+		} else if ( field === 'thin wall diffuse transmission' ) {
+
+			material.diffuseTransmission = val;
+
+		} else if ( field === 'volume diffuse transmission' ) {
+
+			// any non zero thickness marks the material as a solid volume in the path tracer
+			material.diffuseTransmission = val;
 			material.thickness = 1.0;
 
 		} else if ( field === 'subsurface' ) {

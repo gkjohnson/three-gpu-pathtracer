@@ -192,9 +192,13 @@ export const materialStruct = new StructTypeNode( {
 	diffuseTransmissionColorMap: 'int',
 	// offset 296 floats
 	diffuseTransmissionColor: 'vec3',
+	// the share's texture, read from its alpha channel
+	diffuseTransmissionMap: 'int',
 	// offset 300 floats
 	diffuseTransmissionColorMapTransform: 'mat3',
-	// total size = 312
+	// offset 312 floats
+	diffuseTransmissionMapTransform: 'mat3',
+	// total size = 324
 }, 'Material' );
 
 // A ray's surface hit. "normal" is the face normal on the hit side, "side" is -1 for back face hits and

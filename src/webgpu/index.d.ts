@@ -21,6 +21,7 @@ declare module 'three' {
 
 		// diffuse transmission from "KHR_materials_diffuse_transmission"
 		diffuseTransmission?: number;
+		diffuseTransmissionMap?: Texture | null;
 		diffuseTransmissionColor?: Color;
 		diffuseTransmissionColorMap?: Texture | null;
 

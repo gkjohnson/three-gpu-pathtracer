@@ -11,7 +11,7 @@ import { getMaterialExtinctionFn } from '../nodes/medium.wgsl.js';
 import { isAuxSurfaceFn } from '../nodes/auxiliary.wgsl.js';
 import { eonBrdfFunc, eonDirectionFunc, eonPDFFunc } from '../nodes/eon.wgsl.js';
 import { sheenColorFunc, sheenAlbedoScalingFunc } from '../nodes/sheen.wgsl.js';
-import { getLobeWeightsFunc } from '../nodes/sampling.wgsl.js';
+import { getLobeWeightsFunc, diffuseDirectionFunc } from '../nodes/sampling.wgsl.js';
 import { ggxDirectionFunc, ggxReflectionAdjustedPDFFunc, ggxRefractionAdjustedPDFFunc } from '../nodes/ggx.wgsl.js';
 import {
 	bxdfContextStruct,
@@ -177,15 +177,31 @@ export class GLTFShadingModel extends ShadingModel {
 				var result = vec3f( 0.0 );
 				var attenuation = vec3f( 1.0 );
 
+				// The direction the layers above the diffuse base pass energy toward. Light from behind a diffuse
+				// transmitting base leaves it as its diffuse reflection toward the mirrored direction would, so the
+				// clearcoat, sheen and specular layers attenuate it there, as "fresnel_mix" layers the base
+				var layerCtx = ctx;
+				${ ifFeature( 'DIFFUSE_TRANSMISSION' )/* wgsl */`
+					if ( NdotL < 0.0 && surf.diffuseTransmission > 0.0 ) {
+
+						layerCtx.L = vec3f( ctx.L.xy, - ctx.L.z );
+						layerCtx.H = normalize( ctx.V + layerCtx.L );
+						layerCtx.VdotH = dot( ctx.V, layerCtx.H );
+
+					}
+				` }
+
+				let layerNdotL = layerCtx.L.z;
+
 				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
 					// clearcoat
-					if ( surf.clearcoat > 0.0 ) {
+					if ( layerNdotL > 0.0 && surf.clearcoat > 0.0 ) {
 
 						// the clearcoat evaluates in its own frame
 						let toClearcoatMat = surf.clearcoatInvBasis * surf.normalBasis;
 						let Vc = normalize( toClearcoatMat * ctx.V );
-						let Lc = normalize( toClearcoatMat * ctx.L );
-						let Hc = normalize( toClearcoatMat * ctx.H );
+						let Lc = normalize( toClearcoatMat * layerCtx.L );
+						let Hc = normalize( toClearcoatMat * layerCtx.H );
 						let NdotVc = Vc.z;
 
 						let clearcoatAlpha = surf.clearcoatRoughness * surf.clearcoatRoughness;
@@ -213,7 +229,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 				${ ifFeature( 'SHEEN' )/* wgsl */`
 					// sheen
-					if ( surf.sheen > 0.0 ) {
+					if ( layerNdotL > 0.0 && surf.sheen > 0.0 ) {
 
 						if ( NdotL > 0.0 ) {
 
@@ -221,7 +237,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 						}
 
-						attenuation *= mix( 1.0, ${ sheenAlbedoScalingFunc }( ctx.V, ctx.L, surf ), surf.sheen );
+						attenuation *= mix( 1.0, ${ sheenAlbedoScalingFunc }( ctx.V, layerCtx.L, surf ), surf.sheen );
 
 					}
 				` }
@@ -318,7 +334,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 				// specular
 				// metallic + dielectric + iridescence
-				if ( NdotL > 0.0 ) {
+				if ( layerNdotL > 0.0 ) {
 
 					// anisotropic roughness along tangent, bitangent
 					let alphaB = surf.roughness * surf.roughness;
@@ -329,12 +345,12 @@ export class GLTFShadingModel extends ShadingModel {
 					// of their projected alpha over the view azimuth, which is the base roughness when isotropic
 					let compensationRoughness = sqrt( sqrt( 0.5 * dot( alpha, alpha ) ) );
 					let energySS = max( ${ this.turquinTexture.sampleConductorFn }( NdotV, compensationRoughness ), 1e-5 );
-					let specular = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.H, alpha );
+					let specular = ${ this.specularBrdf }( ctx.V, layerCtx.L, layerCtx.H, alpha );
 
 					// metallic with the multiscatter comp
 					let metallicBoost = 1.0 + surf.color * ( 1.0 - energySS ) / energySS;
 					let metallicSpecular = specular * metallicBoost;
-					var metallicReflectance = ${ this.conductorFresnel }( ctx.VdotH, surf.color, vec3f( 1.0 ) );
+					var metallicReflectance = ${ this.conductorFresnel }( layerCtx.VdotH, surf.color, vec3f( 1.0 ) );
 
 					// dielectric with the multiscatter comp
 					let dielectricBoost = 1.0 + surf.f0 * ( 1.0 - energySS ) / energySS;
@@ -344,7 +360,7 @@ export class GLTFShadingModel extends ShadingModel {
 					// Schlick is used on both hit sides, matching Cycles - the opaque specular carries no
 					// TIR so the energy removed from the base always matches the energy paid back
 					let dielectricF0 = min( surf.f0 * surf.specularColor, vec3f( 1.0 ) );
-					let dielectricFr = ${ schlickFresnelVecFunc }( ctx.VdotH, dielectricF0, vec3f( 1.0 ) );
+					let dielectricFr = ${ schlickFresnelVecFunc }( layerCtx.VdotH, dielectricF0, vec3f( 1.0 ) );
 					var dielectricReflectance = surf.specularIntensity * dielectricFr;
 
 					// iridescence
@@ -357,10 +373,10 @@ export class GLTFShadingModel extends ShadingModel {
 							let outsideIor = select( surf.ior, 1.0, surf.frontFace );
 							let filmBaseIor = select( 1.0, surf.ior, surf.frontFace );
 
-							let metallicFilmFresnel = ${ this.iridescentFresnel }( ctx.VdotH, surf.color, surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
+							let metallicFilmFresnel = ${ this.iridescentFresnel }( layerCtx.VdotH, surf.color, surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
 							metallicReflectance = mix( metallicReflectance, metallicFilmFresnel, surf.iridescence );
 
-							let dielectricFilmFresnel = ${ this.iridescentFresnel }( ctx.VdotH, vec3f( ${ iorToF0Func }( filmBaseIor ) ), surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
+							let dielectricFilmFresnel = ${ this.iridescentFresnel }( layerCtx.VdotH, vec3f( ${ iorToF0Func }( filmBaseIor ) ), surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
 							dielectricReflectance = mix( dielectricReflectance, dielectricFilmFresnel, surf.iridescence );
 							filmFresnelMax = max( max( dielectricFilmFresnel.r, dielectricFilmFresnel.g ), dielectricFilmFresnel.b );
 
@@ -377,7 +393,12 @@ export class GLTFShadingModel extends ShadingModel {
 					let tintedEnergySS = iorEnergySS + ( dielectricF0 - surf.f0 ) * ( energySS - iorEnergySS ) / ( 1.0 - surf.f0 );
 					let fresnelEnergySS = surf.specularIntensity * tintedEnergySS * dielectricBoost;
 
-					result += attenuation * mix( ( 1.0 - surf.transmission ) * dielectric, metallic, surf.metalness );
+					if ( NdotL > 0.0 ) {
+
+						result += attenuation * mix( ( 1.0 - surf.transmission ) * dielectric, metallic, surf.metalness );
+
+					}
+
 					attenuation *= ( 1.0 - surf.metalness ) * mix( 1.0 - fresnelEnergySS, vec3f( 1.0 - filmFresnelMax ), surf.iridescence );
 
 				}
@@ -397,16 +418,12 @@ export class GLTFShadingModel extends ShadingModel {
 
 				${ ifFeature( 'DIFFUSE_TRANSMISSION' )/* wgsl */`
 					// diffuse transmission
-					// the diffuse base's transmitted share scatters into the other hemisphere in its own color, as the
-					// diffuse reflection mirrored through the surface
+					// the diffuse base's transmitted share scatters into the other hemisphere in its own color, a
+					// Lambertian lobe as "KHR_materials_diffuse_transmission" defines it, past the layers above the base
+					// toward the mirrored direction
 					if ( NdotL < 0.0 && surf.diffuseTransmission > 0.0 ) {
 
-						let mirrored = vec3f( ctx.L.xy, - ctx.L.z );
-						let diffuseVdotH = sqrt( saturate( 0.5 * ( 1.0 + dot( ctx.V, mirrored ) ) ) );
-						var transmitted = surf;
-						transmitted.color = surf.diffuseTransmissionColor;
-						let transmission = ${ this.diffuseBrdf }( NdotV, - NdotL, diffuseVdotH, transmitted );
-
+						let transmission = surf.diffuseTransmissionColor / PI;
 						result += attenuation * ( 1.0 - surf.transmission ) * surf.diffuseTransmission * transmission;
 
 					}
@@ -598,12 +615,13 @@ export class GLTFShadingModel extends ShadingModel {
 					}
 
 					${ ifFeature( 'DIFFUSE_TRANSMISSION' )/* wgsl */`
-						// the diffuse transmission's share of the lobe mirrors the sample through the surface, a
-						// transmission bounce as in Cycles
+						// the diffuse transmission's share of the lobe samples its Lambertian lobe, a cosine weighted
+						// direction on the other side of the surface, a transmission bounce as in Cycles
 						let diffuseSample = ( lobeSample - cdfTransmission ) / max( cdfTotal - cdfTransmission, ${ DIFFUSE_LOBE_EPSILON } );
 						if ( diffuseSample < surf.diffuseTransmission ) {
 
-							wi = vec3f( wi.xy, - wi.z );
+							let transmitted = ${ diffuseDirectionFunc }( wo, directionUV );
+							wi = vec3f( transmitted.xy, - transmitted.z );
 							isTransmissionLobe = true;
 							scatterType = ${ SCATTER_TRANSMISSION }u;
 
@@ -769,8 +787,8 @@ export class GLTFShadingModel extends ShadingModel {
 					result.pdf += weights.diffuse * ( 1.0 - surf.diffuseTransmission ) * ${ eonPDFFunc }( wo, wi, surf.diffuseRoughness );
 
 					${ ifFeature( 'DIFFUSE_TRANSMISSION' )/* wgsl */`
-						// the transmitted share samples the mirrored direction
-						result.pdf += weights.diffuse * surf.diffuseTransmission * ${ eonPDFFunc }( wo, vec3f( wi.xy, - wi.z ), surf.diffuseRoughness );
+						// the transmitted share samples the cosine lobe on the other side
+						result.pdf += weights.diffuse * surf.diffuseTransmission * max( - wi.z, 0.0 ) / PI;
 					` }
 
 				}
@@ -809,7 +827,9 @@ export class GLTFShadingModel extends ShadingModel {
 				medium.multiscatterColor = material.multiscatterColor;
 				medium.scatterStrength = material.scatterStrength;
 				medium.scatterAnisotropy = material.scatterAnisotropy;
-				medium.volume = medium.fogVolume || ( material.transmission > 0.0 && material.thinWall == 0 );
+				// light diffusely transmitted through a volume's surface enters it too, as "KHR_materials_volume" describes
+				let transmits = material.transmission > 0.0 || material.diffuseTransmission > 0.0;
+				medium.volume = medium.fogVolume || ( transmits && material.thinWall == 0 );
 				return medium;
 
 			}
@@ -842,13 +862,14 @@ export class GLTFShadingModel extends ShadingModel {
 	}
 
 	/**
-	 * Returns whether the material is a volume: fog, or transmissive and not thin walled.
+	 * Returns whether the material is a volume: fog, or transmissive or diffusely transmissive and not thin walled.
 	 */
 	isVolumeMaterial( material ) {
 
 		const isFogVolume = Boolean( material.isFogVolumeMaterial );
 		const isThinWall = this.getField( material, 'thickness', 0.0 ) === 0.0 && this.getField( material, 'attenuationDistance', Infinity ) === Infinity;
-		return ( ! isThinWall && material.transmission > 0.0 ) || isFogVolume;
+		const transmits = material.transmission > 0.0 || this.getField( material, 'diffuseTransmission', 0.0 ) > 0.0;
+		return ( ! isThinWall && transmits ) || isFogVolume;
 
 	}
 
@@ -1118,8 +1139,10 @@ export class GLTFShadingModel extends ShadingModel {
 			floatArray[ index ++ ] = m.opacity;
 			floatArray[ index ++ ] = m.alphaTest;
 
-			// side - offset 51. Volumes are entered and left through both faces
-			if ( this.isVolumeMaterial( m ) ) {
+			// side - offset 51. Volumes are entered and left through both faces, and diffuse transmission passes light
+			// to the back of the surface, so both are hit from either side. Otherwise rays would pass a back face that
+			// shadow rays stop at
+			if ( this.isVolumeMaterial( m ) || this.getField( m, 'diffuseTransmission', 0.0 ) > 0.0 ) {
 
 				floatArray[ index ++ ] = 0;
 
@@ -1258,10 +1281,13 @@ export class GLTFShadingModel extends ShadingModel {
 			floatArray[ index ++ ] = diffuseTransmissionColor ? diffuseTransmissionColor.r : 1.0;
 			floatArray[ index ++ ] = diffuseTransmissionColor ? diffuseTransmissionColor.g : 1.0;
 			floatArray[ index ++ ] = diffuseTransmissionColor ? diffuseTransmissionColor.b : 1.0;
-			index ++; // padding for mat3 alignment
+			intArray[ index ++ ] = this.getTextureDescriptor( m, 'diffuseTransmissionMap' );
 
 			// diffuseTransmissionColorMap transform - offset 300
 			index += this.writeTextureMatrixToArray( m, 'diffuseTransmissionColorMap', floatArray, index );
+
+			// diffuseTransmissionMap transform - offset 312
+			index += this.writeTextureMatrixToArray( m, 'diffuseTransmissionMap', floatArray, index );
 
 		}
 
