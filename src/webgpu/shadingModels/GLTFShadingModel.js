@@ -177,9 +177,7 @@ export class GLTFShadingModel extends ShadingModel {
 				var result = vec3f( 0.0 );
 				var attenuation = vec3f( 1.0 );
 
-				// The direction the layers above the diffuse base pass energy toward. Light from behind a diffuse
-				// transmitting base leaves it as its diffuse reflection toward the mirrored direction would, so the
-				// clearcoat, sheen and specular layers attenuate it there, as "fresnel_mix" layers the base
+				// the direction the layers above the base attenuate at: mirrored for light transmitted from behind
 				var layerCtx = ctx;
 				${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
 					if ( NdotL < 0.0 && surf.diffuseTransmission > 0.0 ) {
@@ -418,9 +416,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 				${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
 					// diffuse transmission
-					// the diffuse base's transmitted share scatters into the other hemisphere in its own color, a
-					// Lambertian lobe as "KHR_materials_diffuse_transmission" defines it, past the layers above the base
-					// toward the mirrored direction
+					// a Lambertian lobe into the other hemisphere, in the scatter color
 					if ( NdotL < 0.0 && surf.diffuseTransmission > 0.0 ) {
 
 						let transmission = surf.diffuseTransmissionColor / PI;
@@ -865,26 +861,8 @@ export class GLTFShadingModel extends ShadingModel {
 	isVolumeMaterial( material ) {
 
 		const isFogVolume = Boolean( material.isFogVolumeMaterial );
-		return ( ! this.isThinWallMaterial( material ) && material.transmission > 0.0 ) || isFogVolume;
-
-	}
-
-	/**
-	 * Returns whether the material has no volume, without a thickness or an attenuation distance.
-	 */
-	isThinWallMaterial( material ) {
-
-		return this.getField( material, 'thickness', 0.0 ) === 0.0 && this.getField( material, 'attenuationDistance', Infinity ) === Infinity;
-
-	}
-
-	/**
-	 * Returns whether the material scatters through a thin wall, "KHR_materials_scatter"'s thin walled mode: some of
-	 * its transmission scatters diffusely rather than passing through as glass.
-	 */
-	isThinScatterMaterial( material ) {
-
-		return this.isThinWallMaterial( material ) && material.transmission > 0.0 && this.getField( material, 'scatterStrength', 0.0 ) > 0.0;
+		const isThinWall = this.getField( material, 'thickness', 0.0 ) === 0.0 && this.getField( material, 'attenuationDistance', Infinity ) === Infinity;
+		return ( ! isThinWall && material.transmission > 0.0 ) || isFogVolume;
 
 	}
 
@@ -928,17 +906,20 @@ export class GLTFShadingModel extends ShadingModel {
 
 		}
 
-		if ( this.isThinScatterMaterial( material ) ) {
-
-			features.setUsed( 'THIN_SCATTER' );
-
-		}
-
 		// a superset of "isSubsurfaceMaterial", which also needs a scattering color and extinction. A thin walled
 		// material scatters at its surface instead
-		if ( this.getField( material, 'scatterStrength', 0.0 ) > 0.0 && ! this.isThinWallMaterial( material ) ) {
+		if ( this.getField( material, 'scatterStrength', 0.0 ) > 0.0 ) {
 
-			features.setUsed( 'SUBSURFACE' );
+			const isThinWall = this.getField( material, 'thickness', 0.0 ) === 0.0 && this.getField( material, 'attenuationDistance', Infinity ) === Infinity;
+			if ( ! isThinWall ) {
+
+				features.setUsed( 'SUBSURFACE' );
+
+			} else if ( this.getField( material, 'transmission', 0.0 ) > 0.0 ) {
+
+				features.setUsed( 'THIN_SCATTER' );
+
+			}
 
 		}
 
@@ -1155,10 +1136,9 @@ export class GLTFShadingModel extends ShadingModel {
 			floatArray[ index ++ ] = m.opacity;
 			floatArray[ index ++ ] = m.alphaTest;
 
-			// side - offset 51. Volumes are entered and left through both faces, and thin walled scattering passes light
-			// to the back of the surface, so both are hit from either side. Otherwise rays would pass a back face that
-			// shadow rays stop at
-			if ( this.isVolumeMaterial( m ) || this.isThinScatterMaterial( m ) ) {
+			// side - offset 51. Volumes and thin walled scattering pass light through both faces
+			const isThinScatter = isThinWall && m.transmission > 0.0 && this.getField( m, 'scatterStrength', 0.0 ) > 0.0;
+			if ( this.isVolumeMaterial( m ) || isThinScatter ) {
 
 				floatArray[ index ++ ] = 0;
 

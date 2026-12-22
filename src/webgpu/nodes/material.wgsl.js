@@ -489,11 +489,8 @@ export const getSurfaceRecordFunc = ( {
 		surf.opacity = select( select( 1.0, opacity, material.transparent != 0 ), 0.0, alphaTested );
 		surf.matte = material.matte != 0;
 
-		// Thin walled "KHR_materials_scatter": the scatter strength's share of the transmission scatters diffusely
-		// rather than passing through as glass, its anisotropy's forward share through the surface and the rest back off
-		// it, both in the multiscatter color. That's the diffuse transmission lobe and the diffuse reflection, under the
-		// same layers, so it's written to them: the transmission keeps the glass that's left. Without the feature the
-		// diffuse transmission stays zero and the diffuse base only reflects
+		// Thin walled "KHR_materials_scatter": the scattered share of the transmission moves to the diffuse lobes, forward
+		// to the diffuse transmission and backward to the diffuse reflection
 		${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
 			if ( surf.thinWall && surf.transmission > 0.0 ) {
 
@@ -513,7 +510,7 @@ export const getSurfaceRecordFunc = ( {
 
 				}
 
-				// the base the diffuse lobes share is the diffuse reflection's and the scattered light's
+				// the diffuse base is the reflected and the scattered light
 				let scattered = surf.transmission * strength;
 				let forward = scattered * 0.5 * ( 1.0 + material.scatterAnisotropy );
 				let backward = scattered - forward;
@@ -523,7 +520,7 @@ export const getSurfaceRecordFunc = ( {
 				surf.diffuseTransmission = select( 0.0, forward / base, base > 0.0 );
 				surf.diffuseTransmissionColor = scatterColor;
 
-				// the diffuse reflection takes the base color and the backward scattered color by their shares
+				// the diffuse reflection blends the base color and the backward scattered color
 				let reflectedShare = reflected + backward;
 				surf.color = select( surf.color, ( reflected * surf.color + backward * scatterColor ) / reflectedShare, reflectedShare > 0.0 );
 
