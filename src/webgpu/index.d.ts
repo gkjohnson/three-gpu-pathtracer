@@ -124,6 +124,8 @@ export interface OIDNDenoiserOptions {
 	loadDenoiser: Function;
 	auxWeightsUrl: string;
 	colorWeightsUrl?: string;
+	albedoWeightsUrl?: string;
+	normalWeightsUrl?: string;
 	useAuxiliaryBuffers?: boolean;
 
 }
@@ -142,6 +144,8 @@ export class OIDNDenoiser extends EventDispatcher<OIDNDenoiserEventMap> {
 	loadDenoiser: Function;
 	auxWeightsUrl: string;
 	colorWeightsUrl: string | undefined;
+	albedoWeightsUrl: string | undefined;
+	normalWeightsUrl: string | undefined;
 	useAuxiliaryBuffers: boolean;
 
 	readonly texture: ExternalTexture | null;
