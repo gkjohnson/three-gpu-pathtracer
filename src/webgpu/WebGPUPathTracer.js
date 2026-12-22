@@ -594,6 +594,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		const pathTracer = this._pathTracer;
 
+		this._flushReset();
+
 		// written in place. reset swaps in a new object so a late measurement can't overwrite it.
 		const counts = this._lastSampleCounts;
 		const measured = await pathTracer.getSampleCountsAsync();
@@ -842,6 +844,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._backgroundCache = new TextureCache( renderer, 'background' );
 
 		this._resetTime = - 1;
+		this._clearPending = false;
 		this._fadeState = 0;
 		this._lastSampleCounts = { min: 0, max: 0, avg: 0, finished: 0, samplesPerSecond: 0, renderTime: 0, elapsedTime: 0 };
 		this._size = new Vector2();
@@ -1685,11 +1688,14 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Discards the accumulated image and starts over. The `update*` functions call this for you.
+	 * @note The GPU clears run on the next call that reads the image, so several calls in one frame
+	 *   cost one clear.
 	 */
 	reset() {
 
-		this._pathTracer.reset();
+		// the denoiser runs its tiles on its own schedule, so its pass is stopped right away
 		this._denoiser?.reset();
+		this._clearPending = true;
 		this._resetTime = - 1;
 		this._renderTime = 0;
 		this._renderedLastCall = false;
@@ -1709,6 +1715,18 @@ export class WebGPUPathTracer extends EventDispatcher {
 		}
 
 		this._fullFrameBudget = null;
+
+	}
+
+	// runs the clears a "reset" call deferred. Call before anything reads or draws the targets.
+	_flushReset() {
+
+		if ( this._clearPending && this._renderer._initialized ) {
+
+			this._clearPending = false;
+			this._pathTracer.reset();
+
+		}
 
 	}
 
@@ -1912,6 +1930,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
+		// after the size sync, since a size change resets
+		this._flushReset();
+
 		// check if we should be in low res mode and calculate the target size
 		let { width, height } = size;
 		const lowResMode = this._resetTime < renderDelay || ( firstFrame && dynamicLowRes && minSamples !== 0 );
@@ -2077,6 +2098,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const renderer = this._renderer;
 		const originalTarget = renderer.getRenderTarget();
 		const upscaled = output === 'beauty' && this._upscaler;
+
+		this._flushReset();
 
 		if ( target !== null && resize ) {
 
@@ -2306,6 +2329,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 			return;
 
 		}
+
+		this._flushReset();
 
 		if ( ! this._auxDebugQuad ) {
 
