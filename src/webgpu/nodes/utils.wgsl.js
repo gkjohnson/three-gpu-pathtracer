@@ -51,7 +51,8 @@ export const getBasisFromNormalFunc = wgslFn( /* wgsl */ `
 export const iorToF0Func = wgslFn( /* wgsl */ `
 
 	fn iorToF0( ior: f32 ) -> f32 {
-		return pow( ( 1 - ior ) / ( 1 + ior ), 2 );
+		let r = ( 1.0 - ior ) / ( 1.0 + ior );
+		return r * r;
 	}
 
 ` );
@@ -60,7 +61,8 @@ export const iorToF0GeneralFunc = wgslFn( /* wgsl */ `
 
 	fn iorToF0General( transmittedIor: f32, incidentIor: f32 ) -> f32 {
 
-		return pow( ( transmittedIor - incidentIor ) / ( transmittedIor + incidentIor ), 2 );
+		let r = ( transmittedIor - incidentIor ) / ( transmittedIor + incidentIor );
+		return r * r;
 
 	}
 
@@ -92,7 +94,7 @@ export const schlickFresnelFunc = wgslFn( /* wgsl */ `
 
 	fn schlickFresnel( cosine: f32, f0: f32 ) -> f32 {
 
-		return f0 + ( 1.0 - f0 ) * pow( 1.0 - cosine, 5.0 );
+		return f0 + ( 1.0 - f0 ) * pow( max( 1.0 - cosine, 0.0 ), 5.0 );
 
 	}
 
@@ -102,7 +104,7 @@ export const schlickFresnelVecFunc = wgslFn( /* wgsl */ `
 
 	fn schlickFresnelVec( cosine: f32, f0: vec3f, f90: vec3f ) -> vec3f {
 
-		return f0 + ( f90 - f0 ) * pow( 1.0 - cosine, 5.0 );
+		return f0 + ( f90 - f0 ) * pow( max( 1.0 - cosine, 0.0 ), 5.0 );
 
 	}
 
@@ -140,7 +142,7 @@ export const evaluateFresnelFunc = wgslFn( /* wgsl */ `
 
 		}
 
-		return f0 + ( f90 - f0 ) * pow( 1.0 - cosine, 5.0 );
+		return f0 + ( f90 - f0 ) * pow( max( 1.0 - cosine, 0.0 ), 5.0 );
 	}
 
 `, [ totalInternalReflectionFunc ] );
