@@ -145,7 +145,6 @@ export class GLTFShadingModel extends ShadingModel {
 		structs.surfaceRecord = gltfSurfaceRecordStruct;
 
 		fns.getSurfaceRecord = getSurfaceRecordFunc( {
-			materialStruct: structs.material,
 			surfaceRecordStruct: structs.surfaceRecord,
 			attributesStruct: contextProxy( 'bvhData.structs.attributes' ),
 			getVertex: contextProxyFn( 'bvhData.fns.getVertex' ),

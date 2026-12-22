@@ -50,7 +50,6 @@ export class MaterialKernel extends ComputeKernel {
 		const applyDispersionFn = contextProxyFn( 'shadingModel.fns.applyDispersion' );
 		const isAuxSurfaceFn = contextProxyFn( 'shadingModel.fns.isAuxSurface' );
 		const isMatteFn = contextProxyFn( 'shadingModel.fns.isMatte' );
-		const materialsStorage = contextProxy( 'shadingModel.storage.materials' );
 		const objectsStorage = contextProxy( 'bvhData.storage.objects' );
 
 		// Queues the NEE shadow ray toward the light LogicKernel selected, from the hit point and its normal ( zero in
@@ -190,7 +189,6 @@ export class MaterialKernel extends ComputeKernel {
 					` } {
 
 						let objectInfo = ${ objectsStorage }[ u32( input.hit.objectIndex ) ];
-						let materialInfo = ${ materialsStorage }[ objectInfo.materialIndex ];
 
 						var vertexData = ${ sampleTrianglePointFn }( input.hit.barycoord, input.hit.indices, objectInfo.attributesOffset );
 						vertexData.normal = normalize( transpose( objectInfo.inverseMatrixWorld ) * vec4f( vertexData.normal.xyz, 0.0 ) );
@@ -203,7 +201,7 @@ export class MaterialKernel extends ComputeKernel {
 						// from the Cycles "filter glossy" approach in integrator/surface_shader.h
 						let blurRoughness = sqrt( clamp( 1.0 - filterGlossy * input.minPdf, 0.0, 1.0 ) ) * 0.5;
 
-						var surface = ${ getSurfaceRecordFn }( materialInfo, objectInfo.color, vertexData, input.hit, view, blurRoughness );
+						var surface = ${ getSurfaceRecordFn }( objectInfo.materialIndex, objectInfo.color, vertexData, input.hit, view, blurRoughness );
 						let materialMedium = ${ getMaterialMediumFn }( objectInfo.materialIndex );
 
 						// a matte surface hit by the camera ray renders as a fully transparent, behind the lights its
