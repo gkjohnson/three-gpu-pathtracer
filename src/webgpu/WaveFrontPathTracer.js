@@ -38,8 +38,7 @@ const MAX_SAMPLE_ITERATIONS = 32;
 
 const SAMPLE_COUNT_READBACK_INTERVAL_MS = 250;
 
-// the share of the slots that must be free before new paths start together. Cycles waits for 3 / 4, which measured
-// slower here than half
+// share of the slots that must be free before new paths start. Cycles uses 3 / 4, which measured slower here
 const SPAWN_FREE_SHARE = 0.5;
 
 export class WaveFrontPathTracer extends PathTracerBackend {
@@ -607,8 +606,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				cameraRayKernel.firstPass = Number( firstPass );
 				cameraRayKernel.targetDimensions.copy( targetDimensions );
 
-				// new paths start once half the slots are free. The first pass of an update always starts them, so the
-				// slots left idle when the pixels ran out start again
+				// start new paths once enough slots are free, and always on an update's first pass
 				spawnPathsKernel.slotLists = this.slotLists;
 				spawnPathsKernel.rayCount = spawnCount;
 				spawnPathsKernel.minFreeSlots = i > 0 ? Math.floor( spawnCount * SPAWN_FREE_SHARE ) : 0;
