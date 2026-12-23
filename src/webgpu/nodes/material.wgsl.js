@@ -489,7 +489,7 @@ export const getSurfaceRecordFunc = ( {
 		surf.opacity = select( select( 1.0, opacity, material.transparent != 0 ), 0.0, alphaTested );
 		surf.matte = material.matte != 0;
 
-		// Thin walled "KHR_materials_scatter"
+		// Thin walled "KHR_materials_scatter": the scattered share of the transmission moves to the scatter lobe
 		${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
 			if ( surf.thinWall && surf.transmission > 0.0 ) {
 
@@ -509,9 +509,10 @@ export const getSurfaceRecordFunc = ( {
 
 				}
 
-				surf.scatter = saturate( strength );
+				surf.scatter = surf.transmission * saturate( strength );
 				surf.scatterForward = 0.5 * ( 1.0 + clamp( material.scatterAnisotropy, - 1.0, 1.0 ) );
 				surf.scatterColor = scatterColor;
+				surf.transmission -= surf.scatter;
 
 			}
 		` }

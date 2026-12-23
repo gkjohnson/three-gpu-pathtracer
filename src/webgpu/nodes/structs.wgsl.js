@@ -266,7 +266,7 @@ export const surfaceRecordStruct = new StructTypeNode( {
 	specularColor: 'vec3f',
 	specularIntensity: 'f32',
 
-	// thin walled scattering: the share of the transmission scattered, the share of that sent forward, and its color
+	// thin walled scattering: its share of the dielectric base, the share of that scattered forward, and its color
 	scatter: 'f32',
 	scatterForward: 'f32',
 	scatterColor: 'vec3f',
