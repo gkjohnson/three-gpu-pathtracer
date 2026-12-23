@@ -53,7 +53,9 @@ export const getLobeWeightsFunc = wgslTagFn/* wgsl */`
 		// the transmission lobe covers both the reflected and refracted halves of the transmissive portion
 		weights.transmission = remaining * surf.transmission;
 		weights.scatter = remaining * surf.scatter;
-		weights.diffuse = remaining * ( 1.0 - surf.transmission - surf.scatter );
+		remaining -= weights.transmission + weights.scatter;
+
+		weights.diffuse = remaining;
 
 		return weights;
 
