@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Added
 - WebGPUPathTracer: `DirectionalLight.radius`, the angular radius of the light's disk in radians, for soft shadows.
 - WebGPUPathTracer: "maxDiffuseBounces", "maxGlossyBounces" and "maxTransmissiveBounces", limiting each kind of bounce within "maxBounces", as in Cycles.
+- WebGPUPathTracer: Thin walled scattering, like leaves or paper, following "KHR_materials_scatter", with `MeshPhysicalMaterial.scatterStrengthMap` and `multiscatterColorMap`.
 
 ### Changed
 - WebGPUPathTracer: Requires three.js r188. Frame times are measured with three's GPUTimer, so the renderer no longer needs `trackTimestamp`.
@@ -28,6 +29,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: NaN pixels where a ray crosses an area light from a point no light or environment reaches, as with "environmentIntensity" at 0.
 - WebGPUPathTracer: Packing textures used by node material graphs could add duplicate atlas entries on every sample.
 - WebGPUPathTracer: The megakernel taking one sample per frame when the low resolution preview renders at full size.
+- WebGPUPathTracer: "useMegakernel" resetting the bounce limits.
 
 ## [0.0.31] - 2026.12.10
 ### Changed

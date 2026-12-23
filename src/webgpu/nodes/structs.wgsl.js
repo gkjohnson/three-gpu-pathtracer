@@ -177,7 +177,7 @@ export const materialStruct = new StructTypeNode( {
 	bumpMapTransform: 'mat3',
 
 	// offset 288 floats
-	// the volume's scattering, from "KHR_materials_scatter"
+	// the scattering of "KHR_materials_scatter": in a volume, or through a thin walled surface
 	multiscatterColor: 'vec3',
 	scatterStrength: 'float',
 	scatterAnisotropy: 'float',
@@ -185,7 +185,16 @@ export const materialStruct = new StructTypeNode( {
 	// offset 293 floats
 	// -1 without material graphs
 	graphIndex: 'int',
-	// total size = 296
+
+	// offset 294 floats
+	// the scatter strength's texture, read from its alpha channel, and the multiscatter color's
+	scatterStrengthMap: 'int',
+	multiscatterColorMap: 'int',
+	// offset 296 floats
+	scatterStrengthMapTransform: 'mat3',
+	// offset 308 floats
+	multiscatterColorMapTransform: 'mat3',
+	// total size = 320
 }, 'Material' );
 
 // A ray's surface hit. "normal" is the face normal on the hit side, "side" is -1 for back face hits and
@@ -256,6 +265,11 @@ export const surfaceRecordStruct = new StructTypeNode( {
 	// specular
 	specularColor: 'vec3f',
 	specularIntensity: 'f32',
+
+	// thin walled scattering: its share of the dielectric base, the share of that scattered forward, and its color
+	scatter: 'f32',
+	scatterForward: 'f32',
+	scatterColor: 'vec3f',
 }, 'SurfaceRecord' );
 
 // Result of importance-sampling the environment map: a world-space direction,
@@ -318,6 +332,7 @@ export const lobeWeightsStruct = new StructTypeNode( {
 	diffuse: 'float',
 	specular: 'float',
 	transmission: 'float',
+	scatter: 'float',
 	clearcoat: 'float',
 }, 'LobeWeights' );
 

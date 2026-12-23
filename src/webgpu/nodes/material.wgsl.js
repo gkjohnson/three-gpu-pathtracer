@@ -489,6 +489,34 @@ export const getSurfaceRecordFunc = ( {
 		surf.opacity = select( select( 1.0, opacity, material.transparent != 0 ), 0.0, alphaTested );
 		surf.matte = material.matte != 0;
 
+		// Thin walled "KHR_materials_scatter": the scattered share of the transmission moves to the scatter lobe
+		${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
+			if ( surf.thinWall && surf.transmission > 0.0 ) {
+
+				var strength = material.scatterStrength;
+				if ( material.scatterStrengthMap != -1 ) {
+
+					let uvPrime = ${ materialsStorage }[ materialIndex ].scatterStrengthMapTransform * vec3f( ${ getUvFromChannel }( vertexData, material.scatterStrengthMap ), 1 );
+					strength *= ${ sampleTexel }( uvPrime.xy, material.scatterStrengthMap, 0 ).a;
+
+				}
+
+				var scatterColor = material.multiscatterColor;
+				if ( material.multiscatterColorMap != -1 ) {
+
+					let uvPrime = ${ materialsStorage }[ materialIndex ].multiscatterColorMapTransform * vec3f( ${ getUvFromChannel }( vertexData, material.multiscatterColorMap ), 1 );
+					scatterColor *= ${ sampleTexel }( uvPrime.xy, material.multiscatterColorMap, 0 ).rgb;
+
+				}
+
+				surf.scatter = surf.transmission * saturate( strength );
+				surf.scatterForward = 0.5 * ( 1.0 + clamp( material.scatterAnisotropy, - 1.0, 1.0 ) );
+				surf.scatterColor = scatterColor;
+				surf.transmission -= surf.scatter;
+
+			}
+		` }
+
 		let minRoughness = max( MIN_ROUGHNESS, blurRoughness );
 		surf.roughness = clamp( surf.roughness, minRoughness, 1.0 );
 		${ ifFeature( 'SHEEN' )/* wgsl */`

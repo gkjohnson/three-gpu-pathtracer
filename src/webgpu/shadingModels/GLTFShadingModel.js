@@ -11,7 +11,7 @@ import { getMaterialExtinctionFn } from '../nodes/medium.wgsl.js';
 import { isAuxSurfaceFn } from '../nodes/auxiliary.wgsl.js';
 import { eonBrdfFunc, eonDirectionFunc, eonPDFFunc } from '../nodes/eon.wgsl.js';
 import { sheenColorFunc, sheenAlbedoScalingFunc } from '../nodes/sheen.wgsl.js';
-import { getLobeWeightsFunc } from '../nodes/sampling.wgsl.js';
+import { getLobeWeightsFunc, diffuseDirectionFunc } from '../nodes/sampling.wgsl.js';
 import { ggxDirectionFunc, ggxReflectionAdjustedPDFFunc, ggxRefractionAdjustedPDFFunc } from '../nodes/ggx.wgsl.js';
 import {
 	bxdfContextStruct,
@@ -24,7 +24,7 @@ import {
 	SCATTER_GLOSSY,
 	SCATTER_TRANSMISSION,
 } from '../nodes/structs.wgsl.js';
-import { rand1, rand2, RNG_INDEX_SCATTER_DIRECTION, RNG_INDEX_SCATTER_TYPE } from '../nodes/random.wgsl.js';
+import { rand2, RNG_INDEX_SCATTER_DIRECTION, RNG_INDEX_SCATTER_TYPE } from '../nodes/random.wgsl.js';
 import { ifFeature } from '../nodes/features.js';
 import { TurquinTexture } from '../TurquinTexture.js';
 import { MaterialGraphs } from '../materialGraphs/MaterialGraphs.js';
@@ -159,7 +159,7 @@ export class GLTFShadingModel extends ShadingModel {
 		const bsdfEvalFunc = wgslTagFn/* wgsl */`
 
 			// The material is organized as one scoped block per lobe in cascade order - clearcoat,
-			// sheen, transmission, specular, diffuse - each accumulating into a shared result and
+			// sheen, transmission, specular, diffuse, scatter - each accumulating into a shared result and
 			// guarding its own hemisphere.
 			// TODO: energy only cascades downward through front faces, so the layers are always traversed
 			// outside-in and cannot reflect energy back into the glass from below.
@@ -314,8 +314,8 @@ export class GLTFShadingModel extends ShadingModel {
 				` }
 
 				// specular
-				// metallic + dielectric + iridescence
-				if ( NdotL > 0.0 ) {
+				// metallic + dielectric + iridescence, also attenuating the scatter lobe on both sides of the surface
+				if ( NdotL > 0.0 || surf.scatter > 0.0 ) {
 
 					// anisotropic roughness along tangent, bitangent
 					let alphaB = surf.roughness * surf.roughness;
@@ -374,7 +374,12 @@ export class GLTFShadingModel extends ShadingModel {
 					let tintedEnergySS = iorEnergySS + ( dielectricF0 - surf.f0 ) * ( energySS - iorEnergySS ) / ( 1.0 - surf.f0 );
 					let fresnelEnergySS = surf.specularIntensity * tintedEnergySS * dielectricBoost;
 
-					result += attenuation * mix( ( 1.0 - surf.transmission ) * dielectric, metallic, surf.metalness );
+					if ( NdotL > 0.0 ) {
+
+						result += attenuation * mix( ( 1.0 - surf.transmission ) * dielectric, metallic, surf.metalness );
+
+					}
+
 					attenuation *= ( 1.0 - surf.metalness ) * mix( 1.0 - fresnelEnergySS, vec3f( 1.0 - filmFresnelMax ), surf.iridescence );
 
 				}
@@ -382,15 +387,26 @@ export class GLTFShadingModel extends ShadingModel {
 				// diffuse
 				if ( NdotL > 0.0 ) {
 
-					// the dielectric base mixes diffuse with transmission - the transmissive half
-					// is carried by the glass lobe above
+					// the dielectric base mixes diffuse with transmission and scatter - the transmissive half
+					// is carried by the glass lobe above and the scattered light by the lobe below
 					let diffuseVdotH = sqrt( saturate( 0.5 * ( 1.0 + dot( ctx.V, ctx.L ) ) ) );
 					let reflection = ${ this.diffuseBrdf }( NdotV, NdotL, diffuseVdotH, surf );
-					let diffuse = ( 1.0 - surf.transmission ) * reflection;
+					let diffuse = ( 1.0 - surf.transmission - surf.scatter ) * reflection;
 
 					result += attenuation * diffuse;
 
 				}
+
+				${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
+					// scatter
+					// a Lambertian lobe in each hemisphere, backward on the view's side and forward on the other
+					if ( surf.scatter > 0.0 ) {
+
+						let share = select( 1.0 - surf.scatterForward, surf.scatterForward, NdotL < 0.0 );
+						result += attenuation * surf.scatter * share * surf.scatterColor / PI;
+
+					}
+				` }
 
 				return result;
 
@@ -418,15 +434,18 @@ export class GLTFShadingModel extends ShadingModel {
 				// TODO: mirror bsdfEval's layer structure - the glass layer should own both its
 				// reflection and refraction halves
 				// lobe selection weights and cumulative bounds in cascade order:
-				// clearcoat, specular, transmission, diffuse
+				// clearcoat, specular, transmission, scatter, diffuse
 				let weights = ${ getLobeWeightsFunc }( wo, wo, woClearcoat, vec3( 0, 0, 1 ), ${ CLEARCOAT_IOR }, surf );
 				let cdfClearcoat = weights.clearcoat;
 				let cdfSpecular = cdfClearcoat + weights.specular;
 				let cdfTransmission = cdfSpecular + weights.transmission;
-				let cdfTotal = cdfTransmission + weights.diffuse;
+				let cdfScatter = cdfTransmission + weights.scatter;
+				let cdfTotal = cdfScatter + weights.diffuse;
 
-				// random samples for lobes
-				let lobeSample = ${ rand1 }( ${ RNG_INDEX_SCATTER_TYPE } ) * cdfTotal;
+				// random samples for the lobe, the side of the surface a glass or scatter ray leaves from, and the direction
+				let typeUV = ${ rand2 }( ${ RNG_INDEX_SCATTER_TYPE } );
+				let lobeSample = typeUV.x * cdfTotal;
+				let sideSample = typeUV.y;
 				let directionUV = ${ rand2 }( ${ RNG_INDEX_SCATTER_DIRECTION } );
 
 				// output
@@ -507,8 +526,7 @@ export class GLTFShadingModel extends ShadingModel {
 						let fresnelCosine = select( dot( wo, wh ), wo.z, surf.thinWall );
 						let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
 
-						let fresnelSample = ( lobeSample - cdfSpecular ) / ( cdfTransmission - cdfSpecular );
-						let doReflect = fresnelSample < fresnel.reflectProbability;
+						let doReflect = sideSample < fresnel.reflectProbability;
 						scatterType = select( ${ SCATTER_TRANSMISSION }u, ${ SCATTER_GLOSSY }u, doReflect );
 						if ( doReflect ) {
 
@@ -556,6 +574,35 @@ export class GLTFShadingModel extends ShadingModel {
 						// transmission below. Mismatched samples are dropped since their loss is
 						// refunded by the energy compensation tables
 						isDead = doReflect != ( wi.z > 0.0 );
+
+					} else
+				` }
+				// without scatter the "else" above chains onto the diffuse "if"
+				${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
+					if ( lobeSample <= cdfScatter ) {
+
+						// scatter
+						// a cosine weighted direction on either side of the surface. The forward half is a transmission
+						// bounce, as in Cycles
+						scatterType = ${ SCATTER_DIFFUSE }u;
+						wi = ${ diffuseDirectionFunc }( wo, directionUV );
+						if ( sideSample < surf.scatterForward ) {
+
+							wi.z = - wi.z;
+							isTransmissionLobe = true;
+							scatterType = ${ SCATTER_TRANSMISSION }u;
+
+						}
+
+						// reflected rays must leave above the geometry surface and transmitted rays below it - flip rays
+						// that land on the wrong side of it due to the shading normal, as the other lobes do
+						let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
+						let geomDotDir = dot( wi, faceNormal );
+						if ( ( wi.z > 0.0 ) != ( geomDotDir > 0.0 ) ) {
+
+							wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
+
+						}
 
 					} else
 				` } if ( lobeSample <= cdfTotal ) {
@@ -616,12 +663,6 @@ export class GLTFShadingModel extends ShadingModel {
 				let isTransmission = wi.z < 0.0;
 				let matchedIor = ${ isMatchedIorFunc }( surf.eta );
 				let isStraightThrough = matchedIor && all( wi == - wo );
-				if ( isTransmission && matchedIor && ! isStraightThrough ) {
-
-					// with no IOR boundary only the unbent ray passes through
-					return result;
-
-				}
 
 				// reconstruct the half vector bsdfSample would have used for this direction -
 				// reflections use the standard half vector while refractions use the generalized
@@ -710,10 +751,15 @@ export class GLTFShadingModel extends ShadingModel {
 
 							result.pdf += weights.transmission * fresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
 
-						} else if ( isStraightThrough ) {
+						} else if ( matchedIor ) {
 
-							// the large value matching the singular BSDF
-							result.pdf += weights.transmission * ( 1.0 - fresnel.reflectProbability ) * ${ SINGULAR_EVENT_SCALE };
+							// with no IOR boundary only the unbent ray passes through, with the large value matching
+							// the singular BSDF
+							if ( isStraightThrough ) {
+
+								result.pdf += weights.transmission * ( 1.0 - fresnel.reflectProbability ) * ${ SINGULAR_EVENT_SCALE };
+
+							}
 
 						} else if ( surf.thinWall ) {
 
@@ -736,6 +782,17 @@ export class GLTFShadingModel extends ShadingModel {
 					result.pdf += weights.diffuse * ${ eonPDFFunc }( wo, wi, surf.diffuseRoughness );
 
 				}
+
+				${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
+					// scatter
+					if ( weights.scatter > 0.0 ) {
+
+						// each side samples its share of a cosine lobe
+						let share = select( 1.0 - surf.scatterForward, surf.scatterForward, isTransmission );
+						result.pdf += weights.scatter * share * abs( wi.z ) / PI;
+
+					}
+				` }
 
 				//
 
@@ -857,7 +914,9 @@ export class GLTFShadingModel extends ShadingModel {
 		// a superset of "isSubsurfaceMaterial", which also needs a scattering color and extinction
 		if ( this.getField( material, 'scatterStrength', 0.0 ) > 0.0 ) {
 
-			features.setUsed( 'SUBSURFACE' );
+			// a transmissive material that isn't a volume is thin walled, scattering at its surface
+			const isThinScatter = material.transmission > 0.0 && ! this.isVolumeMaterial( material );
+			features.setUsed( isThinScatter ? 'THIN_SCATTER' : 'SUBSURFACE' );
 
 		}
 
@@ -1074,8 +1133,9 @@ export class GLTFShadingModel extends ShadingModel {
 			floatArray[ index ++ ] = m.opacity;
 			floatArray[ index ++ ] = m.alphaTest;
 
-			// side - offset 51. Volumes are entered and left through both faces
-			if ( this.isVolumeMaterial( m ) ) {
+			// side - offset 51. Volumes and thin walled scattering pass light through both faces
+			const isScattering = m.transmission > 0.0 && this.getField( m, 'scatterStrength', 0.0 ) > 0.0;
+			if ( this.isVolumeMaterial( m ) || isScattering ) {
 
 				floatArray[ index ++ ] = 0;
 
@@ -1205,8 +1265,15 @@ export class GLTFShadingModel extends ShadingModel {
 			// graphIndex - offset 293
 			intArray[ index ++ ] = this.materialGraphs.getGraphIndex( m );
 
-			// padding to the struct's 16 byte alignment
-			index += 2;
+			// scatter textures - offset 294, following "KHR_materials_scatter"
+			intArray[ index ++ ] = this.getTextureDescriptor( m, 'scatterStrengthMap' );
+			intArray[ index ++ ] = this.getTextureDescriptor( m, 'multiscatterColorMap' );
+
+			// scatterStrengthMap transform - offset 296
+			index += this.writeTextureMatrixToArray( m, 'scatterStrengthMap', floatArray, index );
+
+			// multiscatterColorMap transform - offset 308
+			index += this.writeTextureMatrixToArray( m, 'multiscatterColorMap', floatArray, index );
 
 		}
 

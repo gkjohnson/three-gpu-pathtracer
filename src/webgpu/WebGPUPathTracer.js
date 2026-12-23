@@ -376,8 +376,11 @@ function getArrayCameraRayFn( arrayCamera ) {
  * @note These fields on three.js objects are read in addition to their own:
  * - `Object3D.visibleToShadowRays`: set to false so the object casts no shadows from sampled lights.
  * - `Material.matte`: renders the object transparent against the rest of the scene, for compositing.
- * - `MeshPhysicalMaterial.scatterStrength`, `multiscatterColor` and `scatterAnisotropy`: volume scattering inside
- *   transmissive materials, following the proposed "KHR_materials_scatter" glTF extension.
+ * - `MeshPhysicalMaterial.scatterStrength`, `scatterStrengthMap` (alpha channel), `multiscatterColor`,
+ *   `multiscatterColorMap` and `scatterAnisotropy`: scattering in transmissive materials, following the proposed
+ *   "KHR_materials_scatter" glTF extension. A material with a thickness scatters inside its volume. A thin walled one,
+ *   like a leaf or paper, scatters its transmission diffusely through the surface, forward or back by the anisotropy,
+ *   and is rendered from both sides. The scatter maps only apply to thin walled materials.
  * - `Light.visibleToCameraRays`: whether camera rays see the light's surface.
  * - `SpotLight.radius`: the size of the light, for soft shadows.
  * - `DirectionalLight.radius`: the angular radius of the light's disk in radians, for soft shadows.
@@ -800,11 +803,18 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	useMegakernel( value ) {
 
-		const maxSamples = this._pathTracer.maxSamples;
+		const previous = this._pathTracer;
 
-		this._pathTracer.dispose();
+		previous.dispose();
 		this._pathTracer = value ? new MegaKernelPathTracer( this._renderer ) : new WaveFrontPathTracer( this._renderer );
-		this._pathTracer.maxSamples = maxSamples;
+		this._pathTracer.maxSamples = previous.maxSamples;
+		this._pathTracer.maxBounces = previous.maxBounces;
+		this._pathTracer.maxTransparentBounces = previous.maxTransparentBounces;
+		this._pathTracer.maxDiffuseBounces = previous.maxDiffuseBounces;
+		this._pathTracer.maxGlossyBounces = previous.maxGlossyBounces;
+		this._pathTracer.maxTransmissiveBounces = previous.maxTransmissiveBounces;
+		this._pathTracer.maxSubsurfaceBounces = previous.maxSubsurfaceBounces;
+		this._pathTracer.maxFogBounces = previous.maxFogBounces;
 		this._timingCount = 0;
 		this._pathTracer.setBVHData( this._bvhData );
 		this._pathTracer.setLightsInfo( this._lightsInfo );
