@@ -452,12 +452,8 @@ export class GLTFShadingModel extends ShadingModel {
 				var wi: vec3f;
 				var wh: vec3f;
 
-				// the sampled lobe's kind, for the bounce limits
+				// the sampled lobe's kind, for the bounce limits and the side of the surface the ray leaves from
 				var scatterType = ${ SCATTER_GLOSSY }u;
-
-				// TODO: see if we can clean up these flags so they're not necessary
-				var isTransmissionLobe = false;
-				var isDead = false;
 
 				// without clearcoat the lobe chain starts at the specular lobe, so the gated "else" chains onto its "if"
 				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
@@ -469,18 +465,6 @@ export class GLTFShadingModel extends ShadingModel {
 						let wiCoat = - normalize( reflect( woClearcoat, whCoat ) );
 
 						wi = normalize( surf.normalInvBasis * surf.clearcoatBasis * wiCoat );
-						wh = normalize( surf.normalInvBasis * surf.clearcoatBasis * whCoat );
-
-						// reflected rays must leave above the geometry surface - flip rays that land
-						// below it due to the shading normal. Rays below the shading hemisphere are
-						// left as is since their loss is refunded by the energy compensation tables
-						let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
-						let geomDotDir = dot( wi, faceNormal );
-						if ( wi.z > 0.0 && geomDotDir < 0.0 ) {
-
-							wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
-
-						}
 
 					} else
 				` } if ( lobeSample <= cdfSpecular ) {
@@ -494,25 +478,12 @@ export class GLTFShadingModel extends ShadingModel {
 					wh = ${ ggxDirectionFunc }( wo, alpha, directionUV );
 					wi = - normalize( reflect( wo, wh ) );
 
-					// reflected rays must leave above the geometry surface - flip rays that land
-					// below it due to the shading normal. Rays below the shading hemisphere are
-					// left as is since their loss is refunded by the energy compensation tables
-					let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
-					let geomDotDir = dot( wi, faceNormal );
-					if ( wi.z > 0.0 && geomDotDir < 0.0 ) {
-
-						wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
-
-					}
-
 				} else
 				// without transmission the specular "else" chains onto the diffuse "if"
 				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
 					if ( lobeSample <= cdfTransmission ) {
 
 						// transmission
-						isTransmissionLobe = true;
-
 						// anisotropic roughness along tangent, bitangent
 						let alphaB = surf.roughness * surf.roughness;
 						let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
@@ -551,7 +522,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 							wi = refract( - wo, wh, surf.eta );
 
-							// "refract" returns zero on total internal reflection, so reflect instead and let "isDead" drop it
+							// "refract" returns zero on total internal reflection, so reflect instead, which is dropped below
 							if ( dot( wi, wi ) == 0.0 ) {
 
 								wi = - normalize( reflect( wo, wh ) );
@@ -559,21 +530,6 @@ export class GLTFShadingModel extends ShadingModel {
 							}
 
 						}
-
-						// reflected rays must leave above the geometry surface and transmitted rays below it - flip rays
-						// that land on the wrong side of it due to the shading normal, as the other lobes do
-						let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
-						let geomDotDir = dot( wi, faceNormal );
-						if ( ( wi.z > 0.0 ) != ( geomDotDir > 0.0 ) ) {
-
-							wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
-
-						}
-
-						// the facet choice must agree with the resulting hemisphere - reflection above,
-						// transmission below. Mismatched samples are dropped since their loss is
-						// refunded by the energy compensation tables
-						isDead = doReflect != ( wi.z > 0.0 );
 
 					} else
 				` }
@@ -589,18 +545,7 @@ export class GLTFShadingModel extends ShadingModel {
 						if ( sideSample < surf.scatterForward ) {
 
 							wi.z = - wi.z;
-							isTransmissionLobe = true;
 							scatterType = ${ SCATTER_TRANSMISSION }u;
-
-						}
-
-						// reflected rays must leave above the geometry surface and transmitted rays below it - flip rays
-						// that land on the wrong side of it due to the shading normal, as the other lobes do
-						let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
-						let geomDotDir = dot( wi, faceNormal );
-						if ( ( wi.z > 0.0 ) != ( geomDotDir > 0.0 ) ) {
-
-							wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
 
 						}
 
@@ -611,18 +556,16 @@ export class GLTFShadingModel extends ShadingModel {
 					// all diffuse BRDF variants share the EON sampling proposal
 					scatterType = ${ SCATTER_DIFFUSE }u;
 					wi = ${ eonDirectionFunc }( wo, surf.diffuseRoughness, directionUV );
-					wh = normalize( wi + wo );
 
-					// reflected rays must leave above the geometry surface - flip rays that land
-					// below it due to the shading normal. Rays below the shading hemisphere are
-					// left as is since their loss is refunded by the energy compensation tables
-					let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
-					let geomDotDir = dot( wi, faceNormal );
-					if ( wi.z > 0.0 && geomDotDir < 0.0 ) {
+				}
 
-						wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
+				// reflected rays must leave above the geometry surface and transmitted rays below it - flip rays
+				// that land on the wrong side of it due to the shading normal
+				let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
+				let geomDotDir = dot( wi, faceNormal );
+				if ( ( wi.z > 0.0 ) != ( geomDotDir > 0.0 ) ) {
 
-					}
+					wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
 
 				}
 
@@ -633,9 +576,9 @@ export class GLTFShadingModel extends ShadingModel {
 				// and light-sampling paths can never disagree on color or pdf
 				result = ${ fns.bsdfEvalPdf }( hit, surf, worldWo, worldWi );
 
-				// mismatched glass facets and reflection lobe samples that land below the
-				// hemisphere carry no energy - their loss is refunded by the compensation tables
-				let invalid = isDead || ( ! isTransmissionLobe && wi.z <= 0.0 );
+				// samples that land on the wrong side of the shading hemisphere for their lobe carry no
+				// energy - their loss is refunded by the compensation tables
+				let invalid = ( scatterType == ${ SCATTER_TRANSMISSION }u ) == ( wi.z > 0.0 );
 				result.color *= select( 1.0, 0.0, invalid );
 				result.scatterType = scatterType;
 
