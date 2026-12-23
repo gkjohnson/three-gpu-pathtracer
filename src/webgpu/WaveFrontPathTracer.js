@@ -1,5 +1,4 @@
 import { StorageBufferAttribute, Vector2 } from 'three/webgpu';
-import { PopulatePixelIndicesKernel } from './compute/wavefront/PopulatePixelIndicesKernel.js';
 import { LogicKernel } from './compute/wavefront/LogicKernel.js';
 import { MaterialKernel } from './compute/wavefront/MaterialKernel.js';
 import { SortByMaterialKernel } from './compute/wavefront/SortByMaterialKernel.js';
@@ -75,7 +74,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.pixelQueue = null;
 
 		// kernels
-		this.populatePixelIndicesKernel = new PopulatePixelIndicesKernel().setWorkgroupSize( 8, 8, 1 );
 		this.logicKernel = new LogicKernel().setWorkgroupSize( 64, 1, 1 );
 		this.materialKernel = new MaterialKernel().setWorkgroupSize( 64, 1, 1 );
 		this.countSortKeysKernel = new SortByMaterialKernel( { pass: 'count' } ).setWorkgroupSize( 64, 1, 1 );
@@ -235,7 +233,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.mediumDispatchConverter.outputDispatch.dispose();
 		this.pixelQueueRebuildDispatchKernel.outputDispatch.dispose();
 
-		this.populatePixelIndicesKernel.dispose();
 		this.logicKernel.dispose();
 		this.materialKernel.dispose();
 		this.countSortKeysKernel.dispose();
@@ -271,7 +268,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 			// three rebinds a swapped buffer, so the kernels keep their compiled pipelines
 			this.cameraRayKernel.pixelQueue = this.pixelQueue;
-			this.populatePixelIndicesKernel.pixelQueue = this.pixelQueue;
 			this.pixelQueueRebuildDispatchKernel.pixelQueue = this.pixelQueue;
 			this.rebuildPixelQueueKernel.pixelQueue = this.pixelQueue;
 
@@ -422,7 +418,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			this.shadowDispatchConverter,
 			this.mediumDispatchConverter,
 			this.zeroDispatchKernel,
-			this.populatePixelIndicesKernel,
 			this.resetSlotsKernel,
 			this.copyRayDataKernel,
 			this.pixelQueueRebuildDispatchKernel,
@@ -450,7 +445,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			shadowDispatchConverter,
 			mediumDispatchConverter,
 			zeroDispatchKernel,
-			populatePixelIndicesKernel,
 			pixelQueueRebuildDispatchKernel,
 			rebuildPixelQueueKernel,
 		} = this;
@@ -463,7 +457,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		// referenced via "this" since the buffers may be replaced here and in the loop
 		this._updatePixelQueue( targetDimensions.x, targetDimensions.y );
 
-		// the populate pass below overwrites whatever the resize carried over
+		// the first pass below overwrites whatever the resize carried over
 		const pixelCount = targetDimensions.x * targetDimensions.y;
 		this._applyBudget( pixelCount, Infinity );
 
@@ -477,13 +471,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		zeroDispatchKernel.target = this.shadowRayQueue;
 		this.dispatch( zeroDispatchKernel, [ RAY_QUEUE_HEADER ] );
-
-		// start the path slots in use idle and queue every pixel
-		populatePixelIndicesKernel.rayDataStorage = this.rayDataStorage;
-		populatePixelIndicesKernel.pixelQueue = this.pixelQueue;
-		populatePixelIndicesKernel.frameBudget = Math.min( this.rayCount, pixelCount );
-		populatePixelIndicesKernel.targetDimensions.copy( targetDimensions );
-		this.dispatch( populatePixelIndicesKernel, populatePixelIndicesKernel.getDispatchSize( targetDimensions.x, targetDimensions.y, 1 ) );
 
 		// the sample count indexes each pixel's sequence, and the global seed gives each render its own without "stableNoise"
 		this.globalSeed = this.stableNoise ? 0 : this.globalSeed + 1;
@@ -511,6 +498,9 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		// replaces this task, so measurements from before it can't change them
 		let unfinishedPixels = Infinity;
 		let lastMeasureTime = - Infinity;
+
+		// the first pass starts each slot on the pixel at its index, and the later ones take pixels from the queue
+		let firstPass = true;
 		while ( true ) {
 
 			// the iterations that spend the budget over the paths in flight, which the pixels left to sample limit once
@@ -532,14 +522,18 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				const spawnCount = Math.min( this.rayCount, pixelCount );
 
 				// rebuild the pixel queue once the slots have popped all of it
-				pixelQueueRebuildDispatchKernel.targetDimensions.copy( targetDimensions );
-				this.dispatch( pixelQueueRebuildDispatchKernel, [ 1, 1, 1 ] );
+				if ( ! firstPass ) {
 
-				rebuildPixelQueueKernel.pixelQueue = this.pixelQueue;
-				rebuildPixelQueueKernel.sampleCountTarget = this.sampleCountTarget;
-				rebuildPixelQueueKernel.maxSamples = this.maxSamples;
-				rebuildPixelQueueKernel.targetDimensions.copy( targetDimensions );
-				this.dispatch( rebuildPixelQueueKernel, pixelQueueRebuildDispatchKernel.outputDispatch );
+					pixelQueueRebuildDispatchKernel.targetDimensions.copy( targetDimensions );
+					this.dispatch( pixelQueueRebuildDispatchKernel, [ 1, 1, 1 ] );
+
+					rebuildPixelQueueKernel.pixelQueue = this.pixelQueue;
+					rebuildPixelQueueKernel.sampleCountTarget = this.sampleCountTarget;
+					rebuildPixelQueueKernel.maxSamples = this.maxSamples;
+					rebuildPixelQueueKernel.targetDimensions.copy( targetDimensions );
+					this.dispatch( rebuildPixelQueueKernel, pixelQueueRebuildDispatchKernel.outputDispatch );
+
+				}
 
 				// spawn camera rays for the freed slots, find the volumes they start inside of and queue them
 				cameraRayKernel.rayDataStorage = this.rayDataStorage;
@@ -549,8 +543,10 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				cameraRayKernel.maxSamples = this.maxSamples;
 				cameraRayKernel.rayCount = spawnCount;
 				cameraRayKernel.cameraInVolume = Number( this.cameraInVolume );
+				cameraRayKernel.firstPass = Number( firstPass );
 				cameraRayKernel.targetDimensions.copy( targetDimensions );
 				this.dispatch( cameraRayKernel, cameraRayKernel.getDispatchSize( spawnCount, 1, 1 ) );
+				firstPass = false;
 
 				// Step 1: convert the queue lengths into indirect dispatch sizes and trace
 				rayDispatchConverter.queue = this.rayQueue;
