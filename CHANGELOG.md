@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - OIDNDenoiser: Requires "oidn-webgpu" 0.7.1. Takes "loadDenoiser" in place of the deprecated "initUNetFromURL", and the "maxTileSize" and "dynamicTile" options are removed since the library now sizes its own tiles.
 - WebGPUPathTracer: Surfaces read only the material fields they use rather than copying the whole material, which renders slightly faster.
 - WebGPUPathTracer: The wavefront's first pass after a camera move starts its paths without the pixel queue.
+- WebGPUPathTracer: The wavefront no longer keeps CPU copies of its GPU buffers, which saves up to roughly 200 MB of memory.
 
 ### Fixed
 - WebGPUPathTracer: Scenes with a FogVolumeNodeMaterial crashing.
