@@ -194,7 +194,14 @@ export const materialStruct = new StructTypeNode( {
 	scatterStrengthMapTransform: 'mat3',
 	// offset 308 floats
 	multiscatterColorMapTransform: 'mat3',
-	// total size = 320
+
+	// offset 320 floats
+	// the retroreflectivity's texture is read from its red channel
+	retroreflectivity: 'float',
+	retroreflectivityMap: 'int',
+	// offset 324 floats
+	retroreflectivityMapTransform: 'mat3',
+	// total size = 336
 }, 'Material' );
 
 // A ray's surface hit. "normal" is the face normal on the hit side, "side" is -1 for back face hits and
@@ -265,6 +272,7 @@ export const surfaceRecordStruct = new StructTypeNode( {
 	// specular
 	specularColor: 'vec3f',
 	specularIntensity: 'f32',
+	retroreflectivity: 'f32',
 
 	// thin walled scattering: its share of the dielectric base, the share of that scattered forward, and its color
 	scatter: 'f32',
