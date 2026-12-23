@@ -52,7 +52,6 @@ export class ResetSlotsKernel extends ComputeKernel {
 					rayDataStorage[ index ].throughputColor = vec3f( 0.0 );
 					rayDataStorage[ index ].hit.objectIndex = - 1;
 					rayDataStorage[ index ].alphaDepth = 0u;
-					rayDataStorage[ index ].rayIntersectionIndex = - 1;
 					rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 
 				}

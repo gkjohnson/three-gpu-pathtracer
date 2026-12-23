@@ -3,7 +3,10 @@ import { ComputeKernel } from '../ComputeKernel.js';
 import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
 import { rngInit, rand1, rand2, RNG_INDEX_ALPHA_TEST, RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_MEDIUM_DIRECTION, RNG_INDEX_MEDIUM_DISTANCE } from '../../nodes/random.wgsl.js';
-import { rayDataStruct, traceQueuedRayStruct, rayQueueStruct } from './structs.js';
+import {
+	rayDataStruct, traceQueuedRayStruct, rayQueueStruct, slotListsStruct,
+	SLOT_LIST_COUNT, TRACED_LIST, SHADE_LIST,
+} from './structs.js';
 import {
 	mediumStruct, mediumStackStruct, addToMediumStackFn, removeFromMediumStackFn, getCombinedMediumFn, getSubsurfaceMediumFn,
 	isSubsurfaceMaterialFn, getShadowMediumStackFn, getShadowMediumDepthFn, sampleFogDistanceFn,
@@ -25,7 +28,6 @@ export class MaterialKernel extends ComputeKernel {
 
 		const params = {
 			globalSeed: uniform( 0, 'uint' ),
-			rayCount: uniform( 0, 'uint' ),
 			filterGlossy: uniform( 1 ),
 			maxTransparentBounces: uniform( 5, 'uint' ),
 			maxDiffuseBounces: uniform( 4, 'uint' ),
@@ -37,6 +39,7 @@ export class MaterialKernel extends ComputeKernel {
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
 			rayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
 			shadowRayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
+			slotLists: storageStruct( new StorageBufferAttribute( 1, 1 ), slotListsStruct ),
 			materialSortIndices: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toReadOnly(),
 
 			globalId: globalId,
@@ -112,7 +115,6 @@ export class MaterialKernel extends ComputeKernel {
 
 			fn compute(
 				globalSeed: u32,
-				rayCount: u32,
 				filterGlossy: f32,
 				maxTransparentBounces: u32,
 				maxDiffuseBounces: u32,
@@ -125,27 +127,31 @@ export class MaterialKernel extends ComputeKernel {
 			) -> void {
 
 				let rayDataStorage = &${ params.rayDataStorage };
+				let listStride = arrayLength( &${ params.slotLists }.slots ) / ${ SLOT_LIST_COUNT }u;
 
-				// bound by "rayCount" rather than the pool length. The dispatch rounds up to the
-				// workgroup size and those extra slots hold a zeroed pixel index
-				var index = globalId.x;
-				if ( index >= rayCount ) {
+				// past the end of the shade list
+				if ( globalId.x >= atomicLoad( &${ params.slotLists }.shadeLength ) ) {
 
 					return;
 
 				}
 
+				var index = ${ params.slotLists }.slots[ ${ SHADE_LIST }u * listStride + globalId.x ];
+
 				${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
 					// read the slots in their sorted order
-					index = ${ params.materialSortIndices }[ index ];
+					index = ${ params.materialSortIndices }[ globalId.x ];
 				` }
+
+				// add the slot to the traced list for the next pass
+				let tracedIndex = atomicAdd( &${ params.slotLists }.tracedLength, 1u );
+				${ params.slotLists }.slots[ ${ TRACED_LIST }u * listStride + tracedIndex ] = index;
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
 				let input = ${ params.rayDataStorage }[ index ];
-				if ( input.hit.objectIndex >= 0 && input.walkPending == 0u ) {
+				if ( input.walkPending == 0u ) {
 
-					// evaluate the vertex staged by LogicKernel. Paths still walking a medium have none, and
-					// CameraRayKernel starts new paths in the free slots
+					// evaluate the vertex staged by LogicKernel. Paths still walking a medium have none
 					let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
 					${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth + input.subsurfaceBounces );
 
