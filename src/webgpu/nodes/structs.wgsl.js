@@ -329,4 +329,6 @@ export const bxdfContextStruct = new StructTypeNode( {
 
 	VdotH: 'float',
 
+	straightThrough: 'bool', // the unbent ray through glass with no IOR boundary, a singular event
+
 }, 'BxDFContext' );

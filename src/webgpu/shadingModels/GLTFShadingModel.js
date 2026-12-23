@@ -260,7 +260,13 @@ export class GLTFShadingModel extends ShadingModel {
 						if ( NdotL < 0.0 ) {
 
 							var refraction = vec3f( 0.0 );
-							if ( surf.thinWall && ! matchedIor ) {
+							if ( ctx.straightThrough ) {
+
+								// Cycles represents a singular event with a large matching BSDF and PDF. Their
+								// ratio preserves throughput while forward MIS correctly gives the event full weight.
+								refraction = fresnel.transmittance * ${ SINGULAR_EVENT_SCALE };
+
+							} else if ( surf.thinWall && ! matchedIor ) {
 
 								// evaluate the flipped reflection, compensated at the remapped roughness
 								let wiMirror = vec3f( ctx.L.xy, - ctx.L.z );
@@ -430,7 +436,6 @@ export class GLTFShadingModel extends ShadingModel {
 				var isDead = false;
 				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
 					var isDeltaTransmission = false;
-					var deltaTransmittance = vec3f( 1.0 );
 					var deltaProbability = 1.0;
 				` }
 
@@ -513,9 +518,7 @@ export class GLTFShadingModel extends ShadingModel {
 							// With no IOR boundary, rough transmission collapses to straight-through
 							// delta transmission independent of the sampled microfacet.
 							wi = - wo;
-							wh = vec3f( 0.0, 0.0, 1.0 );
 							isDeltaTransmission = true;
-							deltaTransmittance = fresnel.transmittance;
 							deltaProbability = 1.0 - fresnel.reflectProbability;
 
 						} else if ( surf.thinWall ) {
@@ -581,24 +584,15 @@ export class GLTFShadingModel extends ShadingModel {
 				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
 					if ( isDeltaTransmission ) {
 
-						// Cycles represents a singular event with a large matching BSDF and PDF. Their
-						// ratio preserves throughput while forward MIS correctly gives the event full weight.
-						// The clearcoat and sheen dim it as in bsdfEval.
-						var attenuation = 1.0;
-						${ ifFeature( 'CLEARCOAT' )/* wgsl */`
-							let clearcoatEnergySS = max( ${ this.turquinTexture.sampleConductorFn }( woClearcoat.z, surf.clearcoatRoughness ), 1e-5 );
-							let clearcoatBoost = 1.0 + ${ iorToF0Func }( 1.5 ) * ( 1.0 - clearcoatEnergySS ) / clearcoatEnergySS;
-							let clearcoatFresnelEnergySS = ${ this.turquinTexture.sampleDielectricFn }( woClearcoat.z, surf.clearcoatRoughness, 1.5 ) * clearcoatBoost;
-							attenuation *= 1.0 - surf.clearcoat * clearcoatFresnelEnergySS;
-						` }
+						// "wh" is the facet the fresnel was sampled with
+						var ctx: ${ bxdfContextStruct };
+						ctx.V = wo;
+						ctx.L = wi;
+						ctx.H = wh;
+						ctx.VdotH = saturate( dot( wo, wh ) );
+						ctx.straightThrough = true;
 
-						${ ifFeature( 'SHEEN' )/* wgsl */`
-							attenuation *= mix( 1.0, ${ sheenAlbedoScalingFunc }( wo, wi, surf ), surf.sheen );
-						` }
-
-						let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
-						result.color = attenuation * ( 1.0 - surf.metalness ) * surf.transmission * transmissionTint *
-							deltaTransmittance * ${ SINGULAR_EVENT_SCALE };
+						result.color = ${ bsdfEvalFunc }( ctx, surf );
 						result.direction = worldWi;
 						result.pdf = weights.transmission * deltaProbability * ${ SINGULAR_EVENT_SCALE };
 
