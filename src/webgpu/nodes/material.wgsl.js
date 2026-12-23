@@ -489,8 +489,7 @@ export const getSurfaceRecordFunc = ( {
 		surf.opacity = select( select( 1.0, opacity, material.transparent != 0 ), 0.0, alphaTested );
 		surf.matte = material.matte != 0;
 
-		// Thin walled "KHR_materials_scatter": the scattered share of the transmission moves to the diffuse lobes, forward
-		// to the diffuse transmission and backward to the diffuse reflection
+		// Thin walled "KHR_materials_scatter": the scattered share of the transmission moves to the scatter lobe
 		${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
 			if ( surf.thinWall && surf.transmission > 0.0 ) {
 
@@ -510,19 +509,10 @@ export const getSurfaceRecordFunc = ( {
 
 				}
 
-				// the diffuse base is the reflected and the scattered light
-				let scattered = surf.transmission * strength;
-				let forward = scattered * 0.5 * ( 1.0 + clamp( material.scatterAnisotropy, - 1.0, 1.0 ) );
-				let backward = scattered - forward;
-				let reflected = 1.0 - surf.transmission;
-				let base = reflected + scattered;
-				surf.transmission -= scattered;
-				surf.diffuseTransmission = select( 0.0, forward / base, base > 0.0 );
-				surf.diffuseTransmissionColor = scatterColor;
-
-				// the diffuse reflection blends the base color and the backward scattered color
-				let reflectedShare = reflected + backward;
-				surf.color = select( surf.color, ( reflected * surf.color + backward * scatterColor ) / reflectedShare, reflectedShare > 0.0 );
+				surf.scatter = surf.transmission * strength;
+				surf.scatterForward = 0.5 * ( 1.0 + clamp( material.scatterAnisotropy, - 1.0, 1.0 ) );
+				surf.scatterColor = scatterColor;
+				surf.transmission -= surf.scatter;
 
 			}
 		` }

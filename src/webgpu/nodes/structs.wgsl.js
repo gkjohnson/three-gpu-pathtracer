@@ -266,9 +266,10 @@ export const surfaceRecordStruct = new StructTypeNode( {
 	specularColor: 'vec3f',
 	specularIntensity: 'f32',
 
-	// the diffuse base's share that scatters through the surface in its own color, from thin walled scattering
-	diffuseTransmission: 'f32',
-	diffuseTransmissionColor: 'vec3f',
+	// thin walled scattering: its share of the dielectric base, the share of that scattered forward, and its color
+	scatter: 'f32',
+	scatterForward: 'f32',
+	scatterColor: 'vec3f',
 }, 'SurfaceRecord' );
 
 // Result of importance-sampling the environment map: a world-space direction,
@@ -331,6 +332,7 @@ export const lobeWeightsStruct = new StructTypeNode( {
 	diffuse: 'float',
 	specular: 'float',
 	transmission: 'float',
+	scatter: 'float',
 	clearcoat: 'float',
 }, 'LobeWeights' );
 

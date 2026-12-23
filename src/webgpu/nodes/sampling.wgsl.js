@@ -1,8 +1,11 @@
-import { wgslFn } from 'three/tsl';
+import { float, wgslFn } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { constants, lobeWeightsStruct } from './structs.wgsl.js';
 import { disneyFresnelFunc, iorToF0Func, schlickFresnelFunc } from './utils.wgsl.js';
 import { ifFeature } from './features.js';
+
+// the smallest share of the base below the transmission lobe that the scatter share is divided by
+const BASE_SHARE_EPSILON = /* @__PURE__ */ float( 1e-7 );
 
 /*
 wi     : incident vector or light vector (pointing toward the light)
@@ -12,35 +15,21 @@ Vectors above are assumed to be in tangent space. i.e. +z is along macronormal o
 eta    : Greek character used to denote the "ratio of ior"
 */
 
-export const sampleSphereFunc = wgslFn( /* wgsl */ `
-
-	fn sampleSphere( uv: vec2f ) -> vec3f {
-
-		let u = ( uv.x - 0.5 ) * 2.0;
-		let t = uv.y * PI * 2.0;
-		let f = sqrt( 1.0 - u * u );
-
-		return vec3f( f * cos( t ), f * sin( t ), u );
-
-	}
-
-`, [ constants ] );
-
 // TODO: Investigate sampling directly in tagent space?
 // See 16.6.1 in https://www.realtimerendering.com/raytracinggems/unofficial_RayTracingGems_v1.9.pdf
 export const diffuseDirectionFunc = wgslFn( /* wgsl */ `
 
 	fn diffuseDirection( wo: vec3f, uv: vec2f ) -> vec3f {
 
-		var lightDirection = sampleSphere( uv );
-		lightDirection.z += 1.0;
-		lightDirection = normalize( lightDirection );
+		// cosine weighted, by lifting a uniform disk sample onto the hemisphere
+		let r = sqrt( 1.0 - uv.x );
+		let t = uv.y * PI * 2.0;
 
-		return lightDirection;
+		return vec3f( r * cos( t ), r * sin( t ), sqrt( uv.x ) );
 
 	}
 
-`, [ sampleSphereFunc ] );
+`, [ constants ] );
 
 export const getLobeWeightsFunc = wgslTagFn/* wgsl */`
 
@@ -67,6 +56,11 @@ export const getLobeWeightsFunc = wgslTagFn/* wgsl */`
 		// the transmission lobe covers both the reflected and refracted halves of the transmissive portion
 		weights.transmission = remaining * surf.transmission;
 		remaining -= weights.transmission;
+
+		${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
+			weights.scatter = remaining * saturate( surf.scatter / max( 1.0 - surf.transmission, ${ BASE_SHARE_EPSILON } ) );
+			remaining -= weights.scatter;
+		` }
 
 		weights.diffuse = remaining;
 

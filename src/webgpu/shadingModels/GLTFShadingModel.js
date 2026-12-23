@@ -36,9 +36,6 @@ const _luminanceCoefficients = /* @__PURE__ */ new Vector3();
 const CLEARCOAT_IOR = float( 1.5 );
 const SINGULAR_EVENT_SCALE = float( 1e6 );
 
-// the smallest diffuse lobe weight the diffuse transmission share is divided by
-const DIFFUSE_LOBE_EPSILON = float( 1e-7 );
-
 export class GLTFShadingModel extends ShadingModel {
 
 	constructor( options = {} ) {
@@ -162,7 +159,7 @@ export class GLTFShadingModel extends ShadingModel {
 		const bsdfEvalFunc = wgslTagFn/* wgsl */`
 
 			// The material is organized as one scoped block per lobe in cascade order - clearcoat,
-			// sheen, transmission, specular, diffuse - each accumulating into a shared result and
+			// sheen, transmission, specular, diffuse, scatter - each accumulating into a shared result and
 			// guarding its own hemisphere.
 			// TODO: energy only cascades downward through front faces, so the layers are always traversed
 			// outside-in and cannot reflect energy back into the glass from below.
@@ -180,7 +177,7 @@ export class GLTFShadingModel extends ShadingModel {
 				// the direction the layers above the base attenuate at: mirrored for light transmitted from behind
 				var layerCtx = ctx;
 				${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
-					if ( NdotL < 0.0 && surf.diffuseTransmission > 0.0 ) {
+					if ( NdotL < 0.0 && surf.scatter > 0.0 ) {
 
 						layerCtx.L = vec3f( ctx.L.xy, - ctx.L.z );
 						layerCtx.H = normalize( ctx.V + layerCtx.L );
@@ -404,23 +401,23 @@ export class GLTFShadingModel extends ShadingModel {
 				// diffuse
 				if ( NdotL > 0.0 ) {
 
-					// the dielectric base mixes diffuse with transmission - the transmissive half
-					// is carried by the glass lobe above
+					// the dielectric base mixes diffuse with transmission and scatter - the transmissive half
+					// is carried by the glass lobe above and the scattered light by the lobe below
 					let diffuseVdotH = sqrt( saturate( 0.5 * ( 1.0 + dot( ctx.V, ctx.L ) ) ) );
 					let reflection = ${ this.diffuseBrdf }( NdotV, NdotL, diffuseVdotH, surf );
-					let diffuse = ( 1.0 - surf.transmission ) * ( 1.0 - surf.diffuseTransmission ) * reflection;
+					let diffuse = ( 1.0 - surf.transmission - surf.scatter ) * reflection;
 
 					result += attenuation * diffuse;
 
 				}
 
 				${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
-					// diffuse transmission
-					// a Lambertian lobe into the other hemisphere, in the scatter color
-					if ( NdotL < 0.0 && surf.diffuseTransmission > 0.0 ) {
+					// scatter
+					// a Lambertian lobe in each hemisphere, backward on the view's side and forward on the other
+					if ( surf.scatter > 0.0 ) {
 
-						let transmission = surf.diffuseTransmissionColor / PI;
-						result += attenuation * ( 1.0 - surf.transmission ) * surf.diffuseTransmission * transmission;
+						let share = select( 1.0 - surf.scatterForward, surf.scatterForward, NdotL < 0.0 );
+						result += attenuation * surf.scatter * share * surf.scatterColor / PI;
 
 					}
 				` }
@@ -451,12 +448,13 @@ export class GLTFShadingModel extends ShadingModel {
 				// TODO: mirror bsdfEval's layer structure - the glass layer should own both its
 				// reflection and refraction halves
 				// lobe selection weights and cumulative bounds in cascade order:
-				// clearcoat, specular, transmission, diffuse
+				// clearcoat, specular, transmission, scatter, diffuse
 				let weights = ${ getLobeWeightsFunc }( wo, wo, woClearcoat, vec3( 0, 0, 1 ), ${ CLEARCOAT_IOR }, surf );
 				let cdfClearcoat = weights.clearcoat;
 				let cdfSpecular = cdfClearcoat + weights.specular;
 				let cdfTransmission = cdfSpecular + weights.transmission;
-				let cdfTotal = cdfTransmission + weights.diffuse;
+				let cdfScatter = cdfTransmission + weights.scatter;
+				let cdfTotal = cdfScatter + weights.diffuse;
 
 				// random samples for lobes
 				let lobeSample = ${ rand1 }( ${ RNG_INDEX_SCATTER_TYPE } ) * cdfTotal;
@@ -591,6 +589,37 @@ export class GLTFShadingModel extends ShadingModel {
 						isDead = doReflect != ( wi.z > 0.0 );
 
 					} else
+				` }
+				// without scatter the "else" above chains onto the diffuse "if"
+				${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
+					if ( lobeSample <= cdfScatter ) {
+
+						// scatter
+						// a cosine weighted direction on either side of the surface. The forward half is a transmission
+						// bounce, as in Cycles
+						let scatterSample = ( lobeSample - cdfTransmission ) / ( cdfScatter - cdfTransmission );
+						let doForward = scatterSample < surf.scatterForward;
+						wi = ${ diffuseDirectionFunc }( wo, directionUV );
+						if ( doForward ) {
+
+							wi.z = - wi.z;
+							isTransmissionLobe = true;
+
+						}
+
+						scatterType = select( ${ SCATTER_DIFFUSE }u, ${ SCATTER_TRANSMISSION }u, doForward );
+
+						// reflected rays must leave above the geometry surface and transmitted rays below it - flip rays
+						// that land on the wrong side of it due to the shading normal, as the other lobes do
+						let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
+						let geomDotDir = dot( wi, faceNormal );
+						if ( ( wi.z > 0.0 ) != ( geomDotDir > 0.0 ) ) {
+
+							wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
+
+						}
+
+					} else
 				` } if ( lobeSample <= cdfTotal ) {
 
 					// diffuse
@@ -609,20 +638,6 @@ export class GLTFShadingModel extends ShadingModel {
 						wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
 
 					}
-
-					${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
-						// the diffuse transmission's share of the lobe samples its Lambertian lobe, a cosine weighted
-						// direction on the other side of the surface, a transmission bounce as in Cycles
-						let diffuseSample = ( lobeSample - cdfTransmission ) / max( cdfTotal - cdfTransmission, ${ DIFFUSE_LOBE_EPSILON } );
-						if ( diffuseSample < surf.diffuseTransmission ) {
-
-							let transmitted = ${ diffuseDirectionFunc }( wo, directionUV );
-							wi = vec3f( transmitted.xy, - transmitted.z );
-							isTransmissionLobe = true;
-							scatterType = ${ SCATTER_TRANSMISSION }u;
-
-						}
-					` }
 
 				}
 
@@ -661,11 +676,12 @@ export class GLTFShadingModel extends ShadingModel {
 				let wi = select( normalize( surf.normalInvBasis * worldWi ), - wo, all( worldWi == - worldWo ) );
 
 				let isTransmission = wi.z < 0.0;
-				let matchedIor = ${ isMatchedIorFunc }( surf.eta );
-				let isStraightThrough = matchedIor && all( wi == - wo );
-				if ( isTransmission && matchedIor && ! isStraightThrough ) {
+				let isDeltaTransmission = isTransmission && ${ isMatchedIorFunc }( surf.eta );
+				if ( isDeltaTransmission && surf.scatter == 0.0 ) {
 
-					// with no IOR boundary only the unbent ray passes through
+					// Delta transmission has no finite solid-angle BSDF or PDF. It is handled
+					// explicitly by bsdfSample, matching PBRT-v4's eta == 1 path. Only the scatter
+					// lobe transmits in other directions.
 					return result;
 
 				}
@@ -741,7 +757,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
 					// transmission
-					if ( weights.transmission > 0.0 ) {
+					if ( weights.transmission > 0.0 && ! isDeltaTransmission ) {
 
 						// anisotropic roughness along tangent, bitangent
 						let alphaB = surf.roughness * surf.roughness;
@@ -780,14 +796,20 @@ export class GLTFShadingModel extends ShadingModel {
 				// diffuse
 				if ( weights.diffuse > 0.0 ) {
 
-					result.pdf += weights.diffuse * ( 1.0 - surf.diffuseTransmission ) * ${ eonPDFFunc }( wo, wi, surf.diffuseRoughness );
-
-					${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
-						// the transmitted share samples the cosine lobe on the other side
-						result.pdf += weights.diffuse * surf.diffuseTransmission * max( - wi.z, 0.0 ) / PI;
-					` }
+					result.pdf += weights.diffuse * ${ eonPDFFunc }( wo, wi, surf.diffuseRoughness );
 
 				}
+
+				${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
+					// scatter
+					if ( weights.scatter > 0.0 ) {
+
+						// each side samples its share of a cosine lobe
+						let share = select( 1.0 - surf.scatterForward, surf.scatterForward, isTransmission );
+						result.pdf += weights.scatter * share * abs( wi.z ) / PI;
+
+					}
+				` }
 
 				//
 
