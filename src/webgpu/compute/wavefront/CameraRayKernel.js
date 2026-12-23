@@ -70,32 +70,31 @@ export class CameraRayKernel extends ComputeKernel {
 
 				}
 
-				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
-				let input = ${ params.rayDataStorage }[ index ];
-				if ( fillSlots == 0u && input.hit.objectIndex >= 0 ) {
-
-					return;
-
-				}
-
-				// pop from the front of the queue, then the back, until a pixel takes a sample
-				let frontCount = atomicLoad( &${ params.pixelQueue }.frontCount );
-				let backCount = atomicLoad( &${ params.pixelQueue }.backCount );
-
 				var pixelIndex = 0u;
 				var indexUV = vec2u( 0u );
 				var samples = 0u;
 				var ray: ${ rayStruct };
 				var hasPixel = false;
-				let attempts = select( ${ PIXEL_QUEUE_POP_ATTEMPTS }u, 1u, fillSlots != 0u );
-				for ( var attempt = 0u; attempt < attempts; attempt ++ ) {
+				if ( fillSlots != 0u ) {
 
-					if ( fillSlots != 0u ) {
+					// the first pass after a reset, so the pixel has no samples yet
+					indexUV = vec2u( index % targetDimensions.x, index / targetDimensions.x );
+					pixelIndex = ( indexUV.x << 16 ) | indexUV.y;
 
-						indexUV = vec2u( index % targetDimensions.x, index / targetDimensions.x );
-						pixelIndex = ( indexUV.x << 16 ) | indexUV.y;
+					${ rngInit }( globalSeed, indexUV, samples, 0 );
+					hasPixel = ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray );
 
-					} else {
+				} else if ( rayDataStorage[ index ].hit.objectIndex >= 0 ) {
+
+					// the slot's path hasn't ended
+					return;
+
+				} else {
+
+					// pop from the front of the queue, then the back, until a pixel takes a sample
+					let frontCount = atomicLoad( &${ params.pixelQueue }.frontCount );
+					let backCount = atomicLoad( &${ params.pixelQueue }.backCount );
+					for ( var attempt = 0u; attempt < ${ PIXEL_QUEUE_POP_ATTEMPTS }u; attempt ++ ) {
 
 						var queueIndex = atomicAdd( &${ params.pixelQueue }.frontCursor, 1u );
 						if ( queueIndex >= frontCount ) {
@@ -114,33 +113,33 @@ export class CameraRayKernel extends ComputeKernel {
 						pixelIndex = ${ params.pixelQueue }.pixels[ queueIndex ];
 						indexUV = vec2u( pixelIndex >> 16, pixelIndex & 0xFFFF );
 
-					}
+						// skip the pixel if it has hit the sample limit
+						let combinedField = textureLoad( ${ params.sampleCountTarget }, indexUV ).r;
+						samples = ( ${ SAMPLE_COUNT_MASK }u & combinedField );
+						if ( maxSamples != 0u && samples >= maxSamples ) {
 
-					// skip the pixel if it has hit the sample limit
-					let combinedField = textureLoad( ${ params.sampleCountTarget }, indexUV ).r;
-					samples = ( ${ SAMPLE_COUNT_MASK }u & combinedField );
-					if ( maxSamples != 0u && samples >= maxSamples ) {
+							continue;
 
-						continue;
+						}
 
-					}
+						${ rngInit }( globalSeed, indexUV, samples, 0 );
 
-					${ rngInit }( globalSeed, indexUV, samples, 0 );
+						if ( ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray ) ) {
 
-					if ( ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray ) ) {
+							hasPixel = true;
+							break;
 
-						hasPixel = true;
-						break;
+						}
 
-					}
+						// the camera declined the pixel. With a sample cap the pixel counts as finished, since it
+						// will never take a sample
+						// TODO: mark declined pixels with their own flag rather than a fake sample count, and let the
+						// camera say whether a pixel is declined for good or only for this sample
+						if ( maxSamples != 0u ) {
 
-					// the camera declined the pixel. With a sample cap the pixel counts as finished, since it
-					// will never take a sample
-					// TODO: mark declined pixels with their own flag rather than a fake sample count, and let the
-					// camera say whether a pixel is declined for good or only for this sample
-					if ( maxSamples != 0u ) {
+							textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ( combinedField & ~${ SAMPLE_COUNT_MASK }u ) | maxSamples ) );
 
-						textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ( combinedField & ~${ SAMPLE_COUNT_MASK }u ) | maxSamples ) );
+						}
 
 					}
 
