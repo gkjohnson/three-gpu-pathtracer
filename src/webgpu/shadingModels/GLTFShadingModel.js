@@ -174,6 +174,9 @@ export class GLTFShadingModel extends ShadingModel {
 				var result = vec3f( 0.0 );
 				var attenuation = vec3f( 1.0 );
 
+				// the share of the transmission that isn't scattered
+				let glass = surf.transmission * ( 1.0 - surf.scatter );
+
 				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
 					// clearcoat
 					if ( surf.clearcoat > 0.0 ) {
@@ -226,7 +229,7 @@ export class GLTFShadingModel extends ShadingModel {
 				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
 					// transmission
 					// handles specular reflection and transmission
-					if ( surf.transmission > 0.0 ) {
+					if ( glass > 0.0 ) {
 
 						let matchedIor = ${ isMatchedIorFunc }( surf.eta );
 
@@ -295,7 +298,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 							// a volume is entered and exited, so each crossing takes the square root of the color, as in Cycles
 							let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
-							result += attenuation * ( 1.0 - surf.metalness ) * surf.transmission * refraction * transmissionTint;
+							result += attenuation * ( 1.0 - surf.metalness ) * glass * refraction * transmissionTint;
 
 						} else {
 
@@ -306,7 +309,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 							let reflection = dielectricSpecular * fresnel.reflectance;
 
-							result += attenuation * ( 1.0 - surf.metalness ) * surf.transmission * reflection;
+							result += attenuation * ( 1.0 - surf.metalness ) * glass * reflection;
 
 						}
 
@@ -376,7 +379,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 					if ( NdotL > 0.0 ) {
 
-						result += attenuation * mix( ( 1.0 - surf.transmission ) * dielectric, metallic, surf.metalness );
+						result += attenuation * mix( ( 1.0 - glass ) * dielectric, metallic, surf.metalness );
 
 					}
 
@@ -387,11 +390,11 @@ export class GLTFShadingModel extends ShadingModel {
 				// diffuse
 				if ( NdotL > 0.0 ) {
 
-					// the dielectric base mixes diffuse with transmission and scatter - the transmissive half
-					// is carried by the glass lobe above and the scattered light by the lobe below
+					// the dielectric base mixes diffuse with transmission - the transmissive half
+					// is carried by the glass lobe above and the scatter lobe below
 					let diffuseVdotH = sqrt( saturate( 0.5 * ( 1.0 + dot( ctx.V, ctx.L ) ) ) );
 					let reflection = ${ this.diffuseBrdf }( NdotV, NdotL, diffuseVdotH, surf );
-					let diffuse = ( 1.0 - surf.transmission - surf.scatter ) * reflection;
+					let diffuse = ( 1.0 - surf.transmission ) * reflection;
 
 					result += attenuation * diffuse;
 
@@ -403,7 +406,7 @@ export class GLTFShadingModel extends ShadingModel {
 					if ( surf.scatter > 0.0 ) {
 
 						let share = select( 1.0 - surf.scatterForward, surf.scatterForward, NdotL < 0.0 );
-						result += attenuation * surf.scatter * share * surf.scatterColor / PI;
+						result += attenuation * surf.transmission * surf.scatter * share * surf.scatterColor / PI;
 
 					}
 				` }

@@ -45,17 +45,20 @@ export const getLobeWeightsFunc = wgslTagFn/* wgsl */`
 			remaining -= weights.clearcoat;
 		` }
 
-		// this specular lobe only handles the opaque portion of the specular
+		// this specular lobe covers everything but the glass, which has its own reflection
+		let glass = surf.transmission * ( 1.0 - surf.scatter );
 		let fEstimate = ${ disneyFresnelFunc }( wo, wi, wh, surf.f0, surf.eta, surf.metalness );
-		weights.specular = remaining * ( surf.metalness + ( 1.0 - surf.metalness ) * ( 1.0 - surf.transmission ) * fEstimate );
+		weights.specular = remaining * ( surf.metalness + ( 1.0 - surf.metalness ) * ( 1.0 - glass ) * fEstimate );
 		remaining -= weights.specular;
 
-		// the transmission lobe covers both the reflected and refracted halves of the transmissive portion
-		weights.transmission = remaining * surf.transmission;
-		weights.scatter = remaining * surf.scatter;
-		remaining -= weights.transmission + weights.scatter;
+		weights.diffuse = remaining * ( 1.0 - surf.transmission );
+		remaining -= weights.diffuse;
 
-		weights.diffuse = remaining;
+		weights.scatter = remaining * surf.scatter;
+		remaining -= weights.scatter;
+
+		// the transmission lobe covers both the reflected and refracted halves of the glass
+		weights.transmission = remaining;
 
 		return weights;
 
