@@ -24,7 +24,7 @@ import {
 	SCATTER_GLOSSY,
 	SCATTER_TRANSMISSION,
 } from '../nodes/structs.wgsl.js';
-import { rand1, rand2, RNG_INDEX_SCATTER_DIRECTION, RNG_INDEX_SCATTER_TYPE } from '../nodes/random.wgsl.js';
+import { rand2, RNG_INDEX_SCATTER_DIRECTION, RNG_INDEX_SCATTER_TYPE } from '../nodes/random.wgsl.js';
 import { ifFeature } from '../nodes/features.js';
 import { TurquinTexture } from '../TurquinTexture.js';
 import { MaterialGraphs } from '../materialGraphs/MaterialGraphs.js';
@@ -442,8 +442,10 @@ export class GLTFShadingModel extends ShadingModel {
 				let cdfScatter = cdfTransmission + weights.scatter;
 				let cdfTotal = cdfScatter + weights.diffuse;
 
-				// random samples for lobes
-				let lobeSample = ${ rand1 }( ${ RNG_INDEX_SCATTER_TYPE } ) * cdfTotal;
+				// random samples for picking the lobe, the side the scatter lobe leaves from, and the direction
+				let typeUV = ${ rand2 }( ${ RNG_INDEX_SCATTER_TYPE } );
+				let lobeSample = typeUV.x * cdfTotal;
+				let sideSample = typeUV.y;
 				let directionUV = ${ rand2 }( ${ RNG_INDEX_SCATTER_DIRECTION } );
 
 				// output
@@ -583,8 +585,7 @@ export class GLTFShadingModel extends ShadingModel {
 						// scatter
 						// a cosine weighted direction on either side of the surface. The forward half is a transmission
 						// bounce, as in Cycles
-						let scatterSample = ( lobeSample - cdfTransmission ) / ( cdfScatter - cdfTransmission );
-						let doForward = scatterSample < surf.scatterForward;
+						let doForward = sideSample < surf.scatterForward;
 						wi = ${ diffuseDirectionFunc }( wo, directionUV );
 						if ( doForward ) {
 
