@@ -3,9 +3,6 @@ import { Color, NoColorSpace, SRGBColorSpace, Source } from 'three/webgpu';
 // GLTFLoader plugins for material extensions it doesn't read yet. The fields are set after the scene is built, since
 // GLTFLoader drops fields a material class doesn't define
 
-// forward only scattering, as the scatter extension converts diffuse transmission
-const FORWARD_SCATTER_ANISOTROPY = 0.999;
-
 // the proposed "KHR_materials_scatter"
 export class GLTFMaterialsScatterExtension {
 
@@ -63,7 +60,7 @@ export class GLTFMaterialsDiffuseTransmissionExtension {
 
 			material.transmission = transmission;
 			material.scatterStrength = transmission > 0 ? ( 1 - glass ) * diffuseTransmission / transmission : 0;
-			material.scatterAnisotropy = FORWARD_SCATTER_ANISOTROPY;
+			material.scatterAnisotropy = 1.0;
 			material.multiscatterColor = new Color().fromArray( extension.diffuseTransmissionColorFactor ?? [ 1, 1, 1 ] );
 
 			// the strength texture's alpha becomes the transmission texture's red, unless glass would need them combined

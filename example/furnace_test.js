@@ -20,9 +20,6 @@ const AXIS_PROPERTIES = [
 // every bounce limit, high enough that paths bouncing inside the spheres aren't cut short, which would darken them
 const BOUNCES = 64;
 
-// the anisotropy closest to scattering only forward or back, within "KHR_materials_scatter"'s open range
-const FORWARD_SCATTER_ANISOTROPY = 0.999;
-
 const _labelPosition = /* @__PURE__ */ new Vector3();
 const _labelDirection = /* @__PURE__ */ new Vector3();
 
@@ -323,13 +320,13 @@ function buildGrid() {
 			// the share of the transmission that scatters diffusely, forward through the surface
 			material.transmission = 1.0;
 			material.scatterStrength = val;
-			material.scatterAnisotropy = FORWARD_SCATTER_ANISOTROPY;
+			material.scatterAnisotropy = 1.0;
 
 		} else if ( field === 'thin wall scatter anisotropy' ) {
 
 			// fully scattering transmission, from back scattering only to forward scattering only
 			material.transmission = 1.0;
-			material.scatterAnisotropy = ( val * 2.0 - 1.0 ) * FORWARD_SCATTER_ANISOTROPY;
+			material.scatterAnisotropy = val * 2.0 - 1.0;
 			material.scatterStrength = 1.0;
 
 		} else if ( field === 'subsurface' ) {
