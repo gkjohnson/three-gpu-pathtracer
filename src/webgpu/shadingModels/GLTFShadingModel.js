@@ -156,31 +156,6 @@ export class GLTFShadingModel extends ShadingModel {
 		} );
 
 		const surfaceRecordStruct = structs.surfaceRecord;
-
-		// the multiscatter compensation of the clearcoat's specular, as for the dielectric layer
-		const clearcoatBoostFunc = wgslTagFn/* wgsl */`
-
-			fn clearcoatBoost( NdotV: f32, roughness: f32 ) -> f32 {
-
-				let energySS = max( ${ this.turquinTexture.sampleConductorFn }( NdotV, roughness ), 1e-5 );
-				return 1.0 + ${ iorToF0Func }( 1.5 ) * ( 1.0 - energySS ) / energySS;
-
-			}
-
-		`;
-
-		// the share of light the clearcoat passes to the layers beneath it, less the specular energy it reflects
-		const clearcoatAttenuationFunc = wgslTagFn/* wgsl */`
-
-			fn clearcoatAttenuation( NdotV: f32, surf: ${ surfaceRecordStruct } ) -> f32 {
-
-				let fresnelEnergySS = ${ this.turquinTexture.sampleDielectricFn }( NdotV, surf.clearcoatRoughness, 1.5 );
-				return 1.0 - surf.clearcoat * fresnelEnergySS * ${ clearcoatBoostFunc }( NdotV, surf.clearcoatRoughness );
-
-			}
-
-		`;
-
 		const bsdfEvalFunc = wgslTagFn/* wgsl */`
 
 			// The material is organized as one scoped block per lobe in cascade order - clearcoat,
@@ -195,8 +170,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 				// Each lobe contributes into "result" within its own scope, evaluated in cascade.
 				// "attenuation" carries the fraction of energy each layer passes through to
-				// the layers beneath it, for light reflected and transmitted alike. Every lobe guards
-				// its own hemisphere.
+				// the layers beneath it, reflected and transmitted light alike. Every lobe guards its own hemisphere.
 				var result = vec3f( 0.0 );
 				var attenuation = vec3f( 1.0 );
 
@@ -207,19 +181,29 @@ export class GLTFShadingModel extends ShadingModel {
 						// the clearcoat evaluates in its own frame
 						let toClearcoatMat = surf.clearcoatInvBasis * surf.normalBasis;
 						let Vc = normalize( toClearcoatMat * ctx.V );
+						let Lc = normalize( toClearcoatMat * ctx.L );
+						let Hc = normalize( toClearcoatMat * ctx.H );
+						let NdotVc = Vc.z;
+
+						let clearcoatAlpha = surf.clearcoatRoughness * surf.clearcoatRoughness;
+
+						// reuse the same pattern for energy conservation used in the dielectric layer
+						let clearcoatEnergySS = max( ${ this.turquinTexture.sampleConductorFn }( NdotVc, surf.clearcoatRoughness ), 1e-5 );
+						let clearcoatBoost = 1.0 + ${ iorToF0Func }( 1.5 ) * ( 1.0 - clearcoatEnergySS ) / clearcoatEnergySS;
+
+						let clearcoatSpecular = ${ this.specularBrdf }( Vc, Lc, Hc, vec2( clearcoatAlpha ) ) * clearcoatBoost;
+						let clearcoatFresnel = ${ schlickFresnelFunc }( abs( dot( Vc, Hc ) ), ${ iorToF0Func }( 1.5 ) );
+
+						// retrieve specular energy reflected by this layer
+						let clearcoatFresnelEnergySS = ${ this.turquinTexture.sampleDielectricFn }( NdotVc, surf.clearcoatRoughness, 1.5 ) * clearcoatBoost;
+
 						if ( NdotL > 0.0 ) {
 
-							let Lc = normalize( toClearcoatMat * ctx.L );
-							let Hc = normalize( toClearcoatMat * ctx.H );
-							let clearcoatAlpha = surf.clearcoatRoughness * surf.clearcoatRoughness;
-							let boost = ${ clearcoatBoostFunc }( Vc.z, surf.clearcoatRoughness );
-							let clearcoatSpecular = ${ this.specularBrdf }( Vc, Lc, Hc, vec2( clearcoatAlpha ) ) * boost;
-							let clearcoatFresnel = ${ schlickFresnelFunc }( abs( dot( Vc, Hc ) ), ${ iorToF0Func }( 1.5 ) );
 							result += surf.clearcoat * clearcoatFresnel * clearcoatSpecular;
 
 						}
 
-						attenuation *= ${ clearcoatAttenuationFunc }( Vc.z, surf );
+						attenuation *= 1.0 - surf.clearcoat * clearcoatFresnelEnergySS;
 
 					}
 				` }
@@ -342,13 +326,16 @@ export class GLTFShadingModel extends ShadingModel {
 					// of their projected alpha over the view azimuth, which is the base roughness when isotropic
 					let compensationRoughness = sqrt( sqrt( 0.5 * dot( alpha, alpha ) ) );
 					let energySS = max( ${ this.turquinTexture.sampleConductorFn }( NdotV, compensationRoughness ), 1e-5 );
+					let specular = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.H, alpha );
 
 					// metallic with the multiscatter comp
 					let metallicBoost = 1.0 + surf.color * ( 1.0 - energySS ) / energySS;
+					let metallicSpecular = specular * metallicBoost;
 					var metallicReflectance = ${ this.conductorFresnel }( ctx.VdotH, surf.color, vec3f( 1.0 ) );
 
 					// dielectric with the multiscatter comp
 					let dielectricBoost = 1.0 + surf.f0 * ( 1.0 - energySS ) / energySS;
+					let dielectricSpecular = specular * dielectricBoost;
 
 					// KHR_materials_specular: fold the specular color and intensity into the dielectric f0.
 					// Schlick is used on both hit sides, matching Cycles - the opaque specular carries no
@@ -377,6 +364,9 @@ export class GLTFShadingModel extends ShadingModel {
 						}
 					` }
 
+					let metallic = metallicSpecular * metallicReflectance;
+					let dielectric = dielectricSpecular * dielectricReflectance;
+
 					// The energy the specular interface takes from the layers below, at the lobe's specular color
 					// and intensity. The table holds the albedo at the ior's f0, and the Schlick albedo is linear
 					// in f0, so the tinted albedo slides from it toward the conductor albedo at f0 = 1
@@ -386,9 +376,6 @@ export class GLTFShadingModel extends ShadingModel {
 
 					if ( NdotL > 0.0 ) {
 
-						let specular = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.H, alpha );
-						let metallic = specular * metallicBoost * metallicReflectance;
-						let dielectric = specular * dielectricBoost * dielectricReflectance;
 						result += attenuation * mix( ( 1.0 - surf.transmission ) * dielectric, metallic, surf.metalness );
 
 					}
@@ -466,13 +453,9 @@ export class GLTFShadingModel extends ShadingModel {
 				// the sampled lobe's kind, for the bounce limits
 				var scatterType = ${ SCATTER_GLOSSY }u;
 
-				// whether the sampled lobe sends light through the surface rather than reflecting it
-				var transmits = false;
-				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
-					var isDeltaTransmission = false;
-					var deltaTransmittance = vec3f( 1.0 );
-					var deltaProbability = 1.0;
-				` }
+				// TODO: see if we can clean up these flags so they're not necessary
+				var isTransmissionLobe = false;
+				var isDead = false;
 
 				// without clearcoat the lobe chain starts at the specular lobe, so the gated "else" chains onto its "if"
 				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
@@ -486,6 +469,17 @@ export class GLTFShadingModel extends ShadingModel {
 						wi = normalize( surf.normalInvBasis * surf.clearcoatBasis * wiCoat );
 						wh = normalize( surf.normalInvBasis * surf.clearcoatBasis * whCoat );
 
+						// reflected rays must leave above the geometry surface - flip rays that land
+						// below it due to the shading normal. Rays below the shading hemisphere are
+						// left as is since their loss is refunded by the energy compensation tables
+						let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
+						let geomDotDir = dot( wi, faceNormal );
+						if ( wi.z > 0.0 && geomDotDir < 0.0 ) {
+
+							wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
+
+						}
+
 					} else
 				` } if ( lobeSample <= cdfSpecular ) {
 
@@ -498,12 +492,25 @@ export class GLTFShadingModel extends ShadingModel {
 					wh = ${ ggxDirectionFunc }( wo, alpha, directionUV );
 					wi = - normalize( reflect( wo, wh ) );
 
+					// reflected rays must leave above the geometry surface - flip rays that land
+					// below it due to the shading normal. Rays below the shading hemisphere are
+					// left as is since their loss is refunded by the energy compensation tables
+					let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
+					let geomDotDir = dot( wi, faceNormal );
+					if ( wi.z > 0.0 && geomDotDir < 0.0 ) {
+
+						wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
+
+					}
+
 				} else
 				// without transmission the specular "else" chains onto the diffuse "if"
 				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
 					if ( lobeSample <= cdfTransmission ) {
 
 						// transmission
+						isTransmissionLobe = true;
+
 						// anisotropic roughness along tangent, bitangent
 						let alphaB = surf.roughness * surf.roughness;
 						let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
@@ -519,7 +526,6 @@ export class GLTFShadingModel extends ShadingModel {
 
 						let fresnelSample = ( lobeSample - cdfSpecular ) / ( cdfTransmission - cdfSpecular );
 						let doReflect = fresnelSample < fresnel.reflectProbability;
-						transmits = ! doReflect;
 						scatterType = select( ${ SCATTER_TRANSMISSION }u, ${ SCATTER_GLOSSY }u, doReflect );
 						if ( doReflect ) {
 
@@ -544,7 +550,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 							wi = refract( - wo, wh, surf.eta );
 
-							// "refract" returns zero on total internal reflection, so reflect instead, which is dropped below
+							// "refract" returns zero on total internal reflection, so reflect instead and let "isDead" drop it
 							if ( dot( wi, wi ) == 0.0 ) {
 
 								wi = - normalize( reflect( wo, wh ) );
@@ -552,6 +558,21 @@ export class GLTFShadingModel extends ShadingModel {
 							}
 
 						}
+
+						// reflected rays must leave above the geometry surface and transmitted rays below it - flip rays
+						// that land on the wrong side of it due to the shading normal, as the other lobes do
+						let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
+						let geomDotDir = dot( wi, faceNormal );
+						if ( ( wi.z > 0.0 ) != ( geomDotDir > 0.0 ) ) {
+
+							wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
+
+						}
+
+						// the facet choice must agree with the resulting hemisphere - reflection above,
+						// transmission below. Mismatched samples are dropped since their loss is
+						// refunded by the energy compensation tables
+						isDead = doReflect != ( wi.z > 0.0 );
 
 					} else
 				` }
@@ -563,10 +584,26 @@ export class GLTFShadingModel extends ShadingModel {
 						// a cosine weighted direction on either side of the surface. The forward half is a transmission
 						// bounce, as in Cycles
 						let scatterSample = ( lobeSample - cdfTransmission ) / ( cdfScatter - cdfTransmission );
-						transmits = scatterSample < surf.scatterForward;
-						scatterType = select( ${ SCATTER_DIFFUSE }u, ${ SCATTER_TRANSMISSION }u, transmits );
+						let doForward = scatterSample < surf.scatterForward;
 						wi = ${ diffuseDirectionFunc }( wo, directionUV );
-						wi.z = select( wi.z, - wi.z, transmits );
+						if ( doForward ) {
+
+							wi.z = - wi.z;
+							isTransmissionLobe = true;
+
+						}
+
+						scatterType = select( ${ SCATTER_DIFFUSE }u, ${ SCATTER_TRANSMISSION }u, doForward );
+
+						// reflected rays must leave above the geometry surface and transmitted rays below it - flip rays
+						// that land on the wrong side of it due to the shading normal, as the other lobes do
+						let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
+						let geomDotDir = dot( wi, faceNormal );
+						if ( ( wi.z > 0.0 ) != ( geomDotDir > 0.0 ) ) {
+
+							wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
+
+						}
 
 					} else
 				` } if ( lobeSample <= cdfTotal ) {
@@ -577,49 +614,29 @@ export class GLTFShadingModel extends ShadingModel {
 					wi = ${ eonDirectionFunc }( wo, surf.diffuseRoughness, directionUV );
 					wh = normalize( wi + wo );
 
-				}
+					// reflected rays must leave above the geometry surface - flip rays that land
+					// below it due to the shading normal. Rays below the shading hemisphere are
+					// left as is since their loss is refunded by the energy compensation tables
+					let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
+					let geomDotDir = dot( wi, faceNormal );
+					if ( wi.z > 0.0 && geomDotDir < 0.0 ) {
 
-				// reflected rays must leave above the geometry surface and transmitted rays below it - flip rays
-				// that land on the wrong side of it due to the shading normal
-				let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
-				let geomDotDir = dot( wi, faceNormal );
-				if ( ( wi.z > 0.0 ) != ( geomDotDir > 0.0 ) ) {
+						wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
 
-					wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
+					}
 
 				}
 
 				// the straight through ray stays exactly opposite the view, which is how it's identified
 				let worldWi = select( normalize( surf.normalBasis * wi ), - worldWo, all( wi == - wo ) );
 
-						// Cycles represents a singular event with a large matching BSDF and PDF. Their
-						// ratio preserves throughput while forward MIS correctly gives the event full weight.
-						var attenuation = 1.0;
-						${ ifFeature( 'CLEARCOAT' )/* wgsl */`
-							attenuation *= ${ clearcoatAttenuationFunc }( woClearcoat.z, surf );
-						` }
-						${ ifFeature( 'SHEEN' )/* wgsl */`
-							attenuation *= mix( 1.0, ${ sheenAlbedoScalingFunc }( wo, wi, surf ), surf.sheen );
-						` }
+				// evaluate the shared eval / pdf function for the sampled direction so the sample
+				// and light-sampling paths can never disagree on color or pdf
+				result = ${ fns.bsdfEvalPdf }( hit, surf, worldWo, worldWi );
 
-						let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
-						result.color = attenuation * ( 1.0 - surf.metalness ) * surf.transmission * transmissionTint *
-							deltaTransmittance * ${ SINGULAR_EVENT_SCALE };
-						result.direction = worldWi;
-						result.pdf = weights.transmission * deltaProbability * ${ SINGULAR_EVENT_SCALE };
-
-					} else
-				` } {
-
-					// evaluate the shared eval / pdf function for the sampled direction so the sample
-					// and light-sampling paths can never disagree on color or pdf
-					result = ${ fns.bsdfEvalPdf }( hit, surf, worldWo, worldWi );
-
-				}
-
-				// samples that land on the wrong side of the shading hemisphere for their lobe carry no
-				// energy - their loss is refunded by the compensation tables
-				let invalid = transmits == ( wi.z > 0.0 );
+				// mismatched glass facets and reflection lobe samples that land below the
+				// hemisphere carry no energy - their loss is refunded by the compensation tables
+				let invalid = isDead || ( ! isTransmissionLobe && wi.z <= 0.0 );
 				result.color *= select( 1.0, 0.0, invalid );
 				result.scatterType = scatterType;
 
@@ -645,12 +662,13 @@ export class GLTFShadingModel extends ShadingModel {
 				let wi = select( normalize( surf.normalInvBasis * worldWi ), - wo, all( worldWi == - worldWo ) );
 
 				let isTransmission = wi.z < 0.0;
-				let isDeltaTransmission = isTransmission && ${ isMatchedIorFunc }( surf.eta );
-				if ( isDeltaTransmission && surf.scatter == 0.0 ) {
+				let matchedIor = ${ isMatchedIorFunc }( surf.eta );
+				let isStraightThrough = matchedIor && all( wi == - wo );
+				let isGlassBlocked = isTransmission && matchedIor && ! isStraightThrough;
+				if ( isGlassBlocked && surf.scatter == 0.0 ) {
 
-					// Delta transmission has no finite solid-angle BSDF or PDF. It is handled
-					// explicitly by bsdfSample, matching PBRT-v4's eta == 1 path. Only the scatter
-					// lobe transmits in other directions.
+					// with no IOR boundary only the unbent ray passes through the glass. The scatter
+					// lobe transmits in every direction
 					return result;
 
 				}
@@ -726,7 +744,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
 					// transmission
-					if ( weights.transmission > 0.0 && ! isDeltaTransmission ) {
+					if ( weights.transmission > 0.0 && ! isGlassBlocked ) {
 
 						// anisotropic roughness along tangent, bitangent
 						let alphaB = surf.roughness * surf.roughness;

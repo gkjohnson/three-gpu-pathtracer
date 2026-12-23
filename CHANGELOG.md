@@ -29,7 +29,6 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: NaN pixels where a ray crosses an area light from a point no light or environment reaches, as with "environmentIntensity" at 0.
 - WebGPUPathTracer: Packing textures used by node material graphs could add duplicate atlas entries on every sample.
 - WebGPUPathTracer: The megakernel taking one sample per frame when the low resolution preview renders at full size.
-- WebGPUPathTracer: Glass with clearcoat or sheen adding energy, since the layers did not dim the light transmitted through them.
 - WebGPUPathTracer: "useMegakernel" resetting the bounce limits.
 
 ## [0.0.31] - 2026.12.10
