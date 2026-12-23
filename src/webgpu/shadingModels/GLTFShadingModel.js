@@ -264,10 +264,10 @@ export class GLTFShadingModel extends ShadingModel {
 
 								// With no IOR boundary only the unbent ray passes through. Cycles represents a singular
 								// event with a large matching BSDF and PDF. Their ratio preserves throughput while
-								// forward MIS correctly gives the event full weight.
+								// forward MIS correctly gives the event full weight. The cosine cancels the caller's.
 								if ( all( ctx.L == - ctx.V ) ) {
 
-									refraction = fresnel.transmittance * ${ SINGULAR_EVENT_SCALE };
+									refraction = fresnel.transmittance * ${ SINGULAR_EVENT_SCALE } / abs( NdotL );
 
 								}
 
@@ -439,10 +439,6 @@ export class GLTFShadingModel extends ShadingModel {
 				// TODO: see if we can clean up these flags so they're not necessary
 				var isTransmissionLobe = false;
 				var isDead = false;
-				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
-					var isDeltaTransmission = false;
-					var deltaProbability = 1.0;
-				` }
 
 				// without clearcoat the lobe chain starts at the specular lobe, so the gated "else" chains onto its "if"
 				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
@@ -523,8 +519,6 @@ export class GLTFShadingModel extends ShadingModel {
 							// With no IOR boundary, rough transmission collapses to straight-through
 							// delta transmission independent of the sampled microfacet.
 							wi = - wo;
-							isDeltaTransmission = true;
-							deltaProbability = 1.0 - fresnel.reflectProbability;
 
 						} else if ( surf.thinWall ) {
 
@@ -585,29 +579,12 @@ export class GLTFShadingModel extends ShadingModel {
 
 				}
 
-				let worldWi = normalize( surf.normalBasis * wi );
-				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
-					if ( isDeltaTransmission ) {
+				// the straight through ray stays exactly opposite the view, which is how it's identified
+				let worldWi = select( normalize( surf.normalBasis * wi ), - worldWo, all( wi == - wo ) );
 
-						// "wh" is the facet the fresnel was sampled with
-						var ctx: ${ bxdfContextStruct };
-						ctx.V = wo;
-						ctx.L = wi;
-						ctx.H = wh;
-						ctx.VdotH = saturate( dot( wo, wh ) );
-
-						result.color = ${ bsdfEvalFunc }( ctx, surf );
-						result.direction = worldWi;
-						result.pdf = weights.transmission * deltaProbability * ${ SINGULAR_EVENT_SCALE };
-
-					} else
-				` } {
-
-					// evaluate the shared eval / pdf function for the sampled direction so the sample
-					// and light-sampling paths can never disagree on color or pdf
-					result = ${ fns.bsdfEvalPdf }( hit, surf, worldWo, worldWi );
-
-				}
+				// evaluate the shared eval / pdf function for the sampled direction so the sample
+				// and light-sampling paths can never disagree on color or pdf
+				result = ${ fns.bsdfEvalPdf }( hit, surf, worldWo, worldWi );
 
 				// mismatched glass facets and reflection lobe samples that land below the
 				// hemisphere carry no energy - their loss is refunded by the compensation tables
@@ -634,13 +611,14 @@ export class GLTFShadingModel extends ShadingModel {
 				result.pdf = 0.0;
 
 				let wo = normalize( surf.normalInvBasis * worldWo );
-				let wi = normalize( surf.normalInvBasis * worldWi );
+				let wi = select( normalize( surf.normalInvBasis * worldWi ), - wo, all( worldWi == - worldWo ) );
 
 				let isTransmission = wi.z < 0.0;
-				if ( isTransmission && ${ isMatchedIorFunc }( surf.eta ) ) {
+				let matchedIor = ${ isMatchedIorFunc }( surf.eta );
+				let isStraightThrough = matchedIor && all( wi == - wo );
+				if ( isTransmission && matchedIor && ! isStraightThrough ) {
 
-					// Delta transmission has no finite solid-angle BSDF or PDF. It is handled
-					// explicitly by bsdfSample, matching PBRT-v4's eta == 1 path.
+					// with no IOR boundary only the unbent ray passes through
 					return result;
 
 				}
@@ -652,6 +630,10 @@ export class GLTFShadingModel extends ShadingModel {
 				if ( ! isTransmission ) {
 
 					wh = normalize( wo + wi );
+
+				} else if ( isStraightThrough ) {
+
+					wh = vec3f( 0.0, 0.0, 1.0 );
 
 				} else ${ ifFeature( 'TRANSMISSION' )/* wgsl */`
 					if ( surf.thinWall ) {
@@ -727,6 +709,11 @@ export class GLTFShadingModel extends ShadingModel {
 						if ( wi.z > 0.0 ) {
 
 							result.pdf += weights.transmission * fresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
+
+						} else if ( isStraightThrough ) {
+
+							// the large value matching the singular BSDF
+							result.pdf += weights.transmission * ( 1.0 - fresnel.reflectProbability ) * ${ SINGULAR_EVENT_SCALE };
 
 						} else if ( surf.thinWall ) {
 
