@@ -1,11 +1,8 @@
-import { float, wgslFn } from 'three/tsl';
+import { wgslFn } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { constants, lobeWeightsStruct } from './structs.wgsl.js';
 import { disneyFresnelFunc, iorToF0Func, schlickFresnelFunc } from './utils.wgsl.js';
 import { ifFeature } from './features.js';
-
-// the smallest share of the base below the transmission lobe that the scatter share is divided by
-const BASE_SHARE_EPSILON = /* @__PURE__ */ float( 1e-7 );
 
 /*
 wi     : incident vector or light vector (pointing toward the light)
@@ -54,11 +51,12 @@ export const getLobeWeightsFunc = wgslTagFn/* wgsl */`
 		remaining -= weights.specular;
 
 		// the transmission lobe covers both the reflected and refracted halves of the transmissive portion
-		weights.transmission = remaining * surf.transmission;
+		let base = remaining;
+		weights.transmission = base * surf.transmission;
 		remaining -= weights.transmission;
 
 		${ ifFeature( 'THIN_SCATTER' )/* wgsl */`
-			weights.scatter = remaining * saturate( surf.scatter / max( 1.0 - surf.transmission, ${ BASE_SHARE_EPSILON } ) );
+			weights.scatter = base * surf.scatter;
 			remaining -= weights.scatter;
 		` }
 
