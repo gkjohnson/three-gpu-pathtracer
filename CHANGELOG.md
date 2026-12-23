@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: Packing textures used by node material graphs could add duplicate atlas entries on every sample.
 - WebGPUPathTracer: The megakernel taking one sample per frame when the low resolution preview renders at full size.
 - WebGPUPathTracer: "useMegakernel" resetting the bounce limits.
+- WebGPUPathTracer: The megakernel's low resolution preview fading out before every tile has rendered, leaving empty tiles after a reset.
 
 ## [0.0.31] - 2026.12.10
 ### Changed

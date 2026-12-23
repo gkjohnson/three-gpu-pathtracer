@@ -16,6 +16,9 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 		this.kernel.context.clampDirect = this.clampDirect;
 		this.kernel.context.clampIndirect = this.clampIndirect;
 
+		// whether every tile has rendered at least once
+		this._tilesRendered = false;
+
 	}
 
 	setBVHData( bvhData ) {
@@ -97,6 +100,19 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 	}
 
+	async _measureSampleCounts() {
+
+		// the counts only cover the tiles rendered so far, so report none until all of them have
+		if ( ! this._tilesRendered ) {
+
+			return { min: 0, max: 0, avg: 0, finished: 0, unfinishedPixels: Infinity };
+
+		}
+
+		return super._measureSampleCounts();
+
+	}
+
 	*createRenderTask() {
 
 		const {
@@ -134,6 +150,7 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 		// Number of tile cycles that have finished, ie. the sample count every pixel has reached
 		let completedSamples = 0;
+		this._tilesRendered = false;
 
 		// the dispatches of the current update and the pixels they cover
 		let updateDispatches = 0;
@@ -208,6 +225,7 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 			}
 
 			completedSamples ++;
+			this._tilesRendered = true;
 
 		}
 
