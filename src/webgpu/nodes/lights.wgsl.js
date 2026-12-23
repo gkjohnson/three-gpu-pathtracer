@@ -1,7 +1,8 @@
 import { wgslFn } from 'three/tsl';
 import { rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { constants, lightStruct, lightRecordStruct } from './structs.wgsl.js';
-import { offsetRayOriginFunc } from './utils.wgsl.js';
+import { offsetRayOriginFunc, clampPathContributionFunc } from './utils.wgsl.js';
+import { misHeuristicFn } from './sampling.wgsl.js';
 
 // Light type tags matching LightsInfoUniformStruct's packing. The environment is treated as an
 // additional light kind so env + analytic lights share one NEE path.
@@ -79,6 +80,34 @@ export const isMISWeightLightFn = wgslFn( /* wgsl */ `
 	}
 
 ` );
+
+// A light sample evaluated at its vertex, before its shadow ray is traced: the light it brings in rgb, and its MIS
+// weight in alpha. Lights bsdf rays also find are MIS weighted, while punctual lights, and lights past the bounce limit,
+// take full weight. "bounce" is the shadow ray's depth, one past its vertex. See "applyLightShadowFn" for the rest
+export const getUnshadowedLightFn = wgslTagFn/* wgsl */`
+	fn getUnshadowedLight(
+		lightPdf: f32, lightEmission: vec3f, isMISWeightLight: bool, evalColor: vec3f, evalPdf: f32,
+		throughput: vec3f, bounce: u32, maxBounces: u32,
+	) -> vec4f {
+
+		let isMISWeighted = isMISWeightLight && bounce < maxBounces;
+		let misWeight = select( 1.0, ${ misHeuristicFn }( lightPdf, evalPdf ), isMISWeighted );
+		return vec4f( throughput * lightEmission * evalColor / lightPdf, misWeight );
+
+	}
+`;
+
+// The light a shadow ray lets through to its vertex, from "getUnshadowedLightFn"'s result: scaled by the
+// transmittance along the ray, and clamped at the ray's depth. Bsdf rays stopped by faces the shadow ray skipped can't
+// find the light, so their share of the MIS weight moves to the light sample
+export const applyLightShadowFn = wgslTagFn/* wgsl */`
+	fn applyLightShadow( light: vec4f, transmittance: vec3f, skippedOcclusion: f32, bounce: u32 ) -> vec3f {
+
+		let misWeight = mix( light.a, 1.0, skippedOcclusion );
+		return ${ clampPathContributionFunc }( light.rgb * transmittance * misWeight, bounce );
+
+	}
+`;
 
 export const getSpotAttenuationFn = wgslFn( /* wgsl */ `
 

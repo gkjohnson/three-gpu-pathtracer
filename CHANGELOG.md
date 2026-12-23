@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: Surfaces read only the material fields they use rather than copying the whole material, which renders slightly faster.
 - WebGPUPathTracer: The wavefront's first pass after a camera move starts its paths without the pixel queue.
 - WebGPUPathTracer: The wavefront no longer keeps CPU copies of its GPU buffers, which saves up to roughly 200 MB of memory.
+- WebGPUPathTracer: The wavefront tracer's path state takes 304 bytes a path rather than 352, so the same memory holds more paths in flight.
 
 ### Fixed
 - WebGPUPathTracer: Scenes with a FogVolumeNodeMaterial crashing.

@@ -3,6 +3,7 @@ import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { rayDataStruct, mediumQueueStruct } from './structs.js';
+import { FLAG_WALK_PENDING, hasFlagFn } from './pathState.wgsl.js';
 
 // Gathers the path slots walking a medium for SubsurfaceKernel's dispatch. Separate from MaterialKernel, which
 // is at its storage buffer limit.
@@ -32,7 +33,8 @@ export class QueueMediumWalksKernel extends ComputeKernel {
 
 				}
 
-				if ( rayDataStorage[ index ].walkPending != 0u && rayDataStorage[ index ].hit.objectIndex >= 0 ) {
+				let walkPending = ${ hasFlagFn }( rayDataStorage[ index ].flags, ${ FLAG_WALK_PENDING }u );
+				if ( walkPending && rayDataStorage[ index ].hit.objectIndex >= 0 ) {
 
 					let queueIndex = atomicAdd( &${ params.mediumQueue }.length, 1u );
 					${ params.mediumQueue }.slots[ queueIndex ] = index;

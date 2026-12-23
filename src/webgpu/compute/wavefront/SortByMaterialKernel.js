@@ -4,6 +4,7 @@ import { ComputeKernel } from '../ComputeKernel.js';
 import { contextProxy, wgslTagFn, wgslTagCode } from 'three-mesh-bvh/webgpu';
 import { rayDataStruct } from './structs.js';
 import { ifFeature } from '../../nodes/features.js';
+import { FLAG_WALK_PENDING, FLAG_FOG_SCATTER, hasFlagFn } from './pathState.wgsl.js';
 
 // Sorts the path slots by material graph so neighboring MaterialKernel threads run the same graph. A counting sort, as
 // in Cycles: "count" counts the slots per graph, "offsets" turns the counts into offsets on one thread, and "write"
@@ -55,7 +56,9 @@ export class SortByMaterialKernel extends ComputeKernel {
 			var key = 0u;
 			${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
 				let objectIndex = rayDataStorage[ index ].hit.objectIndex;
-				if ( objectIndex >= 0 && rayDataStorage[ index ].walkPending == 0u && rayDataStorage[ index ].fogScatter == 0u ) {
+				let flags = rayDataStorage[ index ].flags;
+				let isSurfaceHit = ! ${ hasFlagFn }( flags, ${ FLAG_WALK_PENDING }u ) && ! ${ hasFlagFn }( flags, ${ FLAG_FOG_SCATTER }u );
+				if ( objectIndex >= 0 && isSurfaceHit ) {
 
 					let materialIndex = ${ objectsStorage }[ u32( objectIndex ) ].materialIndex;
 					key = u32( ${ materialsStorage }[ materialIndex ].graphIndex + 1 );

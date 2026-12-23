@@ -5,6 +5,16 @@ import { contextProxy, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { rngInit, rngNextBounce } from '../../nodes/random.wgsl.js';
 import { walkMediumStepFn, MEDIUM_WALK_SURFACE, MEDIUM_WALK_TERMINATED } from '../../nodes/medium.wgsl.js';
 import { rayDataStruct, intersectionResultStruct, mediumQueueStruct } from './structs.js';
+import {
+	FLAG_WALK_PENDING,
+	FLAG_MEDIUM_SCATTERED,
+	FLAG_FULLY_TRANSMISSIVE,
+	setFlagFn,
+	getFogBouncesFn,
+	getSubsurfaceBouncesFn,
+	packMediumBounceCountsFn,
+	getRandomDepthFn,
+} from './pathState.wgsl.js';
 
 // Random walks through scattering media, as in Cycles' subsurface kernel but capped per pass. A walk that
 // reaches a surface hands its hit to LogicKernel like a traced ray, one that doesn't resumes next pass. The
@@ -47,12 +57,12 @@ export class SubsurfaceKernel extends ComputeKernel {
 				let medium = input.medium;
 
 				let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
-				${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth + input.subsurfaceBounces );
+				${ rngInit }( globalSeed, indexUV, input.sampleIndex, ${ getRandomDepthFn }( input.hit.bounce, input.bounceCounts, input.mediumBounceCounts ) );
 
 				var ray = Ray( input.origin, input.direction, 0.0 );
 				var hitResult: ${ raycastOutput };
 				var weight = input.scatterColor;
-				var subsurfaceBounces = input.subsurfaceBounces;
+				var subsurfaceBounces = ${ getSubsurfaceBouncesFn }( input.mediumBounceCounts );
 				var hasScattered = false;
 				var isFinished = false;
 				var isTerminated = false;
@@ -102,14 +112,18 @@ export class SubsurfaceKernel extends ComputeKernel {
 				rayDataStorage[ index ].scatterPdf = select( input.scatterPdf, 0.0, isTerminated );
 				rayDataStorage[ index ].origin = ray.origin;
 				rayDataStorage[ index ].direction = ray.direction;
-				rayDataStorage[ index ].subsurfaceBounces = subsurfaceBounces;
-				rayDataStorage[ index ].walkPending = select( 1u, 0u, isFinished || isTerminated );
+				let fogBounces = ${ getFogBouncesFn }( input.mediumBounceCounts );
+				rayDataStorage[ index ].mediumBounceCounts = ${ packMediumBounceCountsFn }( fogBounces, subsurfaceBounces );
+
+				var flags = ${ setFlagFn }( input.flags, ${ FLAG_WALK_PENDING }u, ! ( isFinished || isTerminated ) );
 				if ( hasScattered ) {
 
-					rayDataStorage[ index ].mediumScattered = 1u;
-					rayDataStorage[ index ].isFullyTransmissive = 0u;
+					flags = ${ setFlagFn }( flags, ${ FLAG_MEDIUM_SCATTERED }u, true );
+					flags = ${ setFlagFn }( flags, ${ FLAG_FULLY_TRANSMISSIVE }u, false );
 
 				}
+
+				rayDataStorage[ index ].flags = flags;
 
 			}
 		`;

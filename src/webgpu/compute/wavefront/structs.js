@@ -22,32 +22,30 @@ const rayDataMembers = {
 
 	origin: 'vec3f',
 
-	// whether every scatter so far has been transmissive, for the background modes
-	isFullyTransmissive: 'uint',
+	// the path's flags, one bit each. See "pathState.wgsl.js"
+	flags: 'uint',
 
 	direction: 'vec3f',
 	pixelIndex: 'uint',
 
+	// the light sampled at the staged hit: its direction and distance for MaterialKernel's shadow ray
 	lightDirection: 'vec3f',
-	lightPdf: 'float',
-
-	lightEmission: 'vec3f',
 	lightDist: 'float',
 
-	lightEvalColor: 'vec3f',
-	lightEvalPdf: 'float',
+	// the sampled light's emission and pdf, from LogicKernel. MaterialKernel replaces them with the light's unshadowed
+	// contribution and MIS weight, which LogicKernel applies once the shadow ray is traced. Zero when there's none
+	lightColor: 'vec3f',
+	lightWeight: 'float',
 
 	rayIntersectionIndex: 'int',
 	shadowRayIntersectionIndex: 'int',
-	lightType: 'int',
 
 	// the scatter pdf light hits are MIS weighted with, kept from the previous vertex through surfaces hidden from
 	// shadow rays
 	misPdf: 'float',
 
-	// alpha test pass throughs, counted separately from the bounce count, and how far along the ray they
-	// moved the start of its traversal. The ray keeps the origin it scattered from
-	alphaDepth: 'uint',
+	// how far along the ray alpha test pass throughs moved the start of its traversal. The ray keeps the origin it
+	// scattered from
 	rayStart: 'float',
 
 	// the camera segment's maximum trace distance, carried across alpha pass throughs
@@ -61,24 +59,12 @@ const rayDataMembers = {
 	auxAlbedo: 'uint',
 	auxNormal: 'uint',
 
-	// scatter events taken in subsurface walks, and in fog, each counted separately from the bounce count
-	subsurfaceBounces: 'uint',
-	fogBounces: 'uint',
-
-	// the diffuse, glossy and transmission bounces taken, 8 bits each, for their own limits. See "bounceCounts.wgsl.js"
+	// the diffuse, glossy, transmission and transparent bounces taken, 8 bits each. See "bounceCounts.wgsl.js"
 	bounceCounts: 'uint',
 
-	// whether SubsurfaceKernel walks the path's next segment, cleared once the walk reaches a surface or ends
-	walkPending: 'uint',
-
-	// whether the staged segment starts at a subsurface scatter event, where no light is sampled
-	mediumScattered: 'uint',
-
-	// whether the staged hit is a scatter event in fog at "origin" rather than a surface
-	fogScatter: 'uint',
-
-	// whether the camera ray passed a light, which stays opaque against a transparent background or matte surface
-	cameraHitLight: 'uint',
+	// the scatter events taken in fog and in subsurface walks, 16 bits each, apart from the bounces. See
+	// "pathState.wgsl.js"
+	mediumBounceCounts: 'uint',
 
 	// the scatter distance sampled for the queued segment in fog, which it's traced up to, or zero outside of fog
 	scatterDist: 'float',
