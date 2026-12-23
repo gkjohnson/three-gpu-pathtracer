@@ -442,7 +442,7 @@ export class GLTFShadingModel extends ShadingModel {
 				let cdfScatter = cdfTransmission + weights.scatter;
 				let cdfTotal = cdfScatter + weights.diffuse;
 
-				// random samples for picking the lobe, the side the scatter lobe leaves from, and the direction
+				// random samples for the lobe, the side of the surface a glass or scatter ray leaves from, and the direction
 				let typeUV = ${ rand2 }( ${ RNG_INDEX_SCATTER_TYPE } );
 				let lobeSample = typeUV.x * cdfTotal;
 				let sideSample = typeUV.y;
@@ -526,8 +526,7 @@ export class GLTFShadingModel extends ShadingModel {
 						let fresnelCosine = select( dot( wo, wh ), wo.z, surf.thinWall );
 						let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
 
-						let fresnelSample = ( lobeSample - cdfSpecular ) / ( cdfTransmission - cdfSpecular );
-						let doReflect = fresnelSample < fresnel.reflectProbability;
+						let doReflect = sideSample < fresnel.reflectProbability;
 						scatterType = select( ${ SCATTER_TRANSMISSION }u, ${ SCATTER_GLOSSY }u, doReflect );
 						if ( doReflect ) {
 
@@ -585,16 +584,15 @@ export class GLTFShadingModel extends ShadingModel {
 						// scatter
 						// a cosine weighted direction on either side of the surface. The forward half is a transmission
 						// bounce, as in Cycles
-						let doForward = sideSample < surf.scatterForward;
+						scatterType = ${ SCATTER_DIFFUSE }u;
 						wi = ${ diffuseDirectionFunc }( wo, directionUV );
-						if ( doForward ) {
+						if ( sideSample < surf.scatterForward ) {
 
 							wi.z = - wi.z;
 							isTransmissionLobe = true;
+							scatterType = ${ SCATTER_TRANSMISSION }u;
 
 						}
-
-						scatterType = select( ${ SCATTER_DIFFUSE }u, ${ SCATTER_TRANSMISSION }u, doForward );
 
 						// reflected rays must leave above the geometry surface and transmitted rays below it - flip rays
 						// that land on the wrong side of it due to the shading normal, as the other lobes do
@@ -665,14 +663,6 @@ export class GLTFShadingModel extends ShadingModel {
 				let isTransmission = wi.z < 0.0;
 				let matchedIor = ${ isMatchedIorFunc }( surf.eta );
 				let isStraightThrough = matchedIor && all( wi == - wo );
-				let isGlassBlocked = isTransmission && matchedIor && ! isStraightThrough;
-				if ( isGlassBlocked && surf.scatter == 0.0 ) {
-
-					// with no IOR boundary only the unbent ray passes through the glass. The scatter
-					// lobe transmits in every direction
-					return result;
-
-				}
 
 				// reconstruct the half vector bsdfSample would have used for this direction -
 				// reflections use the standard half vector while refractions use the generalized
@@ -745,7 +735,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
 					// transmission
-					if ( weights.transmission > 0.0 && ! isGlassBlocked ) {
+					if ( weights.transmission > 0.0 ) {
 
 						// anisotropic roughness along tangent, bitangent
 						let alphaB = surf.roughness * surf.roughness;
@@ -761,10 +751,15 @@ export class GLTFShadingModel extends ShadingModel {
 
 							result.pdf += weights.transmission * fresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
 
-						} else if ( isStraightThrough ) {
+						} else if ( matchedIor ) {
 
-							// the large value matching the singular BSDF
-							result.pdf += weights.transmission * ( 1.0 - fresnel.reflectProbability ) * ${ SINGULAR_EVENT_SCALE };
+							// with no IOR boundary only the unbent ray passes through, with the large value matching
+							// the singular BSDF
+							if ( isStraightThrough ) {
+
+								result.pdf += weights.transmission * ( 1.0 - fresnel.reflectProbability ) * ${ SINGULAR_EVENT_SCALE };
+
+							}
 
 						} else if ( surf.thinWall ) {
 
