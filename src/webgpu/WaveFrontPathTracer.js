@@ -1,4 +1,4 @@
-import { Vector2 } from 'three/webgpu';
+import { StorageBufferAttribute, Vector2 } from 'three/webgpu';
 import { LogicKernel } from './compute/wavefront/LogicKernel.js';
 import { MaterialKernel } from './compute/wavefront/MaterialKernel.js';
 import { SortByMaterialKernel } from './compute/wavefront/SortByMaterialKernel.js';
@@ -18,7 +18,7 @@ import {
 	RAY_QUEUE_HEADER, MEDIUM_QUEUE_HEADER, PIXEL_QUEUE_HEADER,
 } from './compute/wavefront/structs.js';
 import { PathTracerBackend } from './PathTracerBackend.js';
-import { GPUOnlyStorageBufferAttribute } from './GPUOnlyStorageBufferAttribute.js';
+import { ArrayProxy } from './ArrayProxy.js';
 import { FILTER_GLOSSY_DISABLED } from './nodes/material.wgsl.js';
 
 // set the buffers to the max possible size supported by default (128MB)
@@ -260,11 +260,11 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 	_updatePixelQueue( width, height ) {
 
 		const size = PIXEL_QUEUE_HEADER + Math.max( width * height, 1 );
-		const length = this.pixelQueue ? this.pixelQueue.count * this.pixelQueue.itemSize : 0;
+		const length = this.pixelQueue ? this.pixelQueue.array.length : 0;
 		if ( length < size || ( length !== size && ! this.lowResMode ) ) {
 
 			this.pixelQueue?.dispose();
-			this.pixelQueue = new GPUOnlyStorageBufferAttribute( new Uint32Array( size ), size );
+			this.pixelQueue = new StorageBufferAttribute( size, 1, ArrayProxy );
 			this.pixelQueue.name = 'Pixel Queue';
 
 			// three rebinds a swapped buffer, so the kernels keep their compiled pipelines
@@ -298,30 +298,30 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		}
 
-		const rayDataStorage = new GPUOnlyStorageBufferAttribute( count, rayDataStruct.getLength() );
+		const rayDataStorage = new StorageBufferAttribute( count, rayDataStruct.getLength(), ArrayProxy );
 		rayDataStorage.name = 'Ray Data';
 
 		const rayQueueSize = RAY_QUEUE_HEADER + count * traceQueuedRayStruct.getLength();
-		const rayQueue = new GPUOnlyStorageBufferAttribute( new Uint32Array( rayQueueSize ), rayQueueSize );
+		const rayQueue = new StorageBufferAttribute( rayQueueSize, 1, ArrayProxy );
 		rayQueue.name = 'Ray Queue';
 
-		const shadowRayQueue = new GPUOnlyStorageBufferAttribute( new Uint32Array( rayQueueSize ), rayQueueSize );
+		const shadowRayQueue = new StorageBufferAttribute( rayQueueSize, 1, ArrayProxy );
 		shadowRayQueue.name = 'Shadow Ray Queue';
 
 		// Traced rays fill the results from the front at their queue index, and SubsurfaceKernel fills them from the
 		// back with the hits of medium walks. In a round each path slot either queues one ray or walks a medium,
 		// never both, so the two ranges together never exceed the slot count and can't overlap
-		const rayIntersectionsStorage = new GPUOnlyStorageBufferAttribute( count, intersectionResultStruct.getLength() );
+		const rayIntersectionsStorage = new StorageBufferAttribute( count, intersectionResultStruct.getLength(), ArrayProxy );
 		rayIntersectionsStorage.name = 'Ray Intersections';
 
-		const shadowRayIntersectionsStorage = new GPUOnlyStorageBufferAttribute( count, shadowTraceResultStruct.getLength() );
+		const shadowRayIntersectionsStorage = new StorageBufferAttribute( count, shadowTraceResultStruct.getLength(), ArrayProxy );
 		shadowRayIntersectionsStorage.name = 'Shadow Ray Intersections';
 
-		const materialSortIndices = new GPUOnlyStorageBufferAttribute( new Uint32Array( count ), count );
+		const materialSortIndices = new StorageBufferAttribute( count, 1, ArrayProxy );
 		materialSortIndices.name = 'Material Sort Indices';
 
 		const mediumQueueSize = MEDIUM_QUEUE_HEADER + count;
-		const mediumQueue = new GPUOnlyStorageBufferAttribute( new Uint32Array( mediumQueueSize ), mediumQueueSize );
+		const mediumQueue = new StorageBufferAttribute( mediumQueueSize, 1, ArrayProxy );
 		mediumQueue.name = 'Medium Queue';
 
 		const copyCount = Math.min( count, previousCount );
@@ -490,7 +490,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		if ( sortByMaterial && ( ! this.materialSortOffsets || this.materialSortOffsets.count !== sortKeyCount ) ) {
 
 			this.materialSortOffsets?.dispose();
-			this.materialSortOffsets = new GPUOnlyStorageBufferAttribute( new Uint32Array( sortKeyCount ), 1 );
+			this.materialSortOffsets = new StorageBufferAttribute( sortKeyCount, 1, ArrayProxy );
 			this.materialSortOffsets.name = 'Material Sort Offsets';
 
 		}
