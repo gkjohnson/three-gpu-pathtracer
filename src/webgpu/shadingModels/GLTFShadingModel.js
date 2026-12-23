@@ -260,13 +260,18 @@ export class GLTFShadingModel extends ShadingModel {
 						if ( NdotL < 0.0 ) {
 
 							var refraction = vec3f( 0.0 );
-							if ( ctx.straightThrough ) {
+							if ( matchedIor ) {
 
-								// Cycles represents a singular event with a large matching BSDF and PDF. Their
-								// ratio preserves throughput while forward MIS correctly gives the event full weight.
-								refraction = fresnel.transmittance * ${ SINGULAR_EVENT_SCALE };
+								// With no IOR boundary only the unbent ray passes through. Cycles represents a singular
+								// event with a large matching BSDF and PDF. Their ratio preserves throughput while
+								// forward MIS correctly gives the event full weight.
+								if ( all( ctx.L == - ctx.V ) ) {
 
-							} else if ( surf.thinWall && ! matchedIor ) {
+									refraction = fresnel.transmittance * ${ SINGULAR_EVENT_SCALE };
+
+								}
+
+							} else if ( surf.thinWall ) {
 
 								// evaluate the flipped reflection, compensated at the remapped roughness
 								let wiMirror = vec3f( ctx.L.xy, - ctx.L.z );
@@ -274,7 +279,7 @@ export class GLTFShadingModel extends ShadingModel {
 								let thinWallEnergySS = max( ${ this.turquinTexture.sampleConductorFn }( NdotV, sqrt( thinWallAlpha.x ) ), 1e-5 );
 								refraction = fresnel.transmittance * ${ this.specularBrdf }( ctx.V, wiMirror, ctx.H, thinWallAlpha ) / thinWallEnergySS;
 
-							} else if ( ! matchedIor ) {
+							} else {
 
 								// The default BTDF contains the plain dielectric Fresnel complement. Replace it
 								// with the colored thin-film-aware coefficient shared by sampling and the PDF.
@@ -590,7 +595,6 @@ export class GLTFShadingModel extends ShadingModel {
 						ctx.L = wi;
 						ctx.H = wh;
 						ctx.VdotH = saturate( dot( wo, wh ) );
-						ctx.straightThrough = true;
 
 						result.color = ${ bsdfEvalFunc }( ctx, surf );
 						result.direction = worldWi;
