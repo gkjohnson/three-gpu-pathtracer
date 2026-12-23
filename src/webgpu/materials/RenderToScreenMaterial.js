@@ -2,7 +2,7 @@ import { MeshBasicNodeMaterial, NoToneMapping } from 'three/webgpu';
 import { uv, varying, texture, vec4, toneMapping, uniform, wgslFn, Fn, materialOpacity } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { createOutputTarget, createSampleCountTarget } from '../compute/targets.js';
-import { SAMPLE_ACTIVE_FLAG } from '../constants.js';
+import { SAMPLE_COUNT_MASK } from '../constants.js';
 
 // the coverage below which a cross faded pixel is treated as empty
 const COVERAGE_EPSILON = 1e-6;
@@ -309,12 +309,11 @@ export class RenderToScreenNodeMaterial extends MeshBasicNodeMaterial {
 
 				let preview = ${ sampleArrayTexelFn }( ${ fromTexNode }, uv, ${ nearestUniform } );
 
-				// the sample count of the pixel under this uv. The path tracer stores its rows top down
+				// the sample count of the pixel under this uv. Its rows are stored bottom up, unlike the colors
 				let countSize = textureDimensions( ${ sampleCountTexNode } );
-				let topDownUv = vec2f( uv.x, 1.0 - uv.y );
 				let lastPixel = countSize - 1u;
-				let pixel = min( vec2u( topDownUv * vec2f( countSize ) ), lastPixel );
-				let samples = textureLoad( ${ sampleCountTexNode }, pixel, 0 ).r & ~${ SAMPLE_ACTIVE_FLAG }u;
+				let pixel = min( vec2u( uv * vec2f( countSize ) ), lastPixel );
+				let samples = textureLoad( ${ sampleCountTexNode }, pixel, 0 ).r & ${ SAMPLE_COUNT_MASK }u;
 
 				// the preview alone until the render has a sample here
 				let hasSamples = samples > 0u;
