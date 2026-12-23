@@ -112,7 +112,6 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 			outputTarget,
 			sampleCountTarget,
-			lowResMode,
 		} = this;
 
 		const tiles = new Vector2();
@@ -141,6 +140,9 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 		let updateWork = 0;
 
 		while ( true ) {
+
+			// a full size preview continues into the render without recreating this task
+			const { lowResMode } = this;
 
 			// skip the tile loop entirely once every pixel is finished
 			kernel.maxSamples = this.maxSamples;
