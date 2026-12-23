@@ -170,13 +170,13 @@ export class GLTFShadingModel extends ShadingModel {
 
 				// Each lobe contributes into "result" within its own scope, evaluated in cascade.
 				// "attenuation" carries the fraction of energy each layer passes through to
-				// the layers beneath it. Every lobe guards its own hemisphere.
+				// the layers beneath it, reflected and transmitted light alike. Every lobe guards its own hemisphere.
 				var result = vec3f( 0.0 );
 				var attenuation = vec3f( 1.0 );
 
 				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
 					// clearcoat
-					if ( NdotL > 0.0 && surf.clearcoat > 0.0 ) {
+					if ( surf.clearcoat > 0.0 ) {
 
 						// the clearcoat evaluates in its own frame
 						let toClearcoatMat = surf.clearcoatInvBasis * surf.normalBasis;
@@ -197,7 +197,12 @@ export class GLTFShadingModel extends ShadingModel {
 						// retrieve specular energy reflected by this layer
 						let clearcoatFresnelEnergySS = ${ this.turquinTexture.sampleDielectricFn }( NdotVc, surf.clearcoatRoughness, 1.5 ) * clearcoatBoost;
 
-						result += surf.clearcoat * clearcoatFresnel * clearcoatSpecular;
+						if ( NdotL > 0.0 ) {
+
+							result += surf.clearcoat * clearcoatFresnel * clearcoatSpecular;
+
+						}
+
 						attenuation *= 1.0 - surf.clearcoat * clearcoatFresnelEnergySS;
 
 					}
@@ -205,9 +210,14 @@ export class GLTFShadingModel extends ShadingModel {
 
 				${ ifFeature( 'SHEEN' )/* wgsl */`
 					// sheen
-					if ( NdotL > 0.0 && surf.sheen > 0.0 ) {
+					if ( surf.sheen > 0.0 ) {
 
-						result += attenuation * surf.sheen * ${ sheenColorFunc }( ctx.V, ctx.L, ctx.H, surf );
+						if ( NdotL > 0.0 ) {
+
+							result += attenuation * surf.sheen * ${ sheenColorFunc }( ctx.V, ctx.L, ctx.H, surf );
+
+						}
+
 						attenuation *= mix( 1.0, ${ sheenAlbedoScalingFunc }( ctx.V, ctx.L, surf ), surf.sheen );
 
 					}
@@ -250,7 +260,18 @@ export class GLTFShadingModel extends ShadingModel {
 						if ( NdotL < 0.0 ) {
 
 							var refraction = vec3f( 0.0 );
-							if ( surf.thinWall && ! matchedIor ) {
+							if ( matchedIor ) {
+
+								// With no IOR boundary only the unbent ray passes through. Cycles represents a singular
+								// event with a large matching BSDF and PDF. Their ratio preserves throughput while
+								// forward MIS correctly gives the event full weight. The cosine cancels the caller's.
+								if ( all( ctx.L == - ctx.V ) ) {
+
+									refraction = fresnel.transmittance * ${ SINGULAR_EVENT_SCALE } / abs( NdotL );
+
+								}
+
+							} else if ( surf.thinWall ) {
 
 								// evaluate the flipped reflection, compensated at the remapped roughness
 								let wiMirror = vec3f( ctx.L.xy, - ctx.L.z );
@@ -258,7 +279,7 @@ export class GLTFShadingModel extends ShadingModel {
 								let thinWallEnergySS = max( ${ this.turquinTexture.sampleConductorFn }( NdotV, sqrt( thinWallAlpha.x ) ), 1e-5 );
 								refraction = fresnel.transmittance * ${ this.specularBrdf }( ctx.V, wiMirror, ctx.H, thinWallAlpha ) / thinWallEnergySS;
 
-							} else if ( ! matchedIor ) {
+							} else {
 
 								// The default BTDF contains the plain dielectric Fresnel complement. Replace it
 								// with the colored thin-film-aware coefficient shared by sampling and the PDF.
@@ -272,10 +293,9 @@ export class GLTFShadingModel extends ShadingModel {
 
 							}
 
-							// the refracted half is not attenuated by the layers above. A volume is entered and exited,
-							// so each crossing takes the square root of the color, as in Cycles
+							// a volume is entered and exited, so each crossing takes the square root of the color, as in Cycles
 							let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
-							result += ( 1.0 - surf.metalness ) * surf.transmission * refraction * transmissionTint;
+							result += attenuation * ( 1.0 - surf.metalness ) * surf.transmission * refraction * transmissionTint;
 
 						} else {
 
@@ -419,11 +439,6 @@ export class GLTFShadingModel extends ShadingModel {
 				// TODO: see if we can clean up these flags so they're not necessary
 				var isTransmissionLobe = false;
 				var isDead = false;
-				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
-					var isDeltaTransmission = false;
-					var deltaTransmittance = vec3f( 1.0 );
-					var deltaProbability = 1.0;
-				` }
 
 				// without clearcoat the lobe chain starts at the specular lobe, so the gated "else" chains onto its "if"
 				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
@@ -504,10 +519,6 @@ export class GLTFShadingModel extends ShadingModel {
 							// With no IOR boundary, rough transmission collapses to straight-through
 							// delta transmission independent of the sampled microfacet.
 							wi = - wo;
-							wh = vec3f( 0.0, 0.0, 1.0 );
-							isDeltaTransmission = true;
-							deltaTransmittance = fresnel.transmittance;
-							deltaProbability = 1.0 - fresnel.reflectProbability;
 
 						} else if ( surf.thinWall ) {
 
@@ -568,26 +579,12 @@ export class GLTFShadingModel extends ShadingModel {
 
 				}
 
-				let worldWi = normalize( surf.normalBasis * wi );
-				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
-					if ( isDeltaTransmission ) {
+				// the straight through ray stays exactly opposite the view, which is how it's identified
+				let worldWi = select( normalize( surf.normalBasis * wi ), - worldWo, all( wi == - wo ) );
 
-						// Cycles represents a singular event with a large matching BSDF and PDF. Their
-						// ratio preserves throughput while forward MIS correctly gives the event full weight.
-						let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
-						result.color = ( 1.0 - surf.metalness ) * surf.transmission * transmissionTint *
-							deltaTransmittance * ${ SINGULAR_EVENT_SCALE };
-						result.direction = worldWi;
-						result.pdf = weights.transmission * deltaProbability * ${ SINGULAR_EVENT_SCALE };
-
-					} else
-				` } {
-
-					// evaluate the shared eval / pdf function for the sampled direction so the sample
-					// and light-sampling paths can never disagree on color or pdf
-					result = ${ fns.bsdfEvalPdf }( hit, surf, worldWo, worldWi );
-
-				}
+				// evaluate the shared eval / pdf function for the sampled direction so the sample
+				// and light-sampling paths can never disagree on color or pdf
+				result = ${ fns.bsdfEvalPdf }( hit, surf, worldWo, worldWi );
 
 				// mismatched glass facets and reflection lobe samples that land below the
 				// hemisphere carry no energy - their loss is refunded by the compensation tables
@@ -614,13 +611,14 @@ export class GLTFShadingModel extends ShadingModel {
 				result.pdf = 0.0;
 
 				let wo = normalize( surf.normalInvBasis * worldWo );
-				let wi = normalize( surf.normalInvBasis * worldWi );
+				let wi = select( normalize( surf.normalInvBasis * worldWi ), - wo, all( worldWi == - worldWo ) );
 
 				let isTransmission = wi.z < 0.0;
-				if ( isTransmission && ${ isMatchedIorFunc }( surf.eta ) ) {
+				let matchedIor = ${ isMatchedIorFunc }( surf.eta );
+				let isStraightThrough = matchedIor && all( wi == - wo );
+				if ( isTransmission && matchedIor && ! isStraightThrough ) {
 
-					// Delta transmission has no finite solid-angle BSDF or PDF. It is handled
-					// explicitly by bsdfSample, matching PBRT-v4's eta == 1 path.
+					// with no IOR boundary only the unbent ray passes through
 					return result;
 
 				}
@@ -632,6 +630,10 @@ export class GLTFShadingModel extends ShadingModel {
 				if ( ! isTransmission ) {
 
 					wh = normalize( wo + wi );
+
+				} else if ( isStraightThrough ) {
+
+					wh = vec3f( 0.0, 0.0, 1.0 );
 
 				} else ${ ifFeature( 'TRANSMISSION' )/* wgsl */`
 					if ( surf.thinWall ) {
@@ -707,6 +709,11 @@ export class GLTFShadingModel extends ShadingModel {
 						if ( wi.z > 0.0 ) {
 
 							result.pdf += weights.transmission * fresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
+
+						} else if ( isStraightThrough ) {
+
+							// the large value matching the singular BSDF
+							result.pdf += weights.transmission * ( 1.0 - fresnel.reflectProbability ) * ${ SINGULAR_EVENT_SCALE };
 
 						} else if ( surf.thinWall ) {
 

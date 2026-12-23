@@ -107,7 +107,7 @@ const directionalAlbedoSheenFunc = wgslTagFn/* wgsl */`
 `;
 
 // See Section 5, Layering - the factor the base lobes are attenuated by so the sheen layer
-// does not add energy on top of a fully reflective base
+// does not add energy on top of a fully reflective base. "wi" may be on either side of the surface
 export const sheenAlbedoScalingFunc = wgslTagFn/* wgsl */`
 
 	fn sheenAlbedoScaling( wo: vec3f, wi: vec3f, surf: ${ surfaceRecordStruct } ) -> f32 {
@@ -118,7 +118,7 @@ export const sheenAlbedoScalingFunc = wgslTagFn/* wgsl */`
 		let maxSheenColor = max( max( surf.sheenColor.r, surf.sheenColor.g ), surf.sheenColor.b );
 
 		let eWo = ${ directionalAlbedoSheenFunc }( clamp( wo.z, 0.001, 1.0 ), alpha );
-		let eWi = ${ directionalAlbedoSheenFunc }( clamp( wi.z, 0.001, 1.0 ), alpha );
+		let eWi = ${ directionalAlbedoSheenFunc }( clamp( abs( wi.z ), 0.001, 1.0 ), alpha );
 
 		return min( 1.0 - maxSheenColor * eWo, 1.0 - maxSheenColor * eWi );
 
