@@ -463,7 +463,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		// referenced via "this" since the buffers may be replaced here and in the loop
 		this._updatePixelQueue( targetDimensions.x, targetDimensions.y );
 
-		// the populate pass below overwrites whatever the resize carried over
+		// every slot starts over below, whatever the resize carried over
 		const pixelCount = targetDimensions.x * targetDimensions.y;
 		this._applyBudget( pixelCount, Infinity );
 
@@ -478,12 +478,18 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		zeroDispatchKernel.target = this.shadowRayQueue;
 		this.dispatch( zeroDispatchKernel, [ RAY_QUEUE_HEADER ] );
 
-		// start the path slots in use idle and queue every pixel
-		populatePixelIndicesKernel.rayDataStorage = this.rayDataStorage;
-		populatePixelIndicesKernel.pixelQueue = this.pixelQueue;
-		populatePixelIndicesKernel.frameBudget = Math.min( this.rayCount, pixelCount );
-		populatePixelIndicesKernel.targetDimensions.copy( targetDimensions );
-		this.dispatch( populatePixelIndicesKernel, populatePixelIndicesKernel.getDispatchSize( targetDimensions.x, targetDimensions.y, 1 ) );
+		// With a slot for every pixel, as in most previews, the first pass fills the slots in order and skips the queue.
+		// Otherwise start the path slots in use idle and queue every pixel
+		let fillSlots = this.rayCount >= pixelCount;
+		if ( ! fillSlots ) {
+
+			populatePixelIndicesKernel.rayDataStorage = this.rayDataStorage;
+			populatePixelIndicesKernel.pixelQueue = this.pixelQueue;
+			populatePixelIndicesKernel.frameBudget = Math.min( this.rayCount, pixelCount );
+			populatePixelIndicesKernel.targetDimensions.copy( targetDimensions );
+			this.dispatch( populatePixelIndicesKernel, populatePixelIndicesKernel.getDispatchSize( targetDimensions.x, targetDimensions.y, 1 ) );
+
+		}
 
 		// the sample count indexes each pixel's sequence, and the global seed gives each render its own without "stableNoise"
 		this.globalSeed = this.stableNoise ? 0 : this.globalSeed + 1;
@@ -532,14 +538,18 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				const spawnCount = Math.min( this.rayCount, pixelCount );
 
 				// rebuild the pixel queue once the slots have popped all of it
-				pixelQueueRebuildDispatchKernel.targetDimensions.copy( targetDimensions );
-				this.dispatch( pixelQueueRebuildDispatchKernel, [ 1, 1, 1 ] );
+				if ( ! fillSlots ) {
 
-				rebuildPixelQueueKernel.pixelQueue = this.pixelQueue;
-				rebuildPixelQueueKernel.sampleCountTarget = this.sampleCountTarget;
-				rebuildPixelQueueKernel.maxSamples = this.maxSamples;
-				rebuildPixelQueueKernel.targetDimensions.copy( targetDimensions );
-				this.dispatch( rebuildPixelQueueKernel, pixelQueueRebuildDispatchKernel.outputDispatch );
+					pixelQueueRebuildDispatchKernel.targetDimensions.copy( targetDimensions );
+					this.dispatch( pixelQueueRebuildDispatchKernel, [ 1, 1, 1 ] );
+
+					rebuildPixelQueueKernel.pixelQueue = this.pixelQueue;
+					rebuildPixelQueueKernel.sampleCountTarget = this.sampleCountTarget;
+					rebuildPixelQueueKernel.maxSamples = this.maxSamples;
+					rebuildPixelQueueKernel.targetDimensions.copy( targetDimensions );
+					this.dispatch( rebuildPixelQueueKernel, pixelQueueRebuildDispatchKernel.outputDispatch );
+
+				}
 
 				// spawn camera rays for the freed slots, find the volumes they start inside of and queue them
 				cameraRayKernel.rayDataStorage = this.rayDataStorage;
@@ -549,8 +559,10 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				cameraRayKernel.maxSamples = this.maxSamples;
 				cameraRayKernel.rayCount = spawnCount;
 				cameraRayKernel.cameraInVolume = Number( this.cameraInVolume );
+				cameraRayKernel.fillSlots = Number( fillSlots );
 				cameraRayKernel.targetDimensions.copy( targetDimensions );
 				this.dispatch( cameraRayKernel, cameraRayKernel.getDispatchSize( spawnCount, 1, 1 ) );
+				fillSlots = false;
 
 				// Step 1: convert the queue lengths into indirect dispatch sizes and trace
 				rayDispatchConverter.queue = this.rayQueue;

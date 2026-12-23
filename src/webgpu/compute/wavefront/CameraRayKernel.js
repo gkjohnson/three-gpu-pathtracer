@@ -32,6 +32,9 @@ export class CameraRayKernel extends ComputeKernel {
 			// whether camera rays may start inside a volume
 			cameraInVolume: uniform( 1, 'uint' ),
 
+			// whether every slot starts over on the pixel at its index rather than one from the queue
+			fillSlots: uniform( 0, 'uint' ),
+
 			sampleCountTarget: textureStore( createSampleCountTarget() ).toReadWrite(),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
@@ -51,6 +54,7 @@ export class CameraRayKernel extends ComputeKernel {
 				maxSamples: u32,
 				rayCount: u32,
 				cameraInVolume: u32,
+				fillSlots: u32,
 
 				globalId: vec3u
 			) -> void {
@@ -68,7 +72,7 @@ export class CameraRayKernel extends ComputeKernel {
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
 				let input = ${ params.rayDataStorage }[ index ];
-				if ( input.hit.objectIndex >= 0 ) {
+				if ( fillSlots == 0u && input.hit.objectIndex >= 0 ) {
 
 					return;
 
@@ -83,24 +87,34 @@ export class CameraRayKernel extends ComputeKernel {
 				var samples = 0u;
 				var ray: ${ rayStruct };
 				var hasPixel = false;
-				for ( var attempt = 0u; attempt < ${ PIXEL_QUEUE_POP_ATTEMPTS }u; attempt ++ ) {
+				let attempts = select( ${ PIXEL_QUEUE_POP_ATTEMPTS }u, 1u, fillSlots != 0u );
+				for ( var attempt = 0u; attempt < attempts; attempt ++ ) {
 
-					var queueIndex = atomicAdd( &${ params.pixelQueue }.frontCursor, 1u );
-					if ( queueIndex >= frontCount ) {
+					if ( fillSlots != 0u ) {
 
-						let backIndex = atomicAdd( &${ params.pixelQueue }.backCursor, 1u );
-						if ( backIndex >= backCount ) {
+						indexUV = vec2u( index % targetDimensions.x, index / targetDimensions.x );
+						pixelIndex = ( indexUV.x << 16 ) | indexUV.y;
 
-							break;
+					} else {
+
+						var queueIndex = atomicAdd( &${ params.pixelQueue }.frontCursor, 1u );
+						if ( queueIndex >= frontCount ) {
+
+							let backIndex = atomicAdd( &${ params.pixelQueue }.backCursor, 1u );
+							if ( backIndex >= backCount ) {
+
+								break;
+
+							}
+
+							queueIndex = arrayLength( &${ params.pixelQueue }.pixels ) - 1u - backIndex;
 
 						}
 
-						queueIndex = arrayLength( &${ params.pixelQueue }.pixels ) - 1u - backIndex;
+						pixelIndex = ${ params.pixelQueue }.pixels[ queueIndex ];
+						indexUV = vec2u( pixelIndex >> 16, pixelIndex & 0xFFFF );
 
 					}
-
-					pixelIndex = ${ params.pixelQueue }.pixels[ queueIndex ];
-					indexUV = vec2u( pixelIndex >> 16, pixelIndex & 0xFFFF );
 
 					// skip the pixel if it has hit the sample limit
 					let combinedField = textureLoad( ${ params.sampleCountTarget }, indexUV ).r;
@@ -132,10 +146,11 @@ export class CameraRayKernel extends ComputeKernel {
 
 				}
 
-				// nothing to sample this round, so the slot stays idle
+				// nothing to sample this round, so the slot is idle
 				if ( ! hasPixel ) {
 
 					rayDataStorage[ index ].pixelIndex = ${ NO_PIXEL }u;
+					rayDataStorage[ index ].hit.objectIndex = - 1;
 					rayDataStorage[ index ].rayIntersectionIndex = - 1;
 					rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 					return;
