@@ -156,6 +156,45 @@ export class GLTFShadingModel extends ShadingModel {
 		} );
 
 		const surfaceRecordStruct = structs.surfaceRecord;
+
+		// The light the specular lobe reflects, metallic + dielectric + iridescence, for a "specular" term evaluated at the
+		// half vector of "VdotH". The alpha is the film's strongest reflectance, which the layers below lose
+		const getSpecularReflectionFn = wgslTagFn/* wgsl */`
+			fn getSpecularReflection(
+				surf: ${ surfaceRecordStruct }, specular: vec3f, VdotH: f32, dielectricF0: vec3f, metallicBoost: vec3f, dielectricBoost: f32,
+			) -> vec4f {
+
+				var metallicReflectance = ${ this.conductorFresnel }( VdotH, surf.color, vec3f( 1.0 ) );
+				let dielectricFr = ${ schlickFresnelVecFunc }( VdotH, dielectricF0, vec3f( 1.0 ) );
+				var dielectricReflectance = surf.specularIntensity * dielectricFr;
+
+				// iridescence
+				var filmFresnelMax = 0.0;
+				${ ifFeature( 'IRIDESCENCE' )/* wgsl */`
+					if ( surf.iridescence > 0.0 ) {
+
+						// the media on either side of the film - air outside and the volume interior
+						// as the base on front faces, swapped on back faces so TIR can take effect
+						let outsideIor = select( surf.ior, 1.0, surf.frontFace );
+						let filmBaseIor = select( 1.0, surf.ior, surf.frontFace );
+
+						let metallicFilmFresnel = ${ this.iridescentFresnel }( VdotH, surf.color, surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
+						metallicReflectance = mix( metallicReflectance, metallicFilmFresnel, surf.iridescence );
+
+						let dielectricFilmFresnel = ${ this.iridescentFresnel }( VdotH, vec3f( ${ iorToF0Func }( filmBaseIor ) ), surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
+						dielectricReflectance = mix( dielectricReflectance, dielectricFilmFresnel, surf.iridescence );
+						filmFresnelMax = max( max( dielectricFilmFresnel.r, dielectricFilmFresnel.g ), dielectricFilmFresnel.b );
+
+					}
+				` }
+
+				let metallic = specular * metallicBoost * metallicReflectance;
+				let dielectric = specular * dielectricBoost * dielectricReflectance;
+				return vec4f( mix( ( 1.0 - surf.transmission ) * dielectric, metallic, surf.metalness ), filmFresnelMax );
+
+			}
+		`;
+
 		const bsdfEvalFunc = wgslTagFn/* wgsl */`
 
 			// The material is organized as one scoped block per lobe in cascade order - clearcoat,
@@ -330,42 +369,30 @@ export class GLTFShadingModel extends ShadingModel {
 
 					// metallic with the multiscatter comp
 					let metallicBoost = 1.0 + surf.color * ( 1.0 - energySS ) / energySS;
-					let metallicSpecular = specular * metallicBoost;
-					var metallicReflectance = ${ this.conductorFresnel }( ctx.VdotH, surf.color, vec3f( 1.0 ) );
 
 					// dielectric with the multiscatter comp
 					let dielectricBoost = 1.0 + surf.f0 * ( 1.0 - energySS ) / energySS;
-					let dielectricSpecular = specular * dielectricBoost;
 
 					// KHR_materials_specular: fold the specular color and intensity into the dielectric f0.
 					// Schlick is used on both hit sides, matching Cycles - the opaque specular carries no
 					// TIR so the energy removed from the base always matches the energy paid back
 					let dielectricF0 = min( surf.f0 * surf.specularColor, vec3f( 1.0 ) );
-					let dielectricFr = ${ schlickFresnelVecFunc }( ctx.VdotH, dielectricF0, vec3f( 1.0 ) );
-					var dielectricReflectance = surf.specularIntensity * dielectricFr;
 
-					// iridescence
-					var filmFresnelMax = 0.0;
-					${ ifFeature( 'IRIDESCENCE' )/* wgsl */`
-						if ( surf.iridescence > 0.0 ) {
+					var reflection = ${ getSpecularReflectionFn }( surf, specular, ctx.VdotH, dielectricF0, metallicBoost, dielectricBoost );
+					${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
+						// KHR_materials_retroreflection: the same lobe with the light mirrored about the normal, so it peaks
+						// toward the light rather than away from it
+						if ( surf.retroreflectivity > 0.0 ) {
 
-							// the media on either side of the film - air outside and the volume interior
-							// as the base on front faces, swapped on back faces so TIR can take effect
-							let outsideIor = select( surf.ior, 1.0, surf.frontFace );
-							let filmBaseIor = select( 1.0, surf.ior, surf.frontFace );
-
-							let metallicFilmFresnel = ${ this.iridescentFresnel }( ctx.VdotH, surf.color, surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
-							metallicReflectance = mix( metallicReflectance, metallicFilmFresnel, surf.iridescence );
-
-							let dielectricFilmFresnel = ${ this.iridescentFresnel }( ctx.VdotH, vec3f( ${ iorToF0Func }( filmBaseIor ) ), surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
-							dielectricReflectance = mix( dielectricReflectance, dielectricFilmFresnel, surf.iridescence );
-							filmFresnelMax = max( max( dielectricFilmFresnel.r, dielectricFilmFresnel.g ), dielectricFilmFresnel.b );
+							let mirroredL = vec3f( - ctx.L.xy, ctx.L.z );
+							let mirroredH = normalize( ctx.V + mirroredL );
+							let mirroredSpecular = ${ this.specularBrdf }( ctx.V, mirroredL, mirroredH, alpha );
+							let mirroredVdotH = saturate( dot( ctx.V, mirroredH ) );
+							let retroreflection = ${ getSpecularReflectionFn }( surf, mirroredSpecular, mirroredVdotH, dielectricF0, metallicBoost, dielectricBoost );
+							reflection = mix( reflection, retroreflection, surf.retroreflectivity );
 
 						}
 					` }
-
-					let metallic = metallicSpecular * metallicReflectance;
-					let dielectric = dielectricSpecular * dielectricReflectance;
 
 					// The energy the specular interface takes from the layers below, at the lobe's specular color
 					// and intensity. The table holds the albedo at the ior's f0, and the Schlick albedo is linear
@@ -376,11 +403,11 @@ export class GLTFShadingModel extends ShadingModel {
 
 					if ( NdotL > 0.0 ) {
 
-						result += attenuation * mix( ( 1.0 - surf.transmission ) * dielectric, metallic, surf.metalness );
+						result += attenuation * reflection.rgb;
 
 					}
 
-					attenuation *= ( 1.0 - surf.metalness ) * mix( 1.0 - fresnelEnergySS, vec3f( 1.0 - filmFresnelMax ), surf.iridescence );
+					attenuation *= ( 1.0 - surf.metalness ) * mix( 1.0 - fresnelEnergySS, vec3f( 1.0 - reflection.a ), surf.iridescence );
 
 				}
 
@@ -442,7 +469,8 @@ export class GLTFShadingModel extends ShadingModel {
 				let cdfScatter = cdfTransmission + weights.scatter;
 				let cdfTotal = cdfScatter + weights.diffuse;
 
-				// random samples for the lobe, the side of the surface a glass or scatter ray leaves from, and the direction
+				// random samples for the lobe, the side of the surface a glass or scatter ray leaves from or whether a specular
+				// ray is retroreflected, and the direction
 				let typeUV = ${ rand2 }( ${ RNG_INDEX_SCATTER_TYPE } );
 				let lobeSample = typeUV.x * cdfTotal;
 				let sideSample = typeUV.y;
@@ -477,6 +505,13 @@ export class GLTFShadingModel extends ShadingModel {
 
 					wh = ${ ggxDirectionFunc }( wo, alpha, directionUV );
 					wi = - normalize( reflect( wo, wh ) );
+					${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
+						if ( sideSample < surf.retroreflectivity ) {
+
+							wi = vec3f( - wi.xy, wi.z );
+
+						}
+					` }
 
 				} else
 				// without transmission the specular "else" chains onto the diffuse "if"
@@ -672,7 +707,13 @@ export class GLTFShadingModel extends ShadingModel {
 					let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
 					let alpha = vec2( alphaT, alphaB );
 
-					result.pdf += weights.specular * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
+					var specularPdf = ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
+					${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
+						let mirroredWh = normalize( wo + vec3f( - wi.xy, wi.z ) );
+						specularPdf = mix( specularPdf, ${ ggxReflectionAdjustedPDFFunc }( wo, mirroredWh, alpha ), surf.retroreflectivity );
+					` }
+
+					result.pdf += weights.specular * specularPdf;
 
 				}
 
@@ -851,6 +892,12 @@ export class GLTFShadingModel extends ShadingModel {
 		if ( this.getField( material, 'transmission', 0.0 ) > 0.0 || material.transmissionNode ) {
 
 			features.setUsed( 'TRANSMISSION' );
+
+		}
+
+		if ( this.getField( material, 'retroreflectivity', 0.0 ) > 0.0 ) {
+
+			features.setUsed( 'RETROREFLECTION' );
 
 		}
 
@@ -1217,6 +1264,14 @@ export class GLTFShadingModel extends ShadingModel {
 
 			// multiscatterColorMap transform - offset 308
 			index += this.writeTextureMatrixToArray( m, 'multiscatterColorMap', floatArray, index );
+
+			// retroreflectivity - offset 320
+			floatArray[ index ++ ] = this.getField( m, 'retroreflectivity', 0.0 );
+			intArray[ index ++ ] = this.getTextureDescriptor( m, 'retroreflectivityMap' );
+			index += 2; // padding for mat3 alignment
+
+			// retroreflectivityMap transform - offset 324
+			index += this.writeTextureMatrixToArray( m, 'retroreflectivityMap', floatArray, index );
 
 		}
 

@@ -28,7 +28,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { loadDenoiser } from 'oidn-webgpu';
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
 import { LoaderElement } from './src/LoaderElement.js';
-import { GLTFMaterialsDiffuseTransmissionExtension, GLTFMaterialsScatterExtension } from './src/GLTFMaterialExtensions.js';
+import { GLTFMaterialsDiffuseTransmissionExtension, GLTFMaterialsRetroreflectionExtension, GLTFMaterialsScatterExtension } from './src/GLTFMaterialExtensions.js';
 
 const TRANSMISSIVE_BACKGROUNDS = {
 	'Overlay': TRANSMISSIVE_BACKGROUND_OVERLAY,
@@ -392,6 +392,7 @@ async function updateModel() {
 		new GLTFLoader( manager ).setMeshoptDecoder( MeshoptDecoder )
 			.register( parser => new GLTFMaterialsDiffuseTransmissionExtension( parser ) )
 			.register( parser => new GLTFMaterialsScatterExtension( parser ) )
+			.register( parser => new GLTFMaterialsRetroreflectionExtension( parser ) )
 			.loadAsync( modelUrl, progress => {
 
 				if ( progress.total !== 0 && progress.total >= progress.loaded ) {

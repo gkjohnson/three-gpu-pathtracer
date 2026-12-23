@@ -407,6 +407,18 @@ export const getSurfaceRecordFunc = ( {
 
 		}
 
+		${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
+			surf.retroreflectivity = material.retroreflectivity;
+			if ( material.retroreflectivityMap != -1 ) {
+
+				let uvPrime = ${ materialsStorage }[ materialIndex ].retroreflectivityMapTransform * vec3f( ${ getUvFromChannel }( vertexData, material.retroreflectivityMap ), 1 );
+				surf.retroreflectivity *= ${ sampleTexel }( uvPrime.xy, material.retroreflectivityMap, 0 ).r;
+
+			}
+
+			surf.retroreflectivity = saturate( surf.retroreflectivity );
+		` }
+
 		// without anisotropy the strength stays zero and the frame follows the normal
 		${ ifFeature( 'ANISOTROPY' )/* wgsl */`
 			// extract the anisotropy magnitude vector in tangent space

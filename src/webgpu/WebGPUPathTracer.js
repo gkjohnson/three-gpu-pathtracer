@@ -381,6 +381,8 @@ function getArrayCameraRayFn( arrayCamera ) {
  *   "KHR_materials_scatter" glTF extension. A material with a thickness scatters inside its volume. A thin walled one,
  *   like a leaf or paper, scatters its transmission diffusely through the surface, forward or back by the anisotropy,
  *   and is rendered from both sides. The scatter maps only apply to thin walled materials.
+ * - `MeshPhysicalMaterial.retroreflectivityMap` (red channel): multiplies three.js' `retroreflectivity`, following
+ *   "KHR_materials_retroreflection".
  * - `Light.visibleToCameraRays`: whether camera rays see the light's surface.
  * - `SpotLight.radius`: the size of the light, for soft shadows.
  * - `DirectionalLight.radius`: the angular radius of the light's disk in radians, for soft shadows.
