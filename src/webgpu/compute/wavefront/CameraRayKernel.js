@@ -32,8 +32,8 @@ export class CameraRayKernel extends ComputeKernel {
 			// whether camera rays may start inside a volume
 			cameraInVolume: uniform( 1, 'uint' ),
 
-			// whether every slot starts over on the pixel at its index rather than one from the queue
-			fillSlots: uniform( 0, 'uint' ),
+			// whether this is the first pass after a reset
+			firstPass: uniform( 0, 'uint' ),
 
 			sampleCountTarget: textureStore( createSampleCountTarget() ).toReadWrite(),
 
@@ -54,7 +54,7 @@ export class CameraRayKernel extends ComputeKernel {
 				maxSamples: u32,
 				rayCount: u32,
 				cameraInVolume: u32,
-				fillSlots: u32,
+				firstPass: u32,
 
 				globalId: vec3u
 			) -> void {
@@ -75,9 +75,9 @@ export class CameraRayKernel extends ComputeKernel {
 				var samples = 0u;
 				var ray: ${ rayStruct };
 				var hasPixel = false;
-				if ( fillSlots != 0u ) {
+				if ( firstPass != 0u ) {
 
-					// the first pass after a reset, so the pixel has no samples yet
+					// start on the pixel at the slot's index, which has no samples yet
 					indexUV = vec2u( index % targetDimensions.x, index / targetDimensions.x );
 					pixelIndex = ( indexUV.x << 16 ) | indexUV.y;
 
