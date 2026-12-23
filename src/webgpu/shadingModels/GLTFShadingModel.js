@@ -156,6 +156,41 @@ export class GLTFShadingModel extends ShadingModel {
 		} );
 
 		const surfaceRecordStruct = structs.surfaceRecord;
+
+		// The share of the light transmitted from "L", on the other side of the surface, that passes the clearcoat and sheen
+		const layerTransmittanceFunc = wgslTagFn/* wgsl */`
+
+			fn layerTransmittance( V: vec3f, L: vec3f, surf: ${ surfaceRecordStruct } ) -> f32 {
+
+				var transmittance = 1.0;
+				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
+					if ( surf.clearcoat > 0.0 ) {
+
+						let NdotVc = normalize( surf.clearcoatInvBasis * surf.normalBasis * V ).z;
+						let energySS = max( ${ this.turquinTexture.sampleConductorFn }( NdotVc, surf.clearcoatRoughness ), 1e-5 );
+						let boost = 1.0 + ${ iorToF0Func }( 1.5 ) * ( 1.0 - energySS ) / energySS;
+						let fresnelEnergySS = ${ this.turquinTexture.sampleDielectricFn }( NdotVc, surf.clearcoatRoughness, 1.5 ) * boost;
+						transmittance *= 1.0 - surf.clearcoat * fresnelEnergySS;
+
+					}
+				` }
+
+				${ ifFeature( 'SHEEN' )/* wgsl */`
+					if ( surf.sheen > 0.0 ) {
+
+						// the sheen's albedo is only defined above the surface, so the direction is mirrored
+						let mirrorL = vec3f( L.xy, - L.z );
+						transmittance *= mix( 1.0, ${ sheenAlbedoScalingFunc }( V, mirrorL, surf ), surf.sheen );
+
+					}
+				` }
+
+				return transmittance;
+
+			}
+
+		`;
+
 		const bsdfEvalFunc = wgslTagFn/* wgsl */`
 
 			// The material is organized as one scoped block per lobe in cascade order - clearcoat,
@@ -272,10 +307,10 @@ export class GLTFShadingModel extends ShadingModel {
 
 							}
 
-							// the refracted half is not attenuated by the layers above. A volume is entered and exited,
-							// so each crossing takes the square root of the color, as in Cycles
+							// A volume is entered and exited, so each crossing takes the square root of the color, as in Cycles
 							let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
-							result += ( 1.0 - surf.metalness ) * surf.transmission * refraction * transmissionTint;
+							let layerTransmittance = ${ layerTransmittanceFunc }( ctx.V, ctx.L, surf );
+							result += layerTransmittance * ( 1.0 - surf.metalness ) * surf.transmission * refraction * transmissionTint;
 
 						} else {
 
@@ -575,7 +610,8 @@ export class GLTFShadingModel extends ShadingModel {
 						// Cycles represents a singular event with a large matching BSDF and PDF. Their
 						// ratio preserves throughput while forward MIS correctly gives the event full weight.
 						let transmissionTint = select( sqrt( surf.color ), surf.color, surf.thinWall );
-						result.color = ( 1.0 - surf.metalness ) * surf.transmission * transmissionTint *
+						let layerTransmittance = ${ layerTransmittanceFunc }( wo, wi, surf );
+						result.color = layerTransmittance * ( 1.0 - surf.metalness ) * surf.transmission * transmissionTint *
 							deltaTransmittance * ${ SINGULAR_EVENT_SCALE };
 						result.direction = worldWi;
 						result.pdf = weights.transmission * deltaProbability * ${ SINGULAR_EVENT_SCALE };
