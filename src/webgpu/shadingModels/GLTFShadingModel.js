@@ -861,30 +861,13 @@ export class GLTFShadingModel extends ShadingModel {
 	}
 
 	/**
-	 * Returns whether the material's surface is thin walled rather than the boundary of a volume.
-	 */
-	isThinWallMaterial( material ) {
-
-		return this.getField( material, 'thickness', 0.0 ) === 0.0 && this.getField( material, 'attenuationDistance', Infinity ) === Infinity;
-
-	}
-
-	/**
 	 * Returns whether the material is a volume: fog, or transmissive and not thin walled.
 	 */
 	isVolumeMaterial( material ) {
 
 		const isFogVolume = Boolean( material.isFogVolumeMaterial );
-		return ( ! this.isThinWallMaterial( material ) && material.transmission > 0.0 ) || isFogVolume;
-
-	}
-
-	/**
-	 * Returns whether the material scatters its transmission at a thin walled surface.
-	 */
-	isThinScatterMaterial( material ) {
-
-		return this.isThinWallMaterial( material ) && material.transmission > 0.0 && this.getField( material, 'scatterStrength', 0.0 ) > 0.0;
+		const isThinWall = this.getField( material, 'thickness', 0.0 ) === 0.0 && this.getField( material, 'attenuationDistance', Infinity ) === Infinity;
+		return ( ! isThinWall && material.transmission > 0.0 ) || isFogVolume;
 
 	}
 
@@ -928,16 +911,12 @@ export class GLTFShadingModel extends ShadingModel {
 
 		}
 
-		if ( this.isThinScatterMaterial( material ) ) {
-
-			features.setUsed( 'THIN_SCATTER' );
-
-		}
-
 		// a superset of "isSubsurfaceMaterial", which also needs a scattering color and extinction
-		if ( ! this.isThinWallMaterial( material ) && this.getField( material, 'scatterStrength', 0.0 ) > 0.0 ) {
+		if ( this.getField( material, 'scatterStrength', 0.0 ) > 0.0 ) {
 
-			features.setUsed( 'SUBSURFACE' );
+			// a transmissive material that isn't a volume is thin walled, scattering at its surface
+			const isThinScatter = material.transmission > 0.0 && ! this.isVolumeMaterial( material );
+			features.setUsed( isThinScatter ? 'THIN_SCATTER' : 'SUBSURFACE' );
 
 		}
 
@@ -1112,7 +1091,8 @@ export class GLTFShadingModel extends ShadingModel {
 			intArray[ index ++ ] = this.getTextureDescriptor( m, 'specularIntensityMap' );
 
 			// isThinWall
-			intArray[ index ++ ] = Number( this.isThinWallMaterial( m ) );
+			const isThinWall = this.getField( m, 'thickness', 0.0 ) === 0.0 && this.getField( m, 'attenuationDistance', Infinity ) === Infinity;
+			intArray[ index ++ ] = Number( isThinWall );
 			index ++;
 
 			// attenuation - offset 44. A fog volume's "density" is its extinction per unit length. The kernels derive
@@ -1154,7 +1134,8 @@ export class GLTFShadingModel extends ShadingModel {
 			floatArray[ index ++ ] = m.alphaTest;
 
 			// side - offset 51. Volumes and thin walled scattering pass light through both faces
-			if ( this.isVolumeMaterial( m ) || this.isThinScatterMaterial( m ) ) {
+			const isScattering = m.transmission > 0.0 && this.getField( m, 'scatterStrength', 0.0 ) > 0.0;
+			if ( this.isVolumeMaterial( m ) || isScattering ) {
 
 				floatArray[ index ++ ] = 0;
 
