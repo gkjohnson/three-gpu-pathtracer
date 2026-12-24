@@ -106,8 +106,6 @@ export const traceQueuedRayStruct = new StructTypeNode( {
 	maxDist: 'float',
 
 	direction: 'vec3f',
-
-	// as in the path's ray data
 	isCameraPath: 'uint',
 
 	// shadow rays only: the optical depth of the media the ray starts in
