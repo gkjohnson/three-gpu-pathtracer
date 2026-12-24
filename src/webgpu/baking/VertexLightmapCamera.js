@@ -14,11 +14,8 @@ import { linearTextureLoadUintFn } from '../nodes/utils.wgsl.js';
 const POSITION_TOLERANCE = 1e-6;
 const NORMAL_THRESHOLD = 0.9;
 
-// how many times over the light is averaged with the vertices around, which clears up the noise
-const SMOOTH_PASSES = 3;
-
 // the texels each triangle around a vertex takes
-const ENTRY_LENGTH = 3;
+export const TRIANGLE_ENTRY_LENGTH = 3;
 
 const _bounds = /* @__PURE__ */ new Box3();
 const _box = /* @__PURE__ */ new Box3();
@@ -83,55 +80,6 @@ class VertexLoadKernel extends ComputeKernel {
 					textureLoad( ${ params.outputTarget }, texel, 2 ).r,
 					select( 0.0, 1.0, count > 0u ),
 				);
-
-			}
-		`;
-
-		super( fn( params ) );
-
-		this.defineUniformAccessors( params );
-
-	}
-
-}
-
-// Averages each vertex's light with that of the vertices it shares triangles with, of those that have any. Vertices at a hard edge share none, so the
-// light doesn't cross it
-class VertexSmoothKernel extends ComputeKernel {
-
-	constructor( triangles ) {
-
-		const params = {
-			light: createLightNode().toReadOnly(),
-			result: createLightNode(),
-			vertexCount: uniform( 0, 'uint' ),
-			globalId: globalId,
-		};
-
-		const fn = wgslTagFn/* wgsl */`
-			fn compute( globalId: vec3u ) -> void {
-
-				if ( globalId.x >= 2u * ${ params.vertexCount } ) {
-
-					return;
-
-				}
-
-				// the backs come after the fronts
-				let vertex = globalId.x % ${ params.vertexCount };
-				let side = globalId.x - vertex;
-				let own = ${ params.light }[ globalId.x ];
-				let range = ${ linearTextureLoadUintFn }( ${ triangles }, vertex );
-				var sum = vec4f( 0.0 );
-				for ( var i = range.x; i < range.y; i += ${ ENTRY_LENGTH }u ) {
-
-					sum += own;
-					sum += ${ params.light }[ side + ${ linearTextureLoadUintFn }( ${ triangles }, i + 1u ).w ];
-					sum += ${ params.light }[ side + ${ linearTextureLoadUintFn }( ${ triangles }, i + 2u ).w ];
-
-				}
-
-				${ params.result }[ globalId.x ] = select( own, sum / max( sum.a, 1.0 ), sum.a > 0.0 );
 
 			}
 		`;
@@ -250,17 +198,17 @@ export class VertexLightmapCamera extends Camera {
 		// The triangles around each welded vertex, in a texture since the kernels have no storage buffers to spare: a texel per vertex with
 		// where its triangles start and end, then three per triangle with its corners in the world, the vertex's own first, along
 		// with the cumulative area share, then the welded vertices of the other two
-		this._triangles = texture( new LinearDataTexture( new Uint32Array( 4 ), 4, RGBAIntegerFormat, UnsignedIntType ) ).setName( 'vertexTriangles' );
+		this.triangles = texture( new LinearDataTexture( new Uint32Array( 4 ), 4, RGBAIntegerFormat, UnsignedIntType ) ).setName( 'vertexTriangles' );
 
 		this._size = uniform( new Vector2() );
 		this._vertexCountUniform = uniform( 0, 'uint' );
 		this._loadKernel = new VertexLoadKernel();
-		this._smoothKernel = new VertexSmoothKernel( this._triangles );
 		this._copyKernel = new VertexCopyKernel();
 		this._backPlaceholder = this._copyKernel.back;
 
-		// the light of the welded vertices, their fronts then their backs, read and written in turns
-		this._light = [ null, null ];
+		// the light of the welded vertices, their fronts then their backs
+		this.light = null;
+
 		// The cache the bake reads back at the surfaces its rays reach: the irradiance of the welded vertices, and where to find
 		// them, which is where each object's vertices start, then the welded vertex of each
 		this._bvhData = null;
@@ -362,8 +310,8 @@ export class VertexLightmapCamera extends Camera {
 		this.vertexCount = normals.length;
 		this._vertexCountUniform.value = normals.length;
 		this._updateTriangles();
-		this._light.forEach( attribute => attribute?.dispose() );
-		this._light = this._light.map( () => new StorageBufferAttribute( Math.max( 2 * normals.length, 1 ), 4 ) );
+		this.light?.dispose();
+		this.light = new StorageBufferAttribute( Math.max( 2 * normals.length, 1 ), 4 );
 
 	}
 
@@ -402,33 +350,23 @@ export class VertexLightmapCamera extends Camera {
 	}
 
 	/**
-	 * Reads the vertices' accumulated light and smooths it, for `copyToAttributes`. Call it after `renderSample` to see the bake
+	 * Reads the vertices' accumulated light into `light`, for `copyToAttributes`. Call it after `renderSample` to see the bake
 	 * progress.
 	 *
 	 * @param {WebGPUPathTracer} pathTracer
 	 */
 	updateLight( pathTracer ) {
 
-		const { _loadKernel, _smoothKernel, _light, vertexCount } = this;
+		const { _loadKernel, light, vertexCount } = this;
 		const { _renderer } = pathTracer;
 		_loadKernel.outputTarget = pathTracer._pathTracer.outputTarget;
 		_loadKernel.sampleCountTarget = pathTracer._pathTracer.sampleCountTarget;
-		_loadKernel.result = _light[ 0 ];
+		_loadKernel.result = light;
 		_loadKernel.count = 2 * vertexCount;
 		_renderer.compute( _loadKernel.kernel, _loadKernel.getDispatchSize( 2 * vertexCount ) );
 
-		_smoothKernel.vertexCount = vertexCount;
-		for ( let i = 0; i < SMOOTH_PASSES; i ++ ) {
-
-			_smoothKernel.light = _light[ 0 ];
-			_smoothKernel.result = _light[ 1 ];
-			_renderer.compute( _smoothKernel.kernel, _smoothKernel.getDispatchSize( 2 * vertexCount ) );
-			_light.reverse();
-
-		}
-
 		const { _cacheKernel, cache } = this;
-		_cacheKernel.light = _light[ 0 ];
+		_cacheKernel.light = light;
 		_cacheKernel.result = cache.value;
 		_cacheKernel.vertexCount = vertexCount;
 		_renderer.compute( _cacheKernel.kernel, _cacheKernel.getDispatchSize( 2 * vertexCount ) );
@@ -447,7 +385,7 @@ export class VertexLightmapCamera extends Camera {
 
 		const { _copyKernel } = this;
 		const vertexIds = this._meshVertexIds.get( mesh );
-		_copyKernel.light = this._light[ 0 ];
+		_copyKernel.light = this.light;
 		_copyKernel.vertexIds = vertexIds;
 		_copyKernel.front = front;
 		_copyKernel.back = back ?? this._backPlaceholder;
@@ -481,21 +419,20 @@ export class VertexLightmapCamera extends Camera {
 	dispose() {
 
 		this._loadKernel.dispose();
-		this._smoothKernel.dispose();
 		this._cacheKernel.dispose();
 		this.cache.value.dispose();
 		this.cacheIds.value.dispose();
 		this._copyKernel.dispose();
-		this._light.forEach( attribute => attribute.dispose() );
+		this.light.dispose();
 		this._meshVertexIds.forEach( attribute => attribute.dispose() );
-		this._triangles.value.dispose();
+		this.triangles.value.dispose();
 
 	}
 
 	// lands each ray on a point around the pixel's vertex, so the tracer shades it as the first hit with light sampling
 	_getCameraRayNode() {
 
-		const { _triangles, _size, _vertexCountUniform, originOffset } = this;
+		const { triangles, _size, _vertexCountUniform, originOffset } = this;
 		return wgslTagFn/* wgsl */`
 			fn getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray: ptr<function, ${ rayStruct }> ) -> bool {
 
@@ -511,20 +448,20 @@ export class VertexLightmapCamera extends Camera {
 
 				}
 
-				let start = ${ linearTextureLoadUintFn }( ${ _triangles }, vertex ).x;
-				let end = ${ linearTextureLoadUintFn }( ${ _triangles }, vertex ).y;
-				if ( start == end || ( isBack && ${ linearTextureLoadUintFn }( ${ _triangles }, vertex ).z == 0u ) ) {
+				let start = ${ linearTextureLoadUintFn }( ${ triangles }, vertex ).x;
+				let end = ${ linearTextureLoadUintFn }( ${ triangles }, vertex ).y;
+				if ( start == end || ( isBack && ${ linearTextureLoadUintFn }( ${ triangles }, vertex ).z == 0u ) ) {
 
 					return false;
 
 				}
 
 				// a triangle around the vertex by area, reusing the sample within its share
-				var entry = end - ${ ENTRY_LENGTH }u;
+				var entry = end - ${ TRIANGLE_ENTRY_LENGTH }u;
 				var low = 0.0;
-				for ( var i = start; i < end - ${ ENTRY_LENGTH }u; i += ${ ENTRY_LENGTH }u ) {
+				for ( var i = start; i < end - ${ TRIANGLE_ENTRY_LENGTH }u; i += ${ TRIANGLE_ENTRY_LENGTH }u ) {
 
-					let cdf = bitcast<f32>( ${ linearTextureLoadUintFn }( ${ _triangles }, i ).w );
+					let cdf = bitcast<f32>( ${ linearTextureLoadUintFn }( ${ triangles }, i ).w );
 					if ( sample.x < cdf ) {
 
 						entry = i;
@@ -536,15 +473,15 @@ export class VertexLightmapCamera extends Camera {
 
 				}
 
-				let high = bitcast<f32>( ${ linearTextureLoadUintFn }( ${ _triangles }, entry ).w );
+				let high = bitcast<f32>( ${ linearTextureLoadUintFn }( ${ triangles }, entry ).w );
 				let u = clamp( ( sample.x - low ) / ( high - low ), 0.0, 1.0 );
 
 				// a point weighted by the vertex's barycentric coordinate: the coordinate follows Beta( 2, 2 ),
 				// inverted in closed form, and the remainder is split uniformly between the other corners
 				let weight = 0.5 - sin( asin( 1.0 - 2.0 * u ) / 3.0 );
-				let p0 = bitcast<vec3f>( ${ linearTextureLoadUintFn }( ${ _triangles }, entry ).xyz );
-				let p1 = bitcast<vec3f>( ${ linearTextureLoadUintFn }( ${ _triangles }, entry + 1u ).xyz );
-				let p2 = bitcast<vec3f>( ${ linearTextureLoadUintFn }( ${ _triangles }, entry + 2u ).xyz );
+				let p0 = bitcast<vec3f>( ${ linearTextureLoadUintFn }( ${ triangles }, entry ).xyz );
+				let p1 = bitcast<vec3f>( ${ linearTextureLoadUintFn }( ${ triangles }, entry + 1u ).xyz );
+				let p2 = bitcast<vec3f>( ${ linearTextureLoadUintFn }( ${ triangles }, entry + 2u ).xyz );
 				let position = p0 * weight + ( 1.0 - weight ) * ( p1 * sample.y + p2 * ( 1.0 - sample.y ) );
 				let faceNormal = select( 1.0, - 1.0, isBack ) * normalize( cross( p1 - p0, p2 - p0 ) );
 
@@ -607,7 +544,7 @@ export class VertexLightmapCamera extends Camera {
 
 		} );
 
-		const data = new Uint32Array( 4 * Math.max( vertexCount + entryCount * ENTRY_LENGTH, 1 ) );
+		const data = new Uint32Array( 4 * Math.max( vertexCount + entryCount * TRIANGLE_ENTRY_LENGTH, 1 ) );
 		const floats = new Float32Array( data.buffer );
 		let start = vertexCount;
 		for ( let i = 0; i < vertexCount; i ++ ) {
@@ -615,7 +552,7 @@ export class VertexLightmapCamera extends Camera {
 			// the end moves along as the triangles are written below
 			data[ 4 * i ] = start;
 			data[ 4 * i + 1 ] = start;
-			start += counts[ i ] * ENTRY_LENGTH;
+			start += counts[ i ] * TRIANGLE_ENTRY_LENGTH;
 
 		}
 
@@ -630,13 +567,13 @@ export class VertexLightmapCamera extends Camera {
 			floats[ entry + 3 ] = cumulativeAreas[ vertex ] / totalAreas[ vertex ];
 			data[ entry + 7 ] = id1;
 			data[ entry + 11 ] = id2;
-			data[ 4 * vertex + 1 ] += ENTRY_LENGTH;
+			data[ 4 * vertex + 1 ] += TRIANGLE_ENTRY_LENGTH;
 			data[ 4 * vertex + 2 ] = isTwoSided ? 1 : 0;
 
 		} );
 
-		this._triangles.value.dispose();
-		this._triangles.value = new LinearDataTexture( data, 4, RGBAIntegerFormat, UnsignedIntType );
+		this.triangles.value.dispose();
+		this.triangles.value = new LinearDataTexture( data, 4, RGBAIntegerFormat, UnsignedIntType );
 
 	}
 

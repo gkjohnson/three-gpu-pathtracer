@@ -15,3 +15,4 @@ export * from './baking/LightmapShadingModel.js';
 export { VertexLightmapCamera } from './baking/VertexLightmapCamera.js';
 export * from './baking/VertexLightmapShadingModel.js';
 export * from './baking/VertexLightmapBaker.js';
+export * from './baking/VertexLightSmoother.js';

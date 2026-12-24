@@ -258,6 +258,7 @@ export class VertexLightmapCamera extends Camera {
 	root: Object3D;
 	originOffset: { value: number };
 	readonly vertexCount: number;
+	readonly light: StorageBufferAttribute;
 
 	getSize( target: Vector2 ): Vector2;
 	updateVertices(): void;
@@ -282,7 +283,13 @@ export interface VertexLightmapBakerOptions {
 
 }
 
-export class VertexLightmapBaker {
+export interface VertexLightmapBakerEventMap {
+
+	'update': { camera: VertexLightmapCamera };
+
+}
+
+export class VertexLightmapBaker extends EventDispatcher<VertexLightmapBakerEventMap> {
 
 	constructor( renderer: WebGPURenderer, options?: VertexLightmapBakerOptions );
 
@@ -293,6 +300,23 @@ export class VertexLightmapBaker {
 
 	setScene( scene: Scene ): Promise<void>;
 	update(): void;
+	dispose(): void;
+
+}
+
+export interface VertexLightSmootherOptions {
+
+	iterations?: number;
+
+}
+
+export class VertexLightSmoother {
+
+	constructor( renderer: WebGPURenderer, options?: VertexLightSmootherOptions );
+
+	iterations: number;
+
+	smooth( camera: VertexLightmapCamera ): void;
 	dispose(): void;
 
 }

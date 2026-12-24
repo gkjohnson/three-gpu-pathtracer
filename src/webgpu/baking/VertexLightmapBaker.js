@@ -1,5 +1,5 @@
 /** @import { DirectionalLight, Scene, WebGPURenderer } from 'three/webgpu' */
-import { DoubleSide, StorageBufferAttribute, Vector2 } from 'three/webgpu';
+import { DoubleSide, EventDispatcher, StorageBufferAttribute, Vector2 } from 'three/webgpu';
 import { WebGPUPathTracer } from '../WebGPUPathTracer.js';
 import { VertexLightmapCamera } from './VertexLightmapCamera.js';
 import { VertexLightmapShadingModel } from './VertexLightmapShadingModel.js';
@@ -8,12 +8,22 @@ import { VertexLightmapShadingModel } from './VertexLightmapShadingModel.js';
 const WARMUPS = 3;
 const WARMUP_SAMPLES = 3;
 
+// the samples between updates of the vertex attributes
+const UPDATE_SAMPLES = 5;
+
 // the share of the samples that finishes the bake, since the last few vertices take a pass each for little work
 const FINISHED_SHARE = 0.98;
 
 const _size = /* @__PURE__ */ new Vector2();
 
 const getMaterials = mesh => [ mesh.material ].flat();
+
+/**
+ * Fired every few samples and once the bake is done, before the light is written to the vertex attributes, so a listener can
+ * process the camera's `light` first, such as with `VertexLightSmoother`.
+ * @event VertexLightmapBaker#update
+ * @property {VertexLightmapCamera} camera
+ */
 
 /**
  * Bakes the light of a scene into its vertices. Every mesh gets a vertex attribute with the light arriving at each vertex, its
@@ -31,7 +41,7 @@ const getMaterials = mesh => [ mesh.material ].flat();
  * The attributes are stored on the geometry, so meshes placed differently need their own geometries. Instanced and batched
  * meshes, and glass, aren't baked.
  */
-export class VertexLightmapBaker {
+export class VertexLightmapBaker extends EventDispatcher {
 
 	/**
 	 * @param {WebGPURenderer} renderer
@@ -41,6 +51,8 @@ export class VertexLightmapBaker {
 	 * @param {Array<DirectionalLight>} [options.liveLights=[]] - Lights the app adds itself. Only what they light is baked.
 	 */
 	constructor( renderer, options = {} ) {
+
+		super();
 
 		const { attributeName = 'irradiance', samples = 32, liveLights = [] } = options;
 		this.attributeName = attributeName;
@@ -74,6 +86,7 @@ export class VertexLightmapBaker {
 		this._camera = null;
 		this._shadingModel = null;
 		this._warmups = 0;
+		this._nextUpdate = 0;
 		this._isMeasuring = false;
 
 		// counts "setScene" calls, so only the latest one starts the bake
@@ -121,6 +134,7 @@ export class VertexLightmapBaker {
 		if ( sceneId === this._sceneId ) {
 
 			this._warmups = WARMUPS;
+			this._nextUpdate = 0;
 			this._camera = camera;
 
 		}
@@ -155,7 +169,7 @@ export class VertexLightmapBaker {
 
 	}
 
-	// writes the light so far once every vertex has some, and starts over or finishes by how many samples there are
+	// writes the light so far every few samples once every vertex has some, and starts over or finishes by how many there are
 	async _measure() {
 
 		const { attributeName, pathTracer, _camera } = this;
@@ -168,7 +182,17 @@ export class VertexLightmapBaker {
 
 		}
 
+		const isWarm = this._warmups > 0 && avg >= WARMUP_SAMPLES;
+		const isFinished = this._warmups === 0 && avg >= FINISHED_SHARE * pathTracer.maxSamples;
+		if ( ! isWarm && ! isFinished && avg < this._nextUpdate ) {
+
+			return;
+
+		}
+
+		this._nextUpdate = avg + UPDATE_SAMPLES;
 		_camera.updateLight( pathTracer );
+		this.dispatchEvent( { type: 'update', camera: _camera } );
 		_camera.forEachMesh( mesh => {
 
 			const { attributes } = mesh.geometry;
@@ -177,12 +201,13 @@ export class VertexLightmapBaker {
 
 		} );
 
-		if ( this._warmups > 0 && avg >= WARMUP_SAMPLES ) {
+		if ( isWarm ) {
 
 			this._warmups --;
+			this._nextUpdate = UPDATE_SAMPLES;
 			pathTracer.reset();
 
-		} else if ( this._warmups === 0 && avg >= FINISHED_SHARE * pathTracer.maxSamples ) {
+		} else if ( isFinished ) {
 
 			this.complete = true;
 

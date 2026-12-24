@@ -13,7 +13,7 @@ import { attribute, uniform } from 'three/tsl';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { LoaderElement } from './src/LoaderElement.js';
-import { VertexLightmapBaker } from 'three-gpu-pathtracer/webgpu';
+import { VertexLightmapBaker, VertexLightSmoother } from 'three-gpu-pathtracer/webgpu';
 
 const CEILING_INTENSITY = 3;
 
@@ -70,6 +70,9 @@ async function init() {
 		loader.setStage( stage, progress, samples );
 
 	} );
+
+	const smoother = new VertexLightSmoother( renderer );
+	baker.addEventListener( 'update', ( { camera } ) => smoother.smooth( camera ) );
 
 	// the view draws the same geometry, unlit, from the baked irradiance
 	scene = new Scene();
