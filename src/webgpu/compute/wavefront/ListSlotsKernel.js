@@ -4,7 +4,7 @@ import { ComputeKernel } from '../ComputeKernel.js';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { rayDataStruct, slotListsStruct, NO_PIXEL, SLOT_LIST_COUNT, SHADE_LIST } from './structs.js';
 
-// Fills the shade list with the live slots after a pool resize
+// Fills the shade list with the live slots after a pool resize, and counts the idle ones as free
 export class ListSlotsKernel extends ComputeKernel {
 
 	constructor() {
@@ -22,8 +22,15 @@ export class ListSlotsKernel extends ComputeKernel {
 			fn compute( rayCount: u32, globalId: vec3u ) -> void {
 
 				let index = globalId.x;
-				if ( index >= rayCount || ${ params.rayDataStorage }[ index ].pixelIndex == ${ NO_PIXEL }u ) {
+				if ( index >= rayCount ) {
 
+					return;
+
+				}
+
+				if ( ${ params.rayDataStorage }[ index ].pixelIndex == ${ NO_PIXEL }u ) {
+
+					atomicAdd( &${ params.slotLists }.freeCount, 1u );
 					return;
 
 				}
