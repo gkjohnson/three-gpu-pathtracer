@@ -880,6 +880,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._blitQuad = new FullScreenQuad( new RenderToScreenNodeMaterial() );
 
+		// the updates whose gpu work isn't done yet
+		this._queuedUpdates = 0;
+
 		// adaptive frame budget and preview state
 		this._timingCount = 0;
 		this._frameTimeTotal = 0;
@@ -1009,6 +1012,15 @@ export class WebGPUPathTracer extends EventDispatcher {
 		 * @default true
 		 */
 		this.renderToCanvas = true;
+
+		/**
+		 * The most {@link WebGPUPathTracer#renderSample} calls to queue on the GPU. Calls past it don't trace, since
+		 * work that isn't drawn to the canvas otherwise piles up and delays the next frame that is. Set it to
+		 * `Infinity` to call `renderSample` in a loop.
+		 * @type {number}
+		 * @default 3
+		 */
+		this.maxQueuedUpdates = 3;
 
 		/**
 		 * Whether to generate the attributes in {@link WebGPUPathTracer#commonAttributes} on
@@ -1811,6 +1823,24 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	}
 
+	// Traces unless the gpu is still busy with enough of the calls before
+	_queueUpdate() {
+
+		if ( this._queuedUpdates >= this.maxQueuedUpdates ) {
+
+			return;
+
+		}
+
+		this._pathTracer.update();
+		this._readTiming();
+
+		const onDone = () => this._queuedUpdates --;
+		this._queuedUpdates ++;
+		this._renderer.backend.device.queue.onSubmittedWorkDone().then( onDone, onDone );
+
+	}
+
 	// Adapts the frame budget to the tracer's latest gpu time measurement
 	_readTiming() {
 
@@ -1987,8 +2017,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			pathTracer.lowResMode = lowResMode;
 			pathTracer.stableNoise = this.stableNoise;
-			pathTracer.update();
-			this._readTiming();
+			this._queueUpdate();
 			rendered = true;
 
 		}
