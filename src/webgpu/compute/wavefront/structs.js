@@ -22,8 +22,8 @@ const rayDataMembers = {
 
 	origin: 'vec3f',
 
-	// whether every scatter so far has been transmissive, for the background modes
-	isFullyTransmissive: 'uint',
+	// whether the path still shows what the camera sees, with only transmissive scatters so far
+	isCameraPath: 'uint',
 
 	direction: 'vec3f',
 	pixelIndex: 'uint',
@@ -106,7 +106,7 @@ export const traceQueuedRayStruct = new StructTypeNode( {
 	maxDist: 'float',
 
 	direction: 'vec3f',
-	_alignment0: 'uint',
+	isCameraPath: 'uint',
 
 	// shadow rays only: the optical depth of the media the ray starts in
 	mediumDepth: 'vec3f',

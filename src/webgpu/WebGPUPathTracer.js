@@ -375,6 +375,8 @@ function getArrayCameraRayFn( arrayCamera ) {
  *
  * @note These fields on three.js objects are read in addition to their own:
  * - `Object3D.visibleToShadowRays`: set to false so the object casts no shadows from sampled lights.
+ * - `Object3D.visibleToCameraRays`: set to false to hide the object from the camera, directly and through glass. It
+ *   still casts shadows and shows in reflections.
  * - `Material.matte`: renders the object transparent against the rest of the scene, for compositing.
  * - `MeshPhysicalMaterial.scatterStrength`, `scatterStrengthMap` (alpha channel), `multiscatterColor`,
  *   `multiscatterColorMap` and `scatterAnisotropy`: scattering in transmissive materials, following the proposed

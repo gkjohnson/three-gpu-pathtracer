@@ -250,7 +250,7 @@ export class LogicKernel extends ComputeKernel {
 
 						// the segment escaped the scene: gather the environment for opaque paths, or
 						// the background for camera segments and fully transmissive paths
-						if ( input.hit.bounce > 0u && input.isFullyTransmissive == 0u ) {
+						if ( input.hit.bounce > 0u && input.isCameraPath == 0u ) {
 
 							var misWeight = 1.0;
 							if ( isMISWeighted ) {

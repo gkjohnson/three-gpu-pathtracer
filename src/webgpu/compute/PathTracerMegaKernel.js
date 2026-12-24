@@ -211,7 +211,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				var throughputColor = vec3f( 1.0 );
 				var scatterPdf = 1.0;
 				var minPdf = 1.0;
-				var isFullyTransmissive = true;
+				var isCameraPath = true;
 
 				// alpha pass throughs move the traversal start, "rayStart" along the ray, and keep the origin for MIS
 				var alphaDepth = 0u;
@@ -269,7 +269,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							scatterDist = ${ sampleFogDistanceFn }( medium, throughputColor, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DISTANCE } ) );
 						` }
 						traceRay.maxDist = select( maxDist, select( scatterDist, min( maxDist, scatterDist ), maxDist > 0.0 ), scatterDist > 0.0 );
-						didHitSurface = ${ raycastFirstHitFn }( traceRay, &hitResult );
+						didHitSurface = ${ raycastFirstHitFn }( traceRay, isCameraPath, &hitResult );
 
 					}
 
@@ -283,7 +283,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							var stepWeight = vec3f( 0.0 );
 							let walkStep = ${ walkMediumStepFn }(
 								medium, throughputColor, maxSubsurfaceBounces,
-								&traceRay, &hitResult, &stepWeight, &subsurfaceBounces,
+								&traceRay, isCameraPath, &hitResult, &stepWeight, &subsurfaceBounces,
 							);
 							throughputColor *= stepWeight;
 
@@ -300,7 +300,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							}
 
 							mediumScattered = true;
-							isFullyTransmissive = false;
+							isCameraPath = false;
 							${ rngNextBounce }();
 
 						}
@@ -371,7 +371,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					} else {
 
 						// escaped: the environment, or the background for camera segments and fully transmissive paths
-						if ( bounce > 0u && ! isFullyTransmissive ) {
+						if ( bounce > 0u && ! isCameraPath ) {
 
 							var misWeight = 1.0;
 							if ( isMISWeighted ) {
@@ -479,7 +479,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							scatterRec.pdf = ${ henyeyGreensteinPdfFn }( dot( ray.direction, scatterRec.direction ), medium.anisotropy );
 							scatterRec.color = vec3f( scatterRec.pdf );
 							isTerminated = fogBounces >= maxFogBounces;
-							isFullyTransmissive = false;
+							isCameraPath = false;
 							fogBounces ++;
 
 						} else
@@ -611,7 +611,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 						isTerminated = all( scatterRec.color == vec3f( 0.0 ) ) || ${ isTerminatingScatterFunc }( scatterRec );
 						let isTransmissive = scatterRec.scatterType == ${ SCATTER_TRANSMISSION }u;
-						isFullyTransmissive = isFullyTransmissive && isTransmissive;
+						isCameraPath = isCameraPath && isTransmissive;
 
 						// the bounce also counts toward its kind's limit
 						let maxTypeBounces = vec3u( maxDiffuseBounces, maxGlossyBounces, maxTransmissiveBounces );

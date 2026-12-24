@@ -1,7 +1,7 @@
 /** @import { Box3, Object3D } from 'three/webgpu' */
 import { BufferAttribute, BufferGeometry, StructTypeNode, Vector4, Mesh, SkinnedMesh, Matrix3, Matrix4, Raycaster, Triangle, Vector3, MeshBasicMaterial, DoubleSide } from 'three/webgpu';
 import { BVHComputeData, intersectRayTriangle, bvhNodeBoundsStruct, bvhNodeStruct, rayStruct, wgslTagFn, contextProxyFn } from 'three-mesh-bvh/webgpu';
-import { float, uint } from 'three/tsl';
+import { bool, float, uint } from 'three/tsl';
 import { SkinnedMeshBVH, MeshBVH, SAH, NOT_INTERSECTED, INTERSECTED, STOP_TRAVERSAL, OrientedBox } from 'three-mesh-bvh';
 import { getFogShadowDistanceFn } from './medium.wgsl.js';
 import { ifFeature } from './features.js';
@@ -27,6 +27,7 @@ const _raycastTarget = {
 const RECORD_VISIBLE_WORD = 32;
 const RECORD_MATERIAL_INDEX_WORD = 35;
 const RECORD_VISIBLE_TO_SHADOW_RAYS_WORD = 36;
+const RECORD_VISIBLE_TO_CAMERA_RAYS_WORD = 37;
 const RECORD_COLOR_WORD = 40;
 const objectRecordStruct = new StructTypeNode( {
 	matrixWorld: 'mat4x4f',
@@ -36,9 +37,9 @@ const objectRecordStruct = new StructTypeNode( {
 	attributesOffset: 'uint',
 	materialIndex: 'uint',
 	visibleToShadowRays: 'uint',
+	visibleToCameraRays: 'uint',
 	_alignment0: 'uint',
 	_alignment1: 'uint',
-	_alignment2: 'uint',
 	color: 'vec4f',
 }, 'PathTracerObjectRecord' );
 
@@ -376,9 +377,13 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		const getHitTransmission = contextProxyFn( 'shadingModel.fns.getHitTransmission' );
 		const getMaterialMedium = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
 
+		// TODO: move these onto a ray struct of our own once three-mesh-bvh's "intersectRayTriangle" accepts one
+		// (three-mesh-bvh#1059)
+
 		// the object being traversed, set when the ray is transformed into its space
 		const currentObjectIndex = uint().toVar( 'bvh_objectIndex' );
 		const scratchRayScalar = float( 1.0 ).toVar( 'bvh_rayScalar' );
+		const isCameraPathVar = bool( false ).toVar( 'bvh_isCameraPath' );
 
 		// the world distance at which the ray enters the bounds, or - 1 when it misses them
 		const rayBoundsDistance = wgslTagFn/* wgsl */`
@@ -490,9 +495,23 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		};
 
 		// the nearest hit on the material's visible side, past fully transparent and alpha tested surfaces
-		fns.raycastFirstHit = this.getShapecastFn( {
+		const traverseFirstHit = this.getShapecastFn( {
 			...raycastOptions,
-			name: 'raycastFirstHit',
+			name: 'traverseFirstHit',
+			// objects hidden from the camera are skipped on its paths
+			transformShapeFn: wgslTagFn/* wgsl */`
+				fn transformFirstHitRay( ray: ptr<function, ${ rayStruct }>, objectIndex: u32 ) -> bool {
+
+					if ( ${ isCameraPathVar } && ${ storage.objects }[ objectIndex ].visibleToCameraRays == 0u ) {
+
+						return false;
+
+					}
+
+					return ${ raycastOptions.transformShapeFn }( ray, objectIndex );
+
+				}
+			`,
 			intersectRangeFn: wgslTagFn/* wgsl */`
 				fn intersectRange( ray: ${ rayStruct }, offset: u32, count: u32, indexOffset: u32, attributesOffset: u32, result: ptr<function, ${ intersectionResultStruct }> ) -> u32 {
 
@@ -536,6 +555,18 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 				}
 			`,
 		} );
+
+		// "isCameraPath" is whether the path still shows what the camera sees, with only transmissive scatters so far
+		const raycastFirstHit = wgslTagFn/* wgsl */`
+			fn raycastFirstHit( ray: ${ rayStruct }, isCameraPath: bool, result: ptr<function, ${ intersectionResultStruct }> ) -> bool {
+
+				${ isCameraPathVar } = isCameraPath;
+				return ${ traverseFirstHit }( ray, result );
+
+			}
+		`;
+		raycastFirstHit.outputType = intersectionResultStruct;
+		fns.raycastFirstHit = raycastFirstHit;
 
 		// shadow rays hit both sides, pass through the objects not visible to them and partially transparent
 		// surfaces, and stop at the first opaque hit
@@ -679,12 +710,14 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 				}
 			`,
-			// objects that aren't volumes are skipped
+			// objects that aren't volumes are skipped, and those hidden from the camera, since this finds the volumes the
+			// camera is inside of
 			transformShapeFn: wgslTagFn/* wgsl */`
 				fn transformVolumeRay( ray: ptr<function, ${ rayStruct }>, objectIndex: u32 ) -> bool {
 
-					let isVolume = ${ getMaterialMedium }( ${ storage.objects }[ objectIndex ].materialIndex ).volume;
-					return isVolume && ${ raycastOptions.transformShapeFn }( ray, objectIndex );
+					let object = &${ storage.objects }[ objectIndex ];
+					let isVolume = ${ getMaterialMedium }( object.materialIndex ).volume;
+					return isVolume && object.visibleToCameraRays != 0u && ${ raycastOptions.transformShapeFn }( ray, objectIndex );
 
 				}
 			`,
@@ -847,9 +880,11 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		super.writeObjectRecord( info, premultiplyMatrix, writeOffset, targetBuffer );
 		this.writeMaterialData( info, writeOffset, targetBuffer );
 
-		// whether shadow rays see the object
+		// whether shadow and camera rays see the object
 		const recordBufferU32 = new Uint32Array( targetBuffer );
-		recordBufferU32[ writeOffset * objectRecordStruct.getLength() + RECORD_VISIBLE_TO_SHADOW_RAYS_WORD ] = info.object.visibleToShadowRays === false ? 0 : 1;
+		const recordOffset = writeOffset * objectRecordStruct.getLength();
+		recordBufferU32[ recordOffset + RECORD_VISIBLE_TO_SHADOW_RAYS_WORD ] = info.object.visibleToShadowRays === false ? 0 : 1;
+		recordBufferU32[ recordOffset + RECORD_VISIBLE_TO_CAMERA_RAYS_WORD ] = info.object.visibleToCameraRays === false ? 0 : 1;
 
 	}
 

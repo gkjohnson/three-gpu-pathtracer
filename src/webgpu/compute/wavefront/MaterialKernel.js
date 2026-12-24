@@ -82,7 +82,7 @@ export class MaterialKernel extends ComputeKernel {
 		const queueRayFn = wgslTagFn/* wgsl */`
 			fn queueRay(
 				index: u32, input: ${ rayDataStruct }, origin: vec3f, direction: vec3f, rngIndex: u32, maxDist: f32,
-				medium: ${ mediumStruct }, throughput: vec3f,
+				medium: ${ mediumStruct }, throughput: vec3f, isCameraPath: u32,
 			) -> void {
 
 				let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
@@ -95,6 +95,7 @@ export class MaterialKernel extends ComputeKernel {
 				var queuedRay: ${ traceQueuedRayStruct };
 				queuedRay.origin = origin;
 				queuedRay.direction = direction;
+				queuedRay.isCameraPath = isCameraPath;
 				queuedRay.maxDist = select( maxDist, select( scatterDist, min( maxDist, scatterDist ), maxDist > 0.0 ), scatterDist > 0.0 );
 
 				let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );
@@ -165,7 +166,7 @@ export class MaterialKernel extends ComputeKernel {
 					var shadowStack = medium.stack;
 					var emission = vec3f( 0.0 );
 					var minPdf = input.minPdf;
-					var isFullyTransmissive = 0u;
+					var isCameraPath = 0u;
 					var keepsScatterPdf = false;
 					var fogBounces = input.fogBounces;
 					var bounceCounts = input.bounceCounts;
@@ -274,7 +275,7 @@ export class MaterialKernel extends ComputeKernel {
 								let maxDist = max( input.maxDist - input.hit.dist, 0.0 );
 								${ queueRayFn }(
 									index, input, alphaOrigin, input.direction, input.hit.bounce + input.alphaDepth + 1u + input.subsurfaceBounces,
-									maxDist, medium, throughputColor,
+									maxDist, medium, throughputColor, input.isCameraPath,
 								);
 								rayDataStorage[ index ].rayStart = input.rayStart + input.hit.dist;
 								rayDataStorage[ index ].maxDist = maxDist;
@@ -349,7 +350,7 @@ export class MaterialKernel extends ComputeKernel {
 
 						isTerminated = all( scatterRec.color == vec3f( 0.0 ) ) || ${ isTerminatingScatterFunc }( scatterRec );
 						let isTransmissive = scatterRec.scatterType == ${ SCATTER_TRANSMISSION }u;
-						isFullyTransmissive = input.isFullyTransmissive & select( 0u, 1u, isTransmissive );
+						isCameraPath = input.isCameraPath & select( 0u, 1u, isTransmissive );
 
 						// the bounce also counts toward its kind's limit
 						let maxTypeBounces = vec3u( maxDiffuseBounces, maxGlossyBounces, maxTransmissiveBounces );
@@ -422,7 +423,7 @@ export class MaterialKernel extends ComputeKernel {
 					rayDataStorage[ index ].scatterPdf = select( scatterRec.pdf, 0.0, isTerminated );
 					rayDataStorage[ index ].misPdf = select( scatterRec.pdf, input.misPdf, keepsScatterPdf );
 					rayDataStorage[ index ].minPdf = minPdf;
-					rayDataStorage[ index ].isFullyTransmissive = isFullyTransmissive;
+					rayDataStorage[ index ].isCameraPath = isCameraPath;
 					rayDataStorage[ index ].emission = emission;
 					rayDataStorage[ index ].hit.bounce = newBounce;
 					rayDataStorage[ index ].fogBounces = fogBounces;
@@ -448,7 +449,7 @@ export class MaterialKernel extends ComputeKernel {
 
 							${ queueRayFn }(
 								index, input, bounceOrigin, scatterRec.direction, newBounce + input.alphaDepth + input.subsurfaceBounces,
-								0.0, medium, throughputColor * scatterRec.color / scatterRec.pdf,
+								0.0, medium, throughputColor * scatterRec.color / scatterRec.pdf, isCameraPath,
 							);
 
 						}

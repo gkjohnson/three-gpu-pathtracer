@@ -176,7 +176,7 @@ export class CameraRayKernel extends ComputeKernel {
 				record.scatterColor = vec3f( 1.0 );
 				record.scatterPdf = 1.0;
 				record.minPdf = 1.0;
-				record.isFullyTransmissive = 1u;
+				record.isCameraPath = 1u;
 				record.maxDist = ray.maxDist;
 				record.shadowRayIntersectionIndex = - 1;
 				record.dispersionWavelength = - ${ sampleDispersionWavelengthFunc }( ${ rand1 }( ${ RNG_INDEX_DISPERSION_WAVELENGTH } ) );
@@ -203,6 +203,7 @@ export class CameraRayKernel extends ComputeKernel {
 				var queuedRay: ${ traceQueuedRayStruct };
 				queuedRay.origin = ray.origin;
 				queuedRay.direction = ray.direction;
+				queuedRay.isCameraPath = record.isCameraPath;
 				queuedRay.maxDist = select( ray.maxDist, select( scatterDist, min( ray.maxDist, scatterDist ), ray.maxDist > 0.0 ), scatterDist > 0.0 );
 
 				let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );

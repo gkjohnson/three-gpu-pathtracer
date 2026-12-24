@@ -26,6 +26,7 @@ declare module 'three' {
 	export interface Object3D {
 
 		visibleToShadowRays?: boolean;
+		visibleToCameraRays?: boolean;
 
 	}
 
