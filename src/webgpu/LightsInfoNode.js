@@ -1,6 +1,6 @@
 import { storage, uniform } from 'three/tsl';
 import { StorageBufferAttribute, HalfFloatType } from 'three/webgpu';
-import { wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { contextProxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { AtlasTexture } from './AtlasTexture.js';
 import { EquirectHdrInfoNode } from './EquirectHdrInfoNode.js';
 import { EmissiveTrianglesInfo } from './EmissiveTrianglesInfo.js';
@@ -97,6 +97,7 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 	_initFns() {
 
 		const { bufferNode, countNode, iesAtlas, envInfo, emissiveTriangles } = this;
+		const getLightScaleFn = contextProxyFn( 'shadingModel.fns.getLightScale' );
 
 		this.isLightVisibleToCamera = wgslTagFn/* wgsl */`
 			fn isLightVisibleToCamera( index: u32 ) -> bool {
@@ -107,14 +108,14 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 		`;
 
 		// A cheap estimate of how much light reaches a position from a light, ignoring occlusion and
-		// the surface orientation, used to choose which light to sample.
+		// the surface orientation, used to choose which light to sample. "bounce" is the vertex's at the position.
 		// TODO: weigh lights below the surface's horizon to zero using its normal, skipped for
 		// transmissive surfaces. Forward hit MIS would then need the previous vertex's normal too.
 		this.getLightWeight = wgslTagFn/* wgsl */`
-			fn getLightWeight( index: u32, position: vec3f ) -> f32 {
+			fn getLightWeight( index: u32, position: vec3f, bounce: u32 ) -> f32 {
 
 				let light = ${ bufferNode }[ index ];
-				let power = ${ luminanceFn }( light.color * light.intensity );
+				let power = ${ luminanceFn }( light.color * light.intensity ) * ${ getLightScaleFn }( index, bounce );
 				if ( light.lightType == ${ SPOT_LIGHT_TYPE } ) {
 
 					// the most any point on the spot's disc lights the position. Ies profiles are not
@@ -162,13 +163,13 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 
 		// the total estimated weight of the lights, the environment and the emissive triangles at the position
 		this.getLightsWeight = wgslTagFn/* wgsl */`
-			fn getLightsWeight( position: vec3f ) -> f32 {
+			fn getLightsWeight( position: vec3f, bounce: u32 ) -> f32 {
 
 				var total = ${ envInfo.getWeight }();
 				${ ifFeature( 'EMISSIVE_TRIANGLES' )/* wgsl */`total += ${ emissiveTriangles.getWeight }( position );` }
 				for ( var i = 0u; i < ${ countNode }; i ++ ) {
 
-					total += ${ this.getLightWeight }( i, position );
+					total += ${ this.getLightWeight }( i, position, bounce );
 
 				}
 
@@ -180,7 +181,7 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 		// Returns the pdf of the light sampling choosing the environment and then the direction, which paths escaping
 		// to the environment are weighted against. Zero without an environment
 		this.getEnvironmentPdf = wgslTagFn/* wgsl */`
-			fn getEnvironmentPdf( position: vec3f, direction: vec3f ) -> f32 {
+			fn getEnvironmentPdf( position: vec3f, direction: vec3f, bounce: u32 ) -> f32 {
 
 				let envWeight = ${ envInfo.getWeight }();
 				if ( envWeight <= 0.0 ) {
@@ -189,7 +190,7 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 
 				}
 
-				return ${ envInfo.getDirPdf }( direction ) * envWeight / ${ this.getLightsWeight }( position );
+				return ${ envInfo.getDirPdf }( direction ) * envWeight / ${ this.getLightsWeight }( position, bounce );
 
 			}
 		`;
@@ -198,11 +199,11 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 		// environment, or the light count plus one for the emissive triangles. The pdf is zero when nothing can light the
 		// position.
 		this.selectLight = wgslTagFn/* wgsl */`
-			fn selectLight( position: vec3f, r: f32, selectionPdf: ptr<function, f32> ) -> u32 {
+			fn selectLight( position: vec3f, r: f32, bounce: u32, selectionPdf: ptr<function, f32> ) -> u32 {
 
 				let count = ${ countNode };
 				let envWeight = ${ envInfo.getWeight }();
-				let totalWeight = ${ this.getLightsWeight }( position );
+				let totalWeight = ${ this.getLightsWeight }( position, bounce );
 				if ( totalWeight <= 0.0 ) {
 
 					*selectionPdf = 0.0;
@@ -230,7 +231,7 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 				var index = count;
 				for ( var i = 0u; i < count; i ++ ) {
 
-					let lightWeight = ${ this.getLightWeight }( i, position );
+					let lightWeight = ${ this.getLightWeight }( i, position, bounce );
 					accumulated += lightWeight;
 					if ( lightWeight > 0.0 ) {
 
@@ -257,7 +258,7 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 				var weight = envWeight;
 				if ( index < count ) {
 
-					weight = ${ this.getLightWeight }( index, position );
+					weight = ${ this.getLightWeight }( index, position, bounce );
 
 				}
 
@@ -354,11 +355,11 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 		// and samples a direction to it. "random.x" picks the light, "random.y" the emissive triangle and "random.zw"
 		// the point on it. The record's pdf includes the selection's, and is zero when nothing is picked
 		this.sampleLight = wgslTagFn/* wgsl */`
-			fn sampleLight( position: vec3f, random: vec4f ) -> ${ lightRecordStruct } {
+			fn sampleLight( position: vec3f, random: vec4f, bounce: u32 ) -> ${ lightRecordStruct } {
 
 				var lightRec: ${ lightRecordStruct };
 				var selectionPdf = 0.0;
-				let lightIndex = ${ this.selectLight }( position, random.x, &selectionPdf );
+				let lightIndex = ${ this.selectLight }( position, random.x, bounce, &selectionPdf );
 				if ( selectionPdf <= 0.0 ) {
 
 					return lightRec;
@@ -387,6 +388,7 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 				} else {
 
 					lightRec = ${ this.randomLightSample }( lightIndex, position, random.zw );
+					lightRec.emission *= ${ getLightScaleFn }( lightIndex, bounce );
 
 				}
 
@@ -465,18 +467,19 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 
 		// Returns the light of the area lights a ray passes between "start" and "end" along it, each clamped at the
 		// segment's depth, as in Cycles. When "isMISWeighted" each is weighted against the light sampling at the ray's
-		// origin. Camera rays only see visibleToCameraRays lights. The alpha is one if a light was hit
+		// origin, whose bounce is "misBounce". Camera rays only see visibleToCameraRays lights. The alpha is one if a
+		// light was hit
 		this.getLightHits = wgslTagFn/* wgsl */`
 			fn getLightHits(
 				origin: vec3f, direction: vec3f, start: f32, end: f32,
-				throughput: vec3f, scatterPdf: f32, isMISWeighted: bool, bounce: u32,
+				throughput: vec3f, scatterPdf: f32, isMISWeighted: bool, bounce: u32, misBounce: u32,
 			) -> vec4f {
 
 				// NEE's total weight at the ray's origin
 				var lightTotalWeight = 0.0;
 				if ( isMISWeighted ) {
 
-					lightTotalWeight = ${ this.getLightsWeight }( origin );
+					lightTotalWeight = ${ this.getLightsWeight }( origin, misBounce );
 
 				}
 
@@ -493,11 +496,18 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 					var lightRec: ${ lightRecordStruct };
 					if ( ${ this.intersectLightAtIndex }( origin, direction, i, &lightRec ) && lightRec.dist > start && lightRec.dist < end ) {
 
+						// camera rays have no vertex to light
+						if ( bounce > 0u ) {
+
+							lightRec.emission *= ${ getLightScaleFn }( i, misBounce );
+
+						}
+
 						var misWeight = 1.0;
 						// nothing can be chosen by the light sampling where no light has any weight
 						if ( isMISWeighted && lightTotalWeight > 0.0 ) {
 
-							let selectionPdf = ${ this.getLightWeight }( i, origin ) / lightTotalWeight;
+							let selectionPdf = ${ this.getLightWeight }( i, origin, misBounce ) / lightTotalWeight;
 							misWeight = ${ misHeuristicFn }( scatterPdf, lightRec.pdf * selectionPdf );
 
 						}
@@ -515,17 +525,17 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 		`;
 
 		// Returns the MIS weight of emission hit by a bsdf ray against sampling the same point as a light, or one if the
-		// point can't be sampled
+		// point can't be sampled. "bounce" is the vertex's at the ray's origin
 		this.getEmissiveHitWeight = wgslTagFn/* wgsl */`
 			fn getEmissiveHitWeight(
-				origin: vec3f, position: vec3f, normal: vec3f, objectIndex: u32, triangleIndex: u32, scatterPdf: f32,
+				origin: vec3f, position: vec3f, normal: vec3f, objectIndex: u32, triangleIndex: u32, scatterPdf: f32, bounce: u32,
 			) -> f32 {
 
 				${ ifFeature( 'EMISSIVE_TRIANGLES' )/* wgsl */`
 					let trianglePdf = ${ emissiveTriangles.getPdf }( origin, position, normal, objectIndex, triangleIndex );
 					if ( trianglePdf > 0.0 ) {
 
-						let selectionPdf = ${ emissiveTriangles.getWeight }( origin ) / ${ this.getLightsWeight }( origin );
+						let selectionPdf = ${ emissiveTriangles.getWeight }( origin ) / ${ this.getLightsWeight }( origin, bounce );
 						return ${ misHeuristicFn }( scatterPdf, trianglePdf * selectionPdf );
 
 					}

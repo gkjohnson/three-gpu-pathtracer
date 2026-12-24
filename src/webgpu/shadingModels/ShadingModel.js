@@ -74,6 +74,7 @@ export class ShadingModel {
 			applyDispersion: null,
 			isAuxSurface: null,
 			isMatte: null,
+			getLightScale: null,
 		}, proxyFn );
 		this.textureAtlas = new AtlasTexture();
 		this.features = new MaterialFeatures();
@@ -138,6 +139,9 @@ export class ShadingModel {
 	 * - "fns.isAuxSurface": ( surface, scatter ) -> bool, whether the denoiser's guides show the surface rather than
 	 *   what it reflects or transmits. Defaults to true.
 	 * - "fns.isMatte": ( surface ) -> bool, whether the surface renders transparent to the camera. Defaults to false.
+	 * - "fns.getLightScale": ( lightIndex, bounce ) -> f32, how much of a light's intensity reaches the path's vertex at
+	 *   "bounce", 0 being the first one the camera sees. The index is the light's among the scene's lights, which doesn't
+	 *   include emissive meshes or the environment. A light scaled to 0 is never sampled. Defaults to 1.
 	 */
 	updateFunctions() {
 
@@ -279,6 +283,16 @@ export class ShadingModel {
 			fn isMatte( surf: ${ structs.surfaceRecord } ) -> bool {
 
 				return false;
+
+			}
+
+		`;
+
+		fns.getLightScale = wgslTagFn/* wgsl */`
+
+			fn getLightScale( lightIndex: u32, bounce: u32 ) -> f32 {
+
+				return 1.0;
 
 			}
 

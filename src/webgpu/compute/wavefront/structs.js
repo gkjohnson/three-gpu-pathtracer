@@ -45,6 +45,9 @@ const rayDataMembers = {
 	// shadow rays
 	misPdf: 'float',
 
+	// the bounce of the vertex that pdf is from, whose lights are sampled in its place
+	misBounce: 'uint',
+
 	// alpha test pass throughs, counted separately from the bounce count, and how far along the ray they
 	// moved the start of its traversal. The ray keeps the origin it scattered from
 	alphaDepth: 'uint',
