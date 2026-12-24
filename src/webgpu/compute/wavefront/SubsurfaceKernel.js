@@ -60,7 +60,7 @@ export class SubsurfaceKernel extends ComputeKernel {
 
 				for ( var i = 0u; i < stepsPerPass; i ++ ) {
 
-					${ isCameraPath } = input.isFullyTransmissive != 0u && ! hasScattered;
+					${ isCameraPath } = input.isCameraPath != 0u && ! hasScattered;
 					var stepWeight = vec3f( 0.0 );
 					let walkStep = ${ walkMediumStepFn }(
 						medium, input.throughputColor * weight / input.scatterPdf, maxSubsurfaceBounces,
@@ -109,7 +109,7 @@ export class SubsurfaceKernel extends ComputeKernel {
 				if ( hasScattered ) {
 
 					rayDataStorage[ index ].mediumScattered = 1u;
-					rayDataStorage[ index ].isFullyTransmissive = 0u;
+					rayDataStorage[ index ].isCameraPath = 0u;
 
 				}
 

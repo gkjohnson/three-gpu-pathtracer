@@ -39,7 +39,7 @@ export class TraceRayKernel extends ComputeKernel {
 				let queuedRay: ${ traceQueuedRayStruct } = ${ params.rayQueue }.rays[ index ];
 				let ray = Ray( queuedRay.origin, queuedRay.direction, queuedRay.maxDist );
 				var hitResult: ${ raycastOutput };
-				${ isCameraPath } = queuedRay.isFullyTransmissive != 0u;
+				${ isCameraPath } = queuedRay.isCameraPath != 0u;
 				if ( ${ raycastFirstHitFn }( ray, &hitResult ) ) {
 
 					rayIntersectionsStorage[ index ].barycoord = hitResult.barycoord;

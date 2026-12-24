@@ -23,8 +23,8 @@ const _raycastTarget = {
 	material: /* @__PURE__ */ new MeshBasicMaterial( { side: DoubleSide } ),
 };
 
-// whether the first hit traced is for a path that shows the background, which passes the objects hidden from the camera.
-// The kernels set it before the raycast
+// whether the path traced still shows what the camera sees, which passes the objects hidden from the camera: only
+// transmissive scatters so far. The kernels set it before the raycast
 export const isCameraPath = /* @__PURE__ */ bool( false ).toVar( 'bvh_isCameraPath' );
 
 // three-mesh-bvh's object record with the material fields appended, and the words they're written at
