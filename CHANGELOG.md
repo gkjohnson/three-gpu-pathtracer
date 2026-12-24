@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: The wavefront no longer keeps CPU copies of its GPU buffers, which saves up to roughly 200 MB of memory.
 - WebGPUPathTracer: The wavefront kernels run only over the path slots with work, kept in lists, which renders faster.
 - WebGPUPathTracer: "renderSample" queues up to three calls' work on the GPU, and calls past that add no samples.
+- WebGPUPathTracer: The wavefront keeps its path buffers when the frame budget shrinks, unless it uses less than a quarter of them, rather than replacing them at every change.
 
 ### Fixed
 - WebGPUPathTracer: Scenes with a FogVolumeNodeMaterial crashing.
