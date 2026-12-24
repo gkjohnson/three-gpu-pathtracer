@@ -377,6 +377,9 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		const getHitTransmission = contextProxyFn( 'shadingModel.fns.getHitTransmission' );
 		const getMaterialMedium = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
 
+		// TODO: move these onto a ray struct of our own once three-mesh-bvh's "intersectRayTriangle" accepts one
+		// (three-mesh-bvh#1059)
+
 		// the object being traversed, set when the ray is transformed into its space
 		const currentObjectIndex = uint().toVar( 'bvh_objectIndex' );
 		const scratchRayScalar = float( 1.0 ).toVar( 'bvh_rayScalar' );
