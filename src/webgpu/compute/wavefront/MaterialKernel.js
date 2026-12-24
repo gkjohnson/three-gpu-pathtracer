@@ -68,9 +68,6 @@ export class MaterialKernel extends ComputeKernel {
 				queuedRay.origin = shadowRay.origin;
 				queuedRay.direction = shadowRay.direction;
 				queuedRay.maxDist = shadowRay.maxDist;
-				queuedRay.pixelIndex = input.pixelIndex;
-				queuedRay.rngIndex = input.hit.bounce + input.alphaDepth + input.subsurfaceBounces;
-				queuedRay.sampleIndex = input.sampleIndex;
 				queuedRay.mediumDepth = ${ getShadowMediumDepthFn }( stack, queuedRay.maxDist );
 
 				let shadowIndex = atomicAdd( &${ params.shadowRayQueue }.length, 1u );
@@ -98,9 +95,6 @@ export class MaterialKernel extends ComputeKernel {
 				var queuedRay: ${ traceQueuedRayStruct };
 				queuedRay.origin = origin;
 				queuedRay.direction = direction;
-				queuedRay.pixelIndex = input.pixelIndex;
-				queuedRay.rngIndex = rngIndex;
-				queuedRay.sampleIndex = input.sampleIndex;
 				queuedRay.maxDist = select( maxDist, select( scatterDist, min( maxDist, scatterDist ), maxDist > 0.0 ), scatterDist > 0.0 );
 
 				let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );

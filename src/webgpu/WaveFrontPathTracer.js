@@ -527,8 +527,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		logicKernel.globalSeed = this.globalSeed;
 		materialKernel.globalSeed = this.globalSeed;
 		cameraRayKernel.globalSeed = this.globalSeed;
-		traceRayKernel.globalSeed = this.globalSeed;
-		traceShadowRayKernel.globalSeed = this.globalSeed;
 		subsurfaceKernel.globalSeed = this.globalSeed;
 
 		// only sort with material graphs, with a key per graph plus one for none. Changing the graphs replaces this task
