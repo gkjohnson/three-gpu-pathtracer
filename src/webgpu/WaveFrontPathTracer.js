@@ -31,6 +31,9 @@ const MAX_BUFFER_SIZE = 134217728;
 // ( queues, intersections ) is sized to the same count so a full pool can never overflow them
 const MAX_RAY_DATA_COUNT = Math.floor( MAX_BUFFER_SIZE / ( rayDataStruct.getLength() * 4 ) );
 
+// the least share of the pool's buffers a budget uses before they're replaced with smaller ones
+const MIN_POOL_USE = 0.25;
+
 const LOW_RES_ITERATIONS = 4;
 
 const MAX_SAMPLE_ITERATIONS = 32;
@@ -50,9 +53,10 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.mediumStepsPerPass = 16;
 
 		// The path slot pool, sized to the frame budget and resized in the render loop as the budget
-		// changes. Every per-slot buffer is allocated to the same count so a full pool can never
+		// changes. Every per-slot buffer is allocated to the same capacity so a full pool can never
 		// overflow them.
 		this.rayCount = 0;
+		this.rayCapacity = 0;
 
 		// persistent per-path state, one slot per in-flight path
 		this.rayDataStorage = null;
@@ -292,13 +296,12 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 	}
 
-	// Reallocates the per slot buffers to "count" slots. Slots that survive carry their ray data
-	// over, dropped slots clear their pixel's active flag, and added slots start idle. Only
-	// the slots in use, up to the pixel count, hold pixels. The trace queues and results only live
-	// within a frame, so they start empty.
+	// Resizes the pool to "count" slots. Slots that survive keep their ray data, dropped slots clear
+	// their pixel's active flag, and added slots start idle. Only the slots in use, up to the pixel
+	// count, hold pixels.
 	_resizePool( count, pixelCount ) {
 
-		const { resetSlotsKernel, copyRayDataKernel } = this;
+		const { resetSlotsKernel } = this;
 		const previousCount = this.rayCount;
 		const previousActive = Math.min( previousCount, pixelCount );
 		const active = Math.min( count, pixelCount );
@@ -314,6 +317,35 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		}
 
+		// the buffers are only replaced when the slots don't fit, or when the budget leaves most of them unused
+		const budgetSlots = this._getRequestedSlotCount( Infinity );
+		if ( count > this.rayCapacity || budgetSlots < MIN_POOL_USE * this.rayCapacity ) {
+
+			this._allocatePool( budgetSlots, Math.min( count, previousCount ) );
+
+		}
+
+		this.rayCount = count;
+
+		if ( active > previousActive ) {
+
+			resetSlotsKernel.rayDataStorage = this.rayDataStorage;
+			resetSlotsKernel.start = previousActive;
+			resetSlotsKernel.end = active;
+			resetSlotsKernel.addingSlots = true;
+			this.dispatch( resetSlotsKernel, resetSlotsKernel.getDispatchSize( active - previousActive, 1, 1 ) );
+
+		}
+
+		this._listSlots( pixelCount );
+
+	}
+
+	// Replaces the per slot buffers with ones for "count" slots, copying the ray data of the first
+	// "copyCount" over. The trace queues and results only live within a frame, so they start empty.
+	_allocatePool( count, copyCount ) {
+
+		const { copyRayDataKernel } = this;
 		const rayDataStorage = new GPUStorageBufferAttribute( count, rayDataStruct.getLength() );
 		rayDataStorage.name = 'Ray Data';
 
@@ -344,7 +376,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		const slotLists = new GPUStorageBufferAttribute( slotListsSize, 1 );
 		slotLists.name = 'Slot Lists';
 
-		const copyCount = Math.min( count, previousCount );
 		if ( copyCount > 0 ) {
 
 			copyRayDataKernel.source = this.rayDataStorage;
@@ -371,19 +402,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.rayIntersectionsStorage = rayIntersectionsStorage;
 		this.shadowRayIntersectionsStorage = shadowRayIntersectionsStorage;
 		this.mediumQueue = mediumQueue;
-		this.rayCount = count;
-
-		if ( active > previousActive ) {
-
-			resetSlotsKernel.rayDataStorage = rayDataStorage;
-			resetSlotsKernel.start = previousActive;
-			resetSlotsKernel.end = active;
-			resetSlotsKernel.addingSlots = true;
-			this.dispatch( resetSlotsKernel, resetSlotsKernel.getDispatchSize( active - previousActive, 1, 1 ) );
-
-		}
-
-		this._listSlots( pixelCount );
+		this.rayCapacity = count;
 
 	}
 
@@ -404,7 +423,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 	}
 
 	// The slot count the current budget asks for, capped by the pool limit and the pixels left to sample, since each
-	// pixel has one path in flight. That's rounded up to a power of two so the pool isn't reallocated at every
+	// pixel has one path in flight. That's rounded up to a power of two so the pool isn't resized at every
 	// measurement
 	_getRequestedSlotCount( unfinishedPixels ) {
 

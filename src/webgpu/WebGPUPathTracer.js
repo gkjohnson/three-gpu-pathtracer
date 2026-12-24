@@ -55,10 +55,9 @@ const COMPLETE_CHECK_INTERVAL = 250;
 
 // How the adaptive frame budget follows the measured frame time. The budget is only reconsidered once
 // a window of measurements, or that many target frames of gpu time, has been taken at it, and only changes when
-// their average is off the target by the threshold ratio, since a wavefront budget change reallocates the path
+// their average is off the target by the threshold ratio, since a larger wavefront budget can replace the path
 // buffers. It moves at most the step ratio per window.
-// TODO: adapt more often, with a window of around 4, once the wavefront path buffers are grow-only so a budget
-// change only changes the active slot count rather than reallocating them
+// TODO: adapt more often, with a window of around 4, now that most budget changes keep the wavefront's path buffers
 const BUDGET_WINDOW = 16;
 const BUDGET_CHANGE_THRESHOLD = 1.15;
 const BUDGET_MAX_STEP = 2;
