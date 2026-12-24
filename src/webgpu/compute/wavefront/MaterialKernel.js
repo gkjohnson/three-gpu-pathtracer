@@ -82,7 +82,7 @@ export class MaterialKernel extends ComputeKernel {
 		const queueRayFn = wgslTagFn/* wgsl */`
 			fn queueRay(
 				index: u32, input: ${ rayDataStruct }, origin: vec3f, direction: vec3f, rngIndex: u32, maxDist: f32,
-				medium: ${ mediumStruct }, throughput: vec3f,
+				medium: ${ mediumStruct }, throughput: vec3f, isFullyTransmissive: u32,
 			) -> void {
 
 				let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
@@ -95,6 +95,7 @@ export class MaterialKernel extends ComputeKernel {
 				var queuedRay: ${ traceQueuedRayStruct };
 				queuedRay.origin = origin;
 				queuedRay.direction = direction;
+				queuedRay.isFullyTransmissive = isFullyTransmissive;
 				queuedRay.maxDist = select( maxDist, select( scatterDist, min( maxDist, scatterDist ), maxDist > 0.0 ), scatterDist > 0.0 );
 
 				let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );
@@ -274,7 +275,7 @@ export class MaterialKernel extends ComputeKernel {
 								let maxDist = max( input.maxDist - input.hit.dist, 0.0 );
 								${ queueRayFn }(
 									index, input, alphaOrigin, input.direction, input.hit.bounce + input.alphaDepth + 1u + input.subsurfaceBounces,
-									maxDist, medium, throughputColor,
+									maxDist, medium, throughputColor, input.isFullyTransmissive,
 								);
 								rayDataStorage[ index ].rayStart = input.rayStart + input.hit.dist;
 								rayDataStorage[ index ].maxDist = maxDist;
@@ -448,7 +449,7 @@ export class MaterialKernel extends ComputeKernel {
 
 							${ queueRayFn }(
 								index, input, bounceOrigin, scatterRec.direction, newBounce + input.alphaDepth + input.subsurfaceBounces,
-								0.0, medium, throughputColor * scatterRec.color / scatterRec.pdf,
+								0.0, medium, throughputColor * scatterRec.color / scatterRec.pdf, isFullyTransmissive,
 							);
 
 						}

@@ -13,6 +13,7 @@ import {
 import { proxy, proxyFn, contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
 import { lightRecordStruct, hitRecordStruct, scatterRecordStruct, SCATTER_TRANSMISSION } from '../nodes/structs.wgsl.js';
+import { isCameraPath } from '../nodes/PathtracerBVHComputeData.js';
 import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
 import { ifFeature } from '../nodes/features.js';
 import { LIGHT_FAR_DISTANCE, getShadowRayFn } from '../nodes/lights.wgsl.js';
@@ -263,6 +264,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					var hitResult = ${ raycastOutput }();
 					var didHitSurface = false;
 					var scatterDist = 0.0;
+					${ isCameraPath } = isFullyTransmissive;
 					if ( medium.subsurface == 0u ) {
 
 						${ ifFeature( 'FOG' )/* wgsl */`
@@ -301,6 +303,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 							mediumScattered = true;
 							isFullyTransmissive = false;
+							${ isCameraPath } = false;
 							${ rngNextBounce }();
 
 						}

@@ -2,6 +2,7 @@ import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxy, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { isCameraPath } from '../../nodes/PathtracerBVHComputeData.js';
 import { traceQueuedRayStruct, intersectionResultStruct, rayQueueStruct } from './structs.js';
 
 // Pure BVH traversal over the queued bounce rays: one thread per queued ray, writing a compact
@@ -38,6 +39,7 @@ export class TraceRayKernel extends ComputeKernel {
 				let queuedRay: ${ traceQueuedRayStruct } = ${ params.rayQueue }.rays[ index ];
 				let ray = Ray( queuedRay.origin, queuedRay.direction, queuedRay.maxDist );
 				var hitResult: ${ raycastOutput };
+				${ isCameraPath } = queuedRay.isFullyTransmissive != 0u;
 				if ( ${ raycastFirstHitFn }( ray, &hitResult ) ) {
 
 					rayIntersectionsStorage[ index ].barycoord = hitResult.barycoord;

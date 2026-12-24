@@ -106,7 +106,9 @@ export const traceQueuedRayStruct = new StructTypeNode( {
 	maxDist: 'float',
 
 	direction: 'vec3f',
-	_alignment0: 'uint',
+
+	// whether every scatter so far has been transmissive, as in the path's ray data
+	isFullyTransmissive: 'uint',
 
 	// shadow rays only: the optical depth of the media the ray starts in
 	mediumDepth: 'vec3f',

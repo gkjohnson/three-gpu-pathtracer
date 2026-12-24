@@ -3,6 +3,7 @@ import { ComputeKernel } from '../ComputeKernel.js';
 import { storage, storageStruct, uniform, globalId } from 'three/tsl';
 import { contextProxy, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { rngInit, rngNextBounce } from '../../nodes/random.wgsl.js';
+import { isCameraPath } from '../../nodes/PathtracerBVHComputeData.js';
 import { walkMediumStepFn, MEDIUM_WALK_SURFACE, MEDIUM_WALK_TERMINATED } from '../../nodes/medium.wgsl.js';
 import { rayDataStruct, intersectionResultStruct, mediumQueueStruct } from './structs.js';
 
@@ -59,6 +60,7 @@ export class SubsurfaceKernel extends ComputeKernel {
 
 				for ( var i = 0u; i < stepsPerPass; i ++ ) {
 
+					${ isCameraPath } = input.isFullyTransmissive != 0u && ! hasScattered;
 					var stepWeight = vec3f( 0.0 );
 					let walkStep = ${ walkMediumStepFn }(
 						medium, input.throughputColor * weight / input.scatterPdf, maxSubsurfaceBounces,
