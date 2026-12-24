@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: The megakernel taking one sample per frame when the low resolution preview renders at full size.
 - WebGPUPathTracer: "useMegakernel" resetting the bounce limits.
 - WebGPUPathTracer: The megakernel's low resolution preview fading out before every tile has rendered, leaving empty tiles after a reset.
+- WebGPUPathTracer: Normal and bump maps lighting surfaces from behind.
 
 ## [0.0.31] - 2026.12.10
 ### Changed

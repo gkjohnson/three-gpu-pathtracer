@@ -607,6 +607,13 @@ export class GLTFShadingModel extends ShadingModel {
 				let matchedIor = ${ isMatchedIorFunc }( surf.eta );
 				let isStraightThrough = matchedIor && all( wi == - wo );
 
+				// the shading normal can lean toward a light that's behind the surface
+				if ( ! isStraightThrough && dot( surf.faceNormal, worldWi ) * dot( surf.normal, worldWi ) < 0.0 ) {
+
+					return result;
+
+				}
+
 				// reconstruct the half vector bsdfSample would have used for this direction -
 				// reflections use the standard half vector while refractions use the generalized
 				// form scaled by the ior ratio, oriented into the upper hemisphere
