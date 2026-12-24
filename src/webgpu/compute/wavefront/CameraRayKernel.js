@@ -12,7 +12,7 @@ import {
 	NO_PIXEL, SLOT_LIST_COUNT, TRACED_LIST,
 } from './structs.js';
 import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sampleFogDistanceFn } from '../../nodes/medium.wgsl.js';
-import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
+import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DECLINED_FLAG, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
 import { ifFeature } from '../../nodes/features.js';
 
@@ -137,13 +137,10 @@ export class CameraRayKernel extends ComputeKernel {
 
 						// the camera declined the pixel. With a sample cap the pixel counts as finished, since it
 						// will never take a sample
-						// TODO: mark declined pixels with their own flag rather than a fake sample count, and let the
-						// camera say whether a pixel is declined for good or only for this sample
-						if ( maxSamples != 0u ) {
-
-							textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ( combinedField & ~${ SAMPLE_COUNT_MASK }u ) | maxSamples ) );
-
-						}
+						// TODO: use the flag rather than a fake sample count for that, and let the camera say whether a pixel is
+						// declined for good or only for this sample
+						let declinedSamples = select( samples, maxSamples, maxSamples != 0u );
+						textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ( combinedField & ~${ SAMPLE_COUNT_MASK }u ) | ${ SAMPLE_DECLINED_FLAG }u | declinedSamples ) );
 
 					}
 
