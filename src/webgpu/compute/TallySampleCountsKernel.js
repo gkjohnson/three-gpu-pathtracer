@@ -2,7 +2,7 @@ import { StorageBufferAttribute, StorageTexture, StructTypeNode } from 'three/we
 import { storage, textureStore, globalId, uniform } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { ComputeKernel } from './ComputeKernel.js';
-import { SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../constants.js';
+import { SAMPLE_COUNT_MASK, SAMPLE_DECLINED_FLAG, SAMPLE_DISPATCHED_FLAG } from '../constants.js';
 
 // field order of the sample counter buffer, matching the struct below
 export const SAMPLE_COUNTER_MIN = 0;
@@ -11,7 +11,8 @@ export const SAMPLE_COUNTER_TOTAL_LO = 2;
 export const SAMPLE_COUNTER_TOTAL_HI = 3;
 export const SAMPLE_COUNTER_PIXEL_COUNT = 4;
 export const SAMPLE_COUNTER_FINISHED_COUNT = 5;
-export const SAMPLE_COUNTER_LENGTH = 6;
+export const SAMPLE_COUNTER_WAITING_COUNT = 6;
+export const SAMPLE_COUNTER_LENGTH = 7;
 
 export const U32_RANGE = 4294967296;
 
@@ -24,6 +25,7 @@ export const sampleCountersStruct = new StructTypeNode( {
 	totalHi: { type: 'uint', atomic: true },
 	pixelCount: { type: 'uint', atomic: true },
 	finishedCount: { type: 'uint', atomic: true },
+	waitingCount: { type: 'uint', atomic: true },
 }, 'SampleCounters' );
 
 // Clears the counters ahead of the tally. "minSamples" starts at the u32 max so the first
@@ -45,6 +47,7 @@ export class PrimeSampleCountersKernel extends ComputeKernel {
 				atomicStore( &${ params.counters }[ 0 ].totalHi, 0u );
 				atomicStore( &${ params.counters }[ 0 ].pixelCount, 0u );
 				atomicStore( &${ params.counters }[ 0 ].finishedCount, 0u );
+				atomicStore( &${ params.counters }[ 0 ].waitingCount, 0u );
 
 			}
 		`;
@@ -83,6 +86,13 @@ export class TallySampleCountsKernel extends ComputeKernel {
 				// pixels without a camera ray aren't part of the image, so skip rather than count zero
 				let combinedField = textureLoad( ${ params.sampleCountTarget }, globalId.xy ).r;
 				if ( ( combinedField & ${ SAMPLE_DISPATCHED_FLAG }u ) == 0u ) {
+
+					// it hasn't had a turn yet, unless the camera declined it
+					if ( ( combinedField & ${ SAMPLE_DECLINED_FLAG }u ) == 0u ) {
+
+						atomicAdd( &${ params.counters }[ 0 ].waitingCount, 1u );
+
+					}
 
 					return;
 
