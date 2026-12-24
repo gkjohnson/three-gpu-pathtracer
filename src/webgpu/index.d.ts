@@ -221,6 +221,7 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	minSamples: number;
 	renderDelay: number;
 	fadeDuration: number;
+	fadeDenoised: boolean;
 	dynamicLowRes: boolean;
 	renderScale: number;
 	interpolateDisplay: boolean;

@@ -578,7 +578,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Whether every pixel has reached {@link WebGPUPathTracer#maxSamples} and an attached denoiser
-	 * has finished and faded in, as of the last measurement. Always false while rendering indefinitely.
+	 * has finished, and faded in with {@link WebGPUPathTracer#fadeDenoised}, as of the last measurement.
+	 * Always false while rendering indefinitely.
 	 * @type {boolean}
 	 */
 	get complete() {
@@ -952,6 +953,14 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this.fadeDuration = 250;
 
 		/**
+		 * Whether the denoised image fades in over {@link WebGPUPathTracer#fadeDuration} once it's finished, rather
+		 * than appearing tile by tile as it's denoised.
+		 * @type {boolean}
+		 * @default true
+		 */
+		this.fadeDenoised = true;
+
+		/**
 		 * Whether to render a low resolution preview while the camera is moving, sized to the pixels a frame of
 		 * {@link WebGPUPathTracer#frameBudget} can render.
 		 * @type {boolean}
@@ -1094,7 +1103,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
-	 * Attaches a denoiser, run once the render settles. The finished result fades in over the raw image.
+	 * Attaches a denoiser, run once the render settles and displayed in place of the raw image.
 	 * Settings live on the instance. Pass null to remove it. The render restarts when the auxiliary
 	 * buffers it needs are added or dropped.
 	 *
@@ -1161,8 +1170,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	// upscales the denoised result when available, or the image fading to it
 	_upscale( width, height ) {
 
-		const denoised = this._denoiser?.complete && this._denoiseFadeState >= 1;
-		const texture = denoised ? this._denoiser.texture : this._renderInput( 'denoised' );
+		const denoised = this._denoiseFadeState >= 1 ? this._denoiser?.texture : null;
+		const texture = denoised ?? this._renderInput( 'denoised' );
 		this._upscaler.upscale( texture, this.camera, width, height );
 
 	}
@@ -2048,8 +2057,12 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
-		// fade to the denoised result once it's finished and the preview is gone
-		if ( ! denoiser?.complete ) {
+		// fade to the denoised result once it's finished and the preview is gone, or show its tiles right away
+		if ( ! this.fadeDenoised ) {
+
+			this._denoiseFadeState = 1;
+
+		} else if ( ! denoiser?.complete ) {
 
 			this._denoiseFadeState = 0;
 
@@ -2150,7 +2163,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const material = quad.material;
 		const originalAutoClear = renderer.autoClear;
 		const { outputTarget } = this._pathTracer;
-		let denoised = output !== 'accumulated' && this._denoiser?.complete && this._denoiseFadeState > 0;
+		const denoised = output !== 'accumulated' && this._denoiseFadeState > 0 ? this._denoiser?.texture ?? null : null;
 
 		// the accumulated samples are written as is. Blending is disabled rather than "transparent", which forces an alpha of 1
 		const beauty = output === 'beauty';
@@ -2159,7 +2172,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		if ( beauty ) {
 
-			// the upscaled result when available, which includes the denoised one
+			// the upscaled or denoised result when available. The upscaled one includes the denoised one
 			const { lowResMode, dynamicLowRes, minSamples } = this;
 			const upscaled = lowResMode ? null : this._upscaler?.texture ?? null;
 			const opacity = lowResMode && dynamicLowRes ? 1.0 : this._fadeState;
@@ -2170,25 +2183,23 @@ export class WebGPUPathTracer extends EventDispatcher {
 			material.transition = dynamicLowRes ? opacity : 1.0;
 			material.showPreview = dynamicLowRes && ! lowResMode && previewNeeded;
 			material.opacity = dynamicLowRes ? 1.0 : opacity;
-			material.texture = upscaled ?? outputTarget;
-			denoised = denoised && ! upscaled;
+			material.texture = upscaled ?? denoised ?? outputTarget;
 
 		} else {
 
 			material.transition = 1.0;
 			material.showPreview = false;
 			material.opacity = 1.0;
-			material.texture = outputTarget;
+			material.texture = denoised ?? outputTarget;
 
 		}
 
 		// the render takes the preview's place under the denoised result as it fades in
-		if ( denoised ) {
+		if ( denoised !== null && material.texture === denoised && this._denoiseFadeState < 1 ) {
 
-			material.texture = this._denoiser.texture;
 			material.fromTexture = outputTarget;
 			material.transition = this._denoiseFadeState;
-			material.showPreview = this._denoiseFadeState < 1;
+			material.showPreview = true;
 
 		}
 
