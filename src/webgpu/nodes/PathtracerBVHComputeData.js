@@ -23,10 +23,6 @@ const _raycastTarget = {
 	material: /* @__PURE__ */ new MeshBasicMaterial( { side: DoubleSide } ),
 };
 
-// whether the path traced still shows what the camera sees, which passes the objects hidden from the camera: only
-// transmissive scatters so far. The kernels set it before the raycast
-export const isCameraPath = /* @__PURE__ */ bool( false ).toVar( 'bvh_isCameraPath' );
-
 // three-mesh-bvh's object record with the material fields appended, and the words they're written at
 const RECORD_VISIBLE_WORD = 32;
 const RECORD_MATERIAL_INDEX_WORD = 35;
@@ -384,6 +380,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		// the object being traversed, set when the ray is transformed into its space
 		const currentObjectIndex = uint().toVar( 'bvh_objectIndex' );
 		const scratchRayScalar = float( 1.0 ).toVar( 'bvh_rayScalar' );
+		const isCameraPathVar = bool( false ).toVar( 'bvh_isCameraPath' );
 
 		// the world distance at which the ray enters the bounds, or - 1 when it misses them
 		const rayBoundsDistance = wgslTagFn/* wgsl */`
@@ -495,14 +492,14 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		};
 
 		// the nearest hit on the material's visible side, past fully transparent and alpha tested surfaces
-		fns.raycastFirstHit = this.getShapecastFn( {
+		const traverseFirstHit = this.getShapecastFn( {
 			...raycastOptions,
-			name: 'raycastFirstHit',
+			name: 'traverseFirstHit',
 			// objects hidden from the camera are skipped on its paths
 			transformShapeFn: wgslTagFn/* wgsl */`
 				fn transformFirstHitRay( ray: ptr<function, ${ rayStruct }>, objectIndex: u32 ) -> bool {
 
-					if ( ${ isCameraPath } && ${ storage.objects }[ objectIndex ].visibleToCameraRays == 0u ) {
+					if ( ${ isCameraPathVar } && ${ storage.objects }[ objectIndex ].visibleToCameraRays == 0u ) {
 
 						return false;
 
@@ -555,6 +552,18 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 				}
 			`,
 		} );
+
+		// "isCameraPath" is whether the path still shows what the camera sees, with only transmissive scatters so far
+		const raycastFirstHit = wgslTagFn/* wgsl */`
+			fn raycastFirstHit( ray: ${ rayStruct }, isCameraPath: bool, result: ptr<function, ${ intersectionResultStruct }> ) -> bool {
+
+				${ isCameraPathVar } = isCameraPath;
+				return ${ traverseFirstHit }( ray, result );
+
+			}
+		`;
+		raycastFirstHit.outputType = intersectionResultStruct;
+		fns.raycastFirstHit = raycastFirstHit;
 
 		// shadow rays hit both sides, pass through the objects not visible to them and partially transparent
 		// surfaces, and stop at the first opaque hit

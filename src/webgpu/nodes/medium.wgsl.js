@@ -508,7 +508,7 @@ export const walkMediumStepFn = wgslTagFn/* wgsl */`
 
 	fn walkMediumStep(
 		medium: ${ mediumStruct }, throughput: vec3f, maxSubsurfaceBounces: u32,
-		ray: ptr<function, ${ rayStruct }>, hitResult: ptr<function, ${ raycastOutput }>,
+		ray: ptr<function, ${ rayStruct }>, isCameraPath: bool, hitResult: ptr<function, ${ raycastOutput }>,
 		weight: ptr<function, vec3f>, subsurfaceBounces: ptr<function, u32>,
 	) -> u32 {
 
@@ -517,7 +517,7 @@ export const walkMediumStepFn = wgslTagFn/* wgsl */`
 		let scatterDist = ${ sampleMediumDistanceFn }( medium, channelPdf, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DISTANCE } ) );
 		ray.maxDist = scatterDist;
 
-		let didHit = ${ raycastFirstHitFn }( *ray, hitResult );
+		let didHit = ${ raycastFirstHitFn }( *ray, isCameraPath, hitResult );
 		let surfaceDist = select( ${ LIGHT_FAR_DISTANCE }, hitResult.dist, didHit );
 
 		let scattered = scatterDist < surfaceDist;
