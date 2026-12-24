@@ -103,17 +103,10 @@ rayDataStruct.getLength = () => hitRecordStruct.getLength() + rayDataLength + me
 export const traceQueuedRayStruct = new StructTypeNode( {
 
 	origin: 'vec3f',
-	pixelIndex: 'uint',
+	maxDist: 'float',
 
 	direction: 'vec3f',
-
-	// the traversal's random sequence index: bounces, alpha pass throughs and subsurface bounces, as in the megakernel
-	rngIndex: 'uint',
-
-	sampleIndex: 'uint',
-	maxDist: 'float',
 	_alignment0: 'uint',
-	_alignment1: 'uint',
 
 	// shadow rays only: the optical depth of the media the ray starts in
 	mediumDepth: 'vec3f',

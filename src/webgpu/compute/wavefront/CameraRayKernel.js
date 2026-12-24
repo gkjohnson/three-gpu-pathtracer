@@ -203,9 +203,6 @@ export class CameraRayKernel extends ComputeKernel {
 				var queuedRay: ${ traceQueuedRayStruct };
 				queuedRay.origin = ray.origin;
 				queuedRay.direction = ray.direction;
-				queuedRay.pixelIndex = pixelIndex;
-				queuedRay.rngIndex = 0u;
-				queuedRay.sampleIndex = samples;
 				queuedRay.maxDist = select( ray.maxDist, select( scatterDist, min( ray.maxDist, scatterDist ), ray.maxDist > 0.0 ), scatterDist > 0.0 );
 
 				let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );

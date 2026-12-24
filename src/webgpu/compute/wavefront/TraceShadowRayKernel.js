@@ -1,8 +1,7 @@
 import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
-import { storage, storageStruct, uniform, globalId } from 'three/tsl';
+import { storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxy, wgslTagFn } from 'three-mesh-bvh/webgpu';
-import { rngInit } from '../../nodes/random.wgsl.js';
 import { getShadowTransmittanceFn } from '../../nodes/medium.wgsl.js';
 import { traceQueuedRayStruct, shadowTraceResultStruct, rayQueueStruct } from './structs.js';
 
@@ -14,7 +13,6 @@ export class TraceShadowRayKernel extends ComputeKernel {
 
 		const params = {
 
-			globalSeed: uniform( 0, 'uint' ),
 			shadowRayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
 			shadowRayIntersectionsStorage: storage( new StorageBufferAttribute( 1, 1 ), shadowTraceResultStruct ),
 
@@ -26,7 +24,7 @@ export class TraceShadowRayKernel extends ComputeKernel {
 
 		const fn = wgslTagFn /* wgsl */`
 
-			fn compute( globalSeed: u32, globalId: vec3u ) -> void {
+			fn compute( globalId: vec3u ) -> void {
 
 				let shadowRayIntersectionsStorage = &${ params.shadowRayIntersectionsStorage };
 
@@ -39,9 +37,6 @@ export class TraceShadowRayKernel extends ComputeKernel {
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
 				let queuedRay: ${ traceQueuedRayStruct } = ${ params.shadowRayQueue }.rays[ index ];
-				let indexUV = vec2u( queuedRay.pixelIndex >> 16, queuedRay.pixelIndex & 0xFFFF );
-				${ rngInit }( globalSeed, indexUV, queuedRay.sampleIndex, queuedRay.rngIndex );
-
 				let ray = Ray( queuedRay.origin, queuedRay.direction, queuedRay.maxDist );
 				var hitResult: ${ raycastOutput };
 				let occluded = ${ raycastShadowFn }( ray, &hitResult );
