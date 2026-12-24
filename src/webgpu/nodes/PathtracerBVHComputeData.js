@@ -715,9 +715,9 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 			transformShapeFn: wgslTagFn/* wgsl */`
 				fn transformVolumeRay( ray: ptr<function, ${ rayStruct }>, objectIndex: u32 ) -> bool {
 
-					let object = ${ storage.objects }[ objectIndex ];
-					let isVolume = object.visibleToCameraRays != 0u && ${ getMaterialMedium }( object.materialIndex ).volume;
-					return isVolume && ${ raycastOptions.transformShapeFn }( ray, objectIndex );
+					let object = &${ storage.objects }[ objectIndex ];
+					let isVolume = ${ getMaterialMedium }( object.materialIndex ).volume;
+					return isVolume && object.visibleToCameraRays != 0u && ${ raycastOptions.transformShapeFn }( ray, objectIndex );
 
 				}
 			`,
