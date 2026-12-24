@@ -42,6 +42,8 @@ Path tracing project using [three-mesh-bvh](https://github.com/gkjohnson/three-m
 
 [Lightmap & AO Map Baking](https://gkjohnson.github.io/three-gpu-pathtracer/lightmap.html)
 
+[Vertex Lightmap Baking](https://gkjohnson.github.io/three-gpu-pathtracer/vertexLightmap.html)
+
 **Test Scenes**
 
 [Material Test Orb](https://gkjohnson.github.io/three-gpu-pathtracer/materialOrb.html)

@@ -1,5 +1,5 @@
-import { Camera, Color, EventDispatcher, Mesh, Object3D, RenderTarget, Scene, Texture, ExternalTexture } from 'three';
-import { StorageArrayTexture, WebGPURenderer, MeshBasicNodeMaterial, MeshBasicNodeMaterialParameters } from 'three/webgpu';
+import { Camera, Color, DirectionalLight, EventDispatcher, Mesh, Object3D, RenderTarget, Scene, Texture, ExternalTexture, Vector2 } from 'three';
+import { StorageArrayTexture, StorageBufferAttribute, WebGPURenderer, MeshBasicNodeMaterial, MeshBasicNodeMaterialParameters } from 'three/webgpu';
 import { ObjectInfo } from 'three-mesh-bvh/webgpu';
 import { BVHWorker } from '../index.js';
 
@@ -240,6 +240,60 @@ export class LightmapCamera extends UVMapCamera {
 	constructor( root: Object3D, options?: LightmapCameraOptions );
 
 	originOffset: { value: number };
+
+}
+
+export interface VertexLightmapCameraOptions {
+
+	originOffset?: number;
+	filter?: ( mesh: Mesh ) => boolean;
+	isTwoSided?: ( mesh: Mesh ) => boolean;
+
+}
+
+export class VertexLightmapCamera extends Camera {
+
+	constructor( root: Object3D, options?: VertexLightmapCameraOptions );
+
+	root: Object3D;
+	originOffset: { value: number };
+	readonly vertexCount: number;
+
+	getSize( target: Vector2 ): Vector2;
+	updateVertices(): void;
+	forEachMesh( callback: ( mesh: Mesh ) => void ): void;
+	updateLight( pathTracer: WebGPUPathTracer ): void;
+	copyToAttributes( pathTracer: WebGPUPathTracer, mesh: Mesh, front: StorageBufferAttribute, back?: StorageBufferAttribute | null ): void;
+	dispose(): void;
+
+}
+
+export class VertexLightmapShadingModel extends LightmapShadingModel {
+
+	constructor( camera: VertexLightmapCamera, liveLights?: Array<DirectionalLight> );
+
+}
+
+export interface VertexLightmapBakerOptions {
+
+	attributeName?: string;
+	samples?: number;
+	liveLights?: Array<DirectionalLight>;
+
+}
+
+export class VertexLightmapBaker {
+
+	constructor( renderer: WebGPURenderer, options?: VertexLightmapBakerOptions );
+
+	attributeName: string;
+	liveLights: Array<DirectionalLight>;
+	readonly pathTracer: WebGPUPathTracer;
+	readonly complete: boolean;
+
+	setScene( scene: Scene ): Promise<void>;
+	update(): void;
+	dispose(): void;
 
 }
 

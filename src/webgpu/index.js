@@ -12,3 +12,6 @@ export * from './baking/AOMapCamera.js';
 export * from './baking/LightmapCamera.js';
 export * from './baking/AOMapShadingModel.js';
 export * from './baking/LightmapShadingModel.js';
+export { VertexLightmapCamera } from './baking/VertexLightmapCamera.js';
+export * from './baking/VertexLightmapShadingModel.js';
+export * from './baking/VertexLightmapBaker.js';
