@@ -146,7 +146,7 @@ export class UVSurfaceTexture {
 		const material = new MaterialInstance( this._material );
 		material.normalNode = normalNode;
 		material.surfaceSide = source.side === BackSide ? - 1 : 1;
-		material.useFaceNormal = Boolean( source.flatShading ) || ! geometry.hasAttribute( 'normal' );
+		material.isFlat = Boolean( source.flatShading ) || ! geometry.hasAttribute( 'normal' );
 		for ( const key in source ) {
 
 			// normal nodes can read custom properties with "materialReference"

@@ -1,7 +1,7 @@
 /** @import { Node } from 'three/webgpu' */
 import { DoubleSide, NoBlending, NodeMaterial, TangentSpaceNormalMap, Vector2 } from 'three/webgpu';
 import {
-	Fn, faceDirection, materialReference, modelNormalMatrix, modelWorldMatrix, mrt, normalWorld, packNormalToOctahedral,
+	faceDirection, materialReference, modelNormalMatrix, modelWorldMatrix, mrt, normalWorld, packNormalToOctahedral,
 	positionLocal, positionWorld, uv, vec4,
 } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
@@ -43,9 +43,9 @@ const getFaceNormalFn = wgslTagFn/* wgsl */`
 
 // three.js flips the normal on back faces, so flip it back
 const getShadingNormalFn = wgslTagFn/* wgsl */`
-	fn getShadingNormal( normal: vec3f, faceDirection: f32, side: f32 ) -> vec3f {
+	fn getShadingNormal( normal: vec3f, faceNormal: vec3f, faceDirection: f32, side: f32, isFlat: f32 ) -> vec3f {
 
-		return side * faceDirection * normal;
+		return select( side * faceDirection * normal, faceNormal, isFlat != 0.0 );
 
 	}
 `;
@@ -69,8 +69,8 @@ export class UVSurfaceMaterial extends NodeMaterial {
 		// - 1 for back sided surfaces, which are lit from behind
 		this.surfaceSide = 1;
 
-		// for flat shading, or a mesh with no normals
-		this.useFaceNormal = false;
+		// For flat shading, or a mesh with no normals. three.js doesn't build a new shader when an "is" property changes.
+		this.isFlat = false;
 
 		// triangles can face either way in the atlas
 		this.side = DoubleSide;
@@ -79,15 +79,13 @@ export class UVSurfaceMaterial extends NodeMaterial {
 		this.depthWrite = false;
 
 		const side = materialReference( 'surfaceSide', 'float' );
-		const getNormals = Fn( ( { material } ) => {
-
-			const faceNormal = getFaceNormalFn( positionLocal, modelNormalMatrix, modelWorldMatrix, faceDirection, side ).toVar();
-			const normal = material.useFaceNormal ? faceNormal : getShadingNormalFn( normalWorld, faceDirection, side );
-			return vec4( packNormalToOctahedral( faceNormal ), packNormalToOctahedral( normal ) );
-
+		const isFlat = materialReference( 'isFlat', 'float' );
+		const faceNormal = getFaceNormalFn( positionLocal, modelNormalMatrix, modelWorldMatrix, faceDirection, side );
+		const normal = getShadingNormalFn( normalWorld, faceNormal, faceDirection, side, isFlat );
+		this.fragmentNode = mrt( {
+			position: vec4( positionWorld, 1 ),
+			normal: vec4( packNormalToOctahedral( faceNormal ), packNormalToOctahedral( normal ) ),
 		} );
-
-		this.fragmentNode = mrt( { position: vec4( positionWorld, 1 ), normal: getNormals() } );
 		this._shift = shift;
 
 	}
