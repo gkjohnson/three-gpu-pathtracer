@@ -11,3 +11,4 @@ export * from './baking/UVMapCamera.js';
 export * from './baking/AOMapCamera.js';
 export * from './baking/LightmapCamera.js';
 export * from './baking/AOMapShadingModel.js';
+export * from './baking/LightmapShadingModel.js';
