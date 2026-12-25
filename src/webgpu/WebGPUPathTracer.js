@@ -1898,8 +1898,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
-	 * Accumulates one round of samples and presents the result to the canvas. Call once per frame. Up to three calls'
-	 * work is queued on the GPU at a time, and calls past that add no samples.
+	 * Accumulates one round of samples and presents the result to the canvas. Call once per frame.
+	 * @note Up to three calls' work is queued on the GPU at a time, and calls past that add no samples.
 	 */
 	renderSample() {
 
