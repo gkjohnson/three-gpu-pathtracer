@@ -1,15 +1,9 @@
 /** @import { Object3D } from 'three/webgpu' */
-import { Camera, StructTypeNode } from 'three/webgpu';
+import { Camera } from 'three/webgpu';
 import { texture } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { cameraSurfaceStruct } from '../nodes/cameraSurface.wgsl.js';
 import { UVSurfaceTexture } from './UVSurfaceTexture.js';
-
-// the surface at a texel, in world space
-export const texelSurfaceStruct = new StructTypeNode( {
-	position: 'vec3f',
-	normal: 'vec3f',
-	faceNormal: 'vec3f',
-}, 'TexelSurface' );
 
 const octDecode = wgslTagFn/* wgsl */`
 	fn octDecode( p: vec2f ) -> vec3f {
@@ -23,8 +17,8 @@ const octDecode = wgslTagFn/* wgsl */`
 
 /**
  * Base camera that starts each path at a texel of the meshes' shared "uv1" atlas instead of a pixel, so
- * the path tracer renders a map in uv space. Subclasses decide the ray from the texel's surface, such as
- * `AOMapCamera` and `LightmapCamera`, by adding the "fn" to what `getCameraRayFn` returns.
+ * the path tracer renders a map in uv space. Subclasses, such as `AOMapCamera` and `LightmapCamera`, add the "fn" to
+ * what `getCameraRayFn` returns, starting from the texel's surface.
  */
 export class UVMapCamera extends Camera {
 
@@ -45,7 +39,7 @@ export class UVMapCamera extends Camera {
 
 		// finds the surface at the pixel's texel, false if there's none
 		this.getTexelSurface = wgslTagFn/* wgsl */`
-			fn getTexelSurface( pixel: vec2u, resolution: vec2f, surface: ptr<function, ${ texelSurfaceStruct }> ) -> bool {
+			fn getTexelSurface( pixel: vec2u, sample: vec2f, resolution: vec2f, surface: ptr<function, ${ cameraSurfaceStruct }> ) -> bool {
 
 				// a render smaller than the atlas, such as the low res preview, samples every few texels across all of
 				// it. The tracer stores pixel rows flipped

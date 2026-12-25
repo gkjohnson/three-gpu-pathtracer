@@ -1445,10 +1445,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 * the function can read the geometry and materials through `contextProxy` and `contextProxyFn`. Its
 	 * `update( pathTracer )` is called when the scene, camera or size changes. These are optional:
 	 * - `getRayOriginBounds( box, boundsToWorld )` gives the bounds of where their rays start in camera space.
-	 * - `surfaceNormalFn`, a WGSL `getCameraSurfaceNormal( pixel: vec2u, resolution: vec2f ) -> vec3f`, starts the paths on
-	 *   surfaces instead, which don't have to be in the scene. The ray's origin is a point on the surface, its direction
-	 *   goes straight into the shading normal, and the function gives the face normal. The surface is a white diffuse, so
-	 *   the pixel holds the light arriving there, as `LightmapCamera` bakes.
+	 * - `isSurface`, set to true when the function gives a `CameraSurface` to start the path on in place of the ray, with
+	 *   its "position", "normal" and "faceNormal". It doesn't have to be in the scene, and is a white diffuse, so the pixel
+	 *   holds the light arriving there, as `LightmapCamera` bakes.
 	 *
 	 * @param {Camera} camera
 	 */
@@ -1506,10 +1505,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
-		const { fn, surfaceNormalFn } = this._cameraRayFnHandle;
+		const { fn, isSurface = false } = this._cameraRayFnHandle;
 		this._bvhData.fns.getCameraRay = fn;
-		this._bvhData.fns.getCameraSurfaceNormal = surfaceNormalFn;
-		this._bvhData.cameraStartsOnSurface = Boolean( surfaceNormalFn );
+		this._bvhData.isCameraSurface = isSurface;
 		this._cameraRayFnHandle.update( this );
 		this._updateCameraUniforms();
 		this._updateCameraInVolume();

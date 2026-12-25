@@ -1,5 +1,4 @@
-import { rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
-import { UVMapCamera, texelSurfaceStruct } from './UVMapCamera.js';
+import { UVMapCamera } from './UVMapCamera.js';
 
 /**
  * Camera for baking lightmaps. Each path starts on the texel's surface as a white diffuse, so it gathers the light arriving
@@ -9,33 +8,10 @@ export class LightmapCamera extends UVMapCamera {
 
 	getCameraRayFn() {
 
-		const { getTexelSurface } = this;
-
 		return {
 			...super.getCameraRayFn(),
-
-			// arrives at the surface along its shading normal
-			fn: wgslTagFn/* wgsl */`
-				fn getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray: ptr<function, ${ rayStruct }> ) -> bool {
-
-					var texel: ${ texelSurfaceStruct };
-					let isCovered = ${ getTexelSurface }( pixel, resolution, &texel );
-					ray.origin = texel.position;
-					ray.direction = - texel.normal;
-					ray.maxDist = 0.0;
-					return isCovered;
-
-				}
-			`,
-			surfaceNormalFn: wgslTagFn/* wgsl */`
-				fn getCameraSurfaceNormal( pixel: vec2u, resolution: vec2f ) -> vec3f {
-
-					var texel: ${ texelSurfaceStruct };
-					${ getTexelSurface }( pixel, resolution, &texel );
-					return texel.faceNormal;
-
-				}
-			`,
+			fn: this.getTexelSurface,
+			isSurface: true,
 		};
 
 	}

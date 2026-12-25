@@ -3,7 +3,7 @@ import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { createSampleCountTarget } from '../targets.js';
 import { uniform, storage, storageStruct, textureStore, globalId } from 'three/tsl';
-import { contextProxyFn, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import {
 	rngInit, rand1, rand2, RNG_INDEX_RAY_JITTER, RNG_INDEX_DISPERSION_WAVELENGTH, RNG_INDEX_MEDIUM_DISTANCE,
 } from '../../nodes/random.wgsl.js';
@@ -15,7 +15,7 @@ import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sa
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
 import { ifFeature } from '../../nodes/features.js';
-import { ifCameraSurface } from '../../nodes/cameraSurface.wgsl.js';
+import { ifCameraSurface, startCameraPathFn } from '../../nodes/cameraSurface.wgsl.js';
 
 // queue entries a free slot tries before waiting for the next round
 const PIXEL_QUEUE_POP_ATTEMPTS = 4;
@@ -49,9 +49,6 @@ export class CameraRayKernel extends ComputeKernel {
 			globalId: globalId,
 		};
 
-		const getCameraRayFn = contextProxyFn( 'bvhData.fns.getCameraRay' );
-		const getCameraSurfaceNormalFn = contextProxyFn( 'bvhData.fns.getCameraSurfaceNormal' );
-
 		const fn = wgslTagFn/* wgsl */`
 
 			fn compute(
@@ -80,6 +77,7 @@ export class CameraRayKernel extends ComputeKernel {
 				var indexUV = vec2u( 0u );
 				var samples = 0u;
 				var ray: ${ rayStruct };
+				var faceNormal = vec3f( 0.0 );
 				var hasPixel = false;
 				if ( firstPass != 0u ) {
 
@@ -88,7 +86,7 @@ export class CameraRayKernel extends ComputeKernel {
 					pixelIndex = ( indexUV.x << 16 ) | indexUV.y;
 
 					${ rngInit }( globalSeed, indexUV, samples, 0 );
-					hasPixel = ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray );
+					hasPixel = ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &faceNormal );
 
 				} else if ( rayDataStorage[ index ].hit.objectIndex >= 0 ) {
 
@@ -130,7 +128,7 @@ export class CameraRayKernel extends ComputeKernel {
 
 						${ rngInit }( globalSeed, indexUV, samples, 0 );
 
-						if ( ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray ) ) {
+						if ( ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &faceNormal ) ) {
 
 							hasPixel = true;
 							break;
@@ -205,7 +203,7 @@ export class CameraRayKernel extends ComputeKernel {
 				var startsOnSurface = false;
 				${ ifCameraSurface/* wgsl */`
 					startsOnSurface = true;
-					record.hit.normal = ${ getCameraSurfaceNormalFn }( indexUV, vec2f( targetDimensions ) );
+					record.hit.normal = faceNormal;
 				` }
 
 				if ( ! startsOnSurface ) {

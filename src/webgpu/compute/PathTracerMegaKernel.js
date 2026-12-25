@@ -19,7 +19,7 @@ import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFun
 import { lightRecordStruct, hitRecordStruct, scatterRecordStruct, SCATTER_DIFFUSE, SCATTER_TRANSMISSION } from '../nodes/structs.wgsl.js';
 import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
 import { ifFeature } from '../nodes/features.js';
-import { ifCameraSurface, evalCameraSurfaceFn, sampleCameraSurfaceFn } from '../nodes/cameraSurface.wgsl.js';
+import { ifCameraSurface, startCameraPathFn, evalCameraSurfaceFn, sampleCameraSurfaceFn } from '../nodes/cameraSurface.wgsl.js';
 import { LIGHT_FAR_DISTANCE, getShadowRayFn } from '../nodes/lights.wgsl.js';
 import { dispersionColorWeightFunc, sampleDispersionWavelengthFunc } from '../nodes/material.wgsl.js';
 import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_OVERLAY, TRANSMISSIVE_BACKGROUND_TRANSPARENT, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../constants.js';
@@ -75,8 +75,6 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const raycastShadowFn = contextProxyFn( 'bvhData.fns.raycastShadow' );
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
-		const getCameraRayFn = contextProxyFn( 'bvhData.fns.getCameraRay' );
-		const getCameraSurfaceNormalFn = contextProxyFn( 'bvhData.fns.getCameraSurfaceNormal' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
 		const getMaterialMediumFn = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
@@ -194,9 +192,10 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				// the sample count indexes the pixel's sequence, as in the wavefront, and the global seed gives each render its own
 				${ rngInit }( globalSeed, indexUV.xy, sampleCount, 0 );
 
-				// scene ray
+				// scene ray, and the face normal of the surface if the path starts on one
 				var ray: ${ rayStruct };
-				if ( ! ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray ) ) {
+				var cameraFaceNormal = vec3f( 0.0 );
+				if ( ! ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &cameraFaceNormal ) ) {
 
 					// a declined pixel never takes a sample, so with a cap it counts as finished
 					if ( maxSamples != 0u ) {
@@ -279,7 +278,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							// the surface the path starts on, at its origin, so nothing is traced
 							startsOnSurface = true;
 							didHitSurface = true;
-							hitResult.normal = ${ getCameraSurfaceNormalFn }( indexUV, vec2f( targetDimensions ) );
+							hitResult.normal = cameraFaceNormal;
 
 						}
 					` }
