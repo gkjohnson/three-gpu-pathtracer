@@ -28,7 +28,6 @@ import { rand2, RNG_INDEX_SCATTER_DIRECTION, RNG_INDEX_SCATTER_TYPE } from '../n
 import { ifFeature } from '../nodes/features.js';
 import { TurquinTexture } from '../TurquinTexture.js';
 import { MaterialGraphs } from '../materialGraphs/MaterialGraphs.js';
-import { cameraSurfaceStruct } from '../nodes/cameraSurface.wgsl.js';
 import { iorToF0Func, schlickFresnelFunc, schlickFresnelVecFunc, dielectricFresnelFunc, getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
 
 const _emissive = /* @__PURE__ */ new Vector3();
@@ -157,29 +156,25 @@ export class GLTFShadingModel extends ShadingModel {
 		} );
 
 		const surfaceRecordStruct = structs.surfaceRecord;
-		fns.getCameraSurfaceRecord = wgslTagFn/* wgsl */`
+		fns.initSurfaceRecord = wgslTagFn/* wgsl */`
 
-			fn getCameraSurfaceRecord( surface: ${ cameraSurfaceStruct } ) -> ${ surfaceRecordStruct } {
+			fn initSurfaceRecord( normal: vec3f, faceNormal: vec3f ) -> ${ surfaceRecordStruct } {
 
 				var surf: ${ surfaceRecordStruct };
 				surf.frontFace = true;
-				surf.faceNormal = surface.faceNormal;
-				surf.normal = surface.normal;
-				surf.normalBasis = ${ getBasisFromNormalFunc }( surface.normal );
+				surf.faceNormal = faceNormal;
+				surf.normal = normal;
+				surf.normalBasis = ${ getBasisFromNormalFunc }( normal );
 				surf.normalInvBasis = transpose( surf.normalBasis );
 
-				surf.color = surface.color;
-				surf.emission = surface.emission;
+				surf.color = vec3f( 1.0 );
 				surf.opacity = 1.0;
-				surf.roughness = max( surface.roughness, MIN_ROUGHNESS );
-				surf.metalness = surface.metalness;
-				surf.specularIntensity = surface.specularIntensity;
+				surf.roughness = 1.0;
 				surf.specularColor = vec3f( 1.0 );
 
-				// no reflections are sampled at an ior of 1
-				surf.ior = select( 1.0, 1.5, surface.specularIntensity > 0.0 );
-				surf.eta = 1.0 / surf.ior;
-				surf.f0 = ${ iorToF0Func }( surf.eta );
+				// no reflections. Set "ior", "eta", "f0" and "specularIntensity" together to add them
+				surf.ior = 1.0;
+				surf.eta = 1.0;
 
 				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
 					surf.clearcoatNormal = surf.normal;

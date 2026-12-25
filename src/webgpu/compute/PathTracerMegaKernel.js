@@ -14,8 +14,7 @@ import { proxy, proxyFn, contextProxy, contextProxyFn, wgslTagFn, rayStruct } fr
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
 import { lightRecordStruct, hitRecordStruct, materialMediumStruct, scatterRecordStruct, SCATTER_TRANSMISSION } from '../nodes/structs.wgsl.js';
 import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
-import { ifFeature } from '../nodes/features.js';
-import { cameraSurfaceStruct, ifCameraSurface } from '../nodes/cameraSurface.wgsl.js';
+import { ifFeature, ifCameraSurface } from '../nodes/features.js';
 import { LIGHT_FAR_DISTANCE, getShadowRayFn } from '../nodes/lights.wgsl.js';
 import { dispersionColorWeightFunc, sampleDispersionWavelengthFunc } from '../nodes/material.wgsl.js';
 import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_OVERLAY, TRANSMISSIVE_BACKGROUND_TRANSPARENT, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../constants.js';
@@ -72,7 +71,6 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
 		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
-		const getCameraSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getCameraSurfaceRecord' );
 		const getCameraSurfaceFn = contextProxyFn( 'bvhData.fns.getCameraSurface' );
 		const getCameraRayFn = contextProxyFn( 'bvhData.fns.getCameraRay' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
@@ -522,11 +520,9 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							if ( bounce == 0u ) {
 
 								// the camera's surface, which isn't an object in the scene
-								var cameraSurface = ${ cameraSurfaceStruct }();
-								${ getCameraSurfaceFn }( indexUV, vec2f( targetDimensions ), &cameraSurface );
-								hitPoint = cameraSurface.position;
-								surface = ${ getCameraSurfaceRecordFn }( cameraSurface );
-								hit.normal = cameraSurface.faceNormal;
+								hitPoint = ray.origin;
+								surface = ${ getCameraSurfaceFn }( indexUV, vec2f( targetDimensions ) );
+								hit.normal = surface.faceNormal;
 
 							} else
 						` } {

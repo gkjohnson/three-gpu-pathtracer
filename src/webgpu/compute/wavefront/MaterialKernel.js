@@ -17,8 +17,7 @@ import { materialMediumStruct, scatterRecordStruct, SCATTER_TRANSMISSION } from 
 import { countBounceFn } from '../../nodes/bounceCounts.wgsl.js';
 import { isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
-import { ifFeature } from '../../nodes/features.js';
-import { cameraSurfaceStruct, ifCameraSurface } from '../../nodes/cameraSurface.wgsl.js';
+import { ifFeature, ifCameraSurface } from '../../nodes/features.js';
 
 // Pure material evaluation: live slots evaluate the vertex staged by LogicKernel, a surface or a scatter event in
 // fog, sample the next direction, and enqueue the next bounce ray plus the NEE shadow ray toward the light
@@ -50,7 +49,6 @@ export class MaterialKernel extends ComputeKernel {
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
 		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
-		const getCameraSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getCameraSurfaceRecord' );
 		const getCameraSurfaceFn = contextProxyFn( 'bvhData.fns.getCameraSurface' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
@@ -209,11 +207,9 @@ export class MaterialKernel extends ComputeKernel {
 							if ( input.hit.bounce == 0u ) {
 
 								// the camera's surface, which isn't an object in the scene
-								var cameraSurface: ${ cameraSurfaceStruct };
-								${ getCameraSurfaceFn }( indexUV, vec2f( targetDimensions ), &cameraSurface );
-								hitPoint = cameraSurface.position;
-								surface = ${ getCameraSurfaceRecordFn }( cameraSurface );
-								input.hit.normal = cameraSurface.faceNormal;
+								hitPoint = input.origin;
+								surface = ${ getCameraSurfaceFn }( indexUV, vec2f( targetDimensions ) );
+								input.hit.normal = surface.faceNormal;
 
 							} else
 						` } {

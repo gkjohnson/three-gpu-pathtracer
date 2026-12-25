@@ -1,5 +1,4 @@
-import { wgslTagFn } from 'three-mesh-bvh/webgpu';
-import { cameraSurfaceStruct } from '../nodes/cameraSurface.wgsl.js';
+import { contextProxy, contextProxyFn, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { UVMapCamera, texelSurfaceStruct } from './UVMapCamera.js';
 
 /**
@@ -13,18 +12,29 @@ export class LightmapCamera extends UVMapCamera {
 		return {
 			...super.getCameraRayFn(),
 
-			// A matte surface. The color is PI because a white surface reflects its light divided by PI.
-			surfaceFn: wgslTagFn/* wgsl */`
-				fn getCameraSurface( pixel: vec2u, resolution: vec2f, surface: ptr<function, ${ cameraSurfaceStruct }> ) -> bool {
+			// starts on the texel's surface, looking straight at it
+			fn: wgslTagFn/* wgsl */`
+				fn getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray: ptr<function, ${ rayStruct }> ) -> bool {
 
 					var texel: ${ texelSurfaceStruct };
-					let hasSurface = ${ this.getTexelSurface }( pixel, vec2f( 0.5 ), resolution, &texel );
-					surface.position = texel.position;
-					surface.view = texel.normal;
-					surface.normal = texel.normal;
-					surface.faceNormal = texel.faceNormal;
-					surface.color = vec3f( ${ Math.PI } );
+					let hasSurface = ${ this.getTexelSurface }( pixel, sample, resolution, &texel );
+					ray.origin = texel.position;
+					ray.direction = - texel.normal;
 					return hasSurface;
+
+				}
+			`,
+
+			// A matte surface. The color is PI because a white surface reflects its light divided by PI.
+			surfaceFn: wgslTagFn/* wgsl */`
+				fn getCameraSurface( pixel: vec2u, resolution: vec2f ) -> ${ contextProxy( 'shadingModel.structs.surfaceRecord' ) } {
+
+					var texel: ${ texelSurfaceStruct };
+					${ this.getTexelSurface }( pixel, vec2f( 0.5 ), resolution, &texel );
+
+					var surface = ${ contextProxyFn( 'shadingModel.fns.initSurfaceRecord' ) }( texel.normal, texel.faceNormal );
+					surface.color = vec3f( ${ Math.PI } );
+					return surface;
 
 				}
 			`,

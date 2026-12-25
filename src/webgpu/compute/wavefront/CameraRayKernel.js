@@ -14,8 +14,7 @@ import {
 import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sampleFogDistanceFn } from '../../nodes/medium.wgsl.js';
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
-import { ifFeature } from '../../nodes/features.js';
-import { ifCameraRay } from '../../nodes/cameraSurface.wgsl.js';
+import { ifFeature, ifCameraRay } from '../../nodes/features.js';
 
 // queue entries a free slot tries before waiting for the next round
 const PIXEL_QUEUE_POP_ATTEMPTS = 4;
