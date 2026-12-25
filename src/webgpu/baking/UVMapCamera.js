@@ -1,15 +1,9 @@
 /** @import { Object3D } from 'three/webgpu' */
-import { Camera, StructTypeNode } from 'three/webgpu';
+import { Camera } from 'three/webgpu';
 import { expression, texture, unpackOctahedralToNormal } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { cameraSurfaceStruct } from '../nodes/cameraSurface.wgsl.js';
 import { UVSurfaceTexture } from './UVSurfaceTexture.js';
-
-// the surface at a texel, in world space
-export const texelSurfaceStruct = new StructTypeNode( {
-	position: 'vec3f',
-	normal: 'vec3f',
-	faceNormal: 'vec3f',
-}, 'TexelSurface' );
 
 /**
  * Base class for the baking cameras. Each pixel is a texel of the meshes' "uv1" atlas, and its path starts from the surface
@@ -18,7 +12,7 @@ export const texelSurfaceStruct = new StructTypeNode( {
 export class UVMapCamera extends Camera {
 
 	/**
-	 * @param {Object3D} root - The meshes to bake, sharing one "uv1" atlas.
+	 * @param {Object3D} root - The meshes to bake, sharing one "uv1" atlas. They don't have to be in the path traced scene.
 	 */
 	constructor( root ) {
 
@@ -33,7 +27,7 @@ export class UVMapCamera extends Camera {
 
 		// gets the surface at a texel, or returns false if it's empty
 		this.getTexelSurface = wgslTagFn/* wgsl */`
-			fn getTexelSurface( pixel: vec2u, sample: vec2f, resolution: vec2f, surface: ptr<function, ${ texelSurfaceStruct }> ) -> bool {
+			fn getTexelSurface( pixel: vec2u, sample: vec2f, resolution: vec2f, surface: ptr<function, ${ cameraSurfaceStruct }> ) -> bool {
 
 				// the low res preview has fewer pixels than the atlas has texels, and pixel rows are flipped
 				let dims = vec2f( textureDimensions( ${ positions }, 0 ) );

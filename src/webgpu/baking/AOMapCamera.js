@@ -1,8 +1,9 @@
 import { rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { cameraSurfaceStruct } from '../nodes/cameraSurface.wgsl.js';
 import { rand2, RNG_INDEX_APERTURE_SAMPLE } from '../nodes/random.wgsl.js';
 import { sampleHemisphereFn } from '../nodes/sampling.wgsl.js';
 import { offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
-import { UVMapCamera, texelSurfaceStruct } from './UVMapCamera.js';
+import { UVMapCamera } from './UVMapCamera.js';
 
 /**
  * Camera for baking AO maps with `AOMapShadingModel`. Rays leave each texel's surface in random directions, so what they hit
@@ -17,7 +18,7 @@ export class AOMapCamera extends UVMapCamera {
 			fn: wgslTagFn/* wgsl */`
 				fn getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray: ptr<function, ${ rayStruct }> ) -> bool {
 
-					var texel: ${ texelSurfaceStruct };
+					var texel: ${ cameraSurfaceStruct };
 					if ( ! ${ this.getTexelSurface }( pixel, sample, resolution, &texel ) ) {
 
 						return false;
