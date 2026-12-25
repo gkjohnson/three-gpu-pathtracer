@@ -20,6 +20,25 @@ export class LightmapShadingModel extends GLTFShadingModel {
 		const gltfGetSurfaceRecord = fns.getSurfaceRecord.proxyNode;
 		const gltfBsdfSample = fns.bsdfSample.proxyNode;
 		const gltfBsdfEvalPdf = fns.bsdfEvalPdf.proxyNode;
+		const gltfGetHitOpacity = fns.getHitOpacity.proxyNode;
+
+		// the camera ray always lands on its texel, even where the surface is cut out. Otherwise the background is stored
+		// there, and bleeds into the edges of the cutout when the map is filtered
+		fns.getHitOpacity = wgslTagFn/* wgsl */`
+
+			fn lightmapGetHitOpacity( materialIndex: u32, objectAlpha: f32, indices: vec3u, attributesOffset: u32, barycoord: vec3f, side: f32 ) -> f32 {
+
+				if ( ${ contextProxy( 'bvhData.isCameraPath' ) } ) {
+
+					return 1.0;
+
+				}
+
+				return ${ gltfGetHitOpacity }( materialIndex, objectAlpha, indices, attributesOffset, barycoord, side );
+
+			}
+
+		`;
 
 		// the texel's own emission belongs in the emissive map, not the lightmap, and its color is white
 		// so the denoiser's albedo guide matches the irradiance being baked. It's opaque so that the ray can't

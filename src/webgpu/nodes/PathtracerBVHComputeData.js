@@ -385,6 +385,9 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		const scratchRayScalar = float( 1.0 ).toVar( 'bvh_rayScalar' );
 		const isCameraPathVar = bool( false ).toVar( 'bvh_isCameraPath' );
 
+		// for a shading model whose "getHitOpacity" differs on camera paths
+		this.isCameraPath = isCameraPathVar;
+
 		// the world distance at which the ray enters the bounds, or - 1 when it misses them
 		const rayBoundsDistance = wgslTagFn/* wgsl */`
 			fn rayBoundsDistance( ray: ${ rayStruct }, bounds: ${ bvhNodeBoundsStruct } ) -> f32 {
@@ -560,8 +563,11 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		const raycastFirstHit = wgslTagFn/* wgsl */`
 			fn raycastFirstHit( ray: ${ rayStruct }, isCameraPath: bool, result: ptr<function, ${ intersectionResultStruct }> ) -> bool {
 
+				// reset after so the opacity of later shadow rays in the same kernel isn't read as a camera path's
 				${ isCameraPathVar } = isCameraPath;
-				return ${ traverseFirstHit }( ray, result );
+				let didHit = ${ traverseFirstHit }( ray, result );
+				${ isCameraPathVar } = false;
+				return didHit;
 
 			}
 		`;

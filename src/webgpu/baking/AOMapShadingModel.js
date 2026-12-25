@@ -193,6 +193,19 @@ export class AOMapShadingModel extends ShadingModel {
 
 	}
 
+	detectFeatures( material, features ) {
+
+		super.detectFeatures( material, features );
+
+		// "getHitOpacity" only tests the opacity with this on
+		if ( material.transparent || material.alphaTest > 0.0 ) {
+
+			features.setUsed( 'ALPHA_TEST' );
+
+		}
+
+	}
+
 	writeMaterialsBuffer( materials ) {
 
 		// NOTE: make the minimum material buffer length 2 in order to avoid TSL converting it to a scalar
