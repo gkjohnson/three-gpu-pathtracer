@@ -11,6 +11,7 @@ import {
 	RendererUtils,
 	RenderTarget,
 	Scene,
+	SkinnedMesh,
 	Vector2,
 } from 'three/webgpu';
 import {
@@ -47,7 +48,8 @@ let _rendererState;
  * normal and the shading normal, each octahedral encoded. Texel row 0 is v = 0.
  *
  * Every draw shifts the meshes by a part of a texel and keeps what's there where nothing is drawn, so a texel sees each of
- * the triangles that touch it over time and stays covered once one has. Skinned, instanced and batched meshes aren't supported.
+ * the triangles that touch it over time and stays covered once one has. Skinned and morphed meshes are drawn in their current
+ * pose. Instanced and batched meshes aren't supported, since their copies share the same texels.
  */
 export class UVSurfaceTexture {
 
@@ -100,7 +102,16 @@ export class UVSurfaceTexture {
 
 			const { geometry, material } = mesh;
 			const createMaterial = m => this._createMaterial( renderer, m, geometry );
-			const proxy = new Mesh( geometry, Array.isArray( material ) ? material.map( createMaterial ) : createMaterial( material ) );
+			const proxyMaterial = Array.isArray( material ) ? material.map( createMaterial ) : createMaterial( material );
+			const proxy = mesh.isSkinnedMesh ? new SkinnedMesh( geometry, proxyMaterial ) : new Mesh( geometry, proxyMaterial );
+			if ( mesh.isSkinnedMesh ) {
+
+				proxy.bindMode = mesh.bindMode;
+				proxy.bind( mesh.skeleton, mesh.bindMatrix );
+
+			}
+
+			proxy.morphTargetInfluences = mesh.morphTargetInfluences;
 			proxy.matrix.copy( mesh.matrixWorld );
 			proxy.matrixAutoUpdate = false;
 			proxy.frustumCulled = false;
