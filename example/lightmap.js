@@ -6,11 +6,9 @@ import {
 	EquirectangularReflectionMapping,
 	HalfFloatType,
 	MathUtils,
-	EnvironmentNode,
 	Mesh,
 	MeshBasicMaterial,
 	MeshBasicNodeMaterial,
-	MeshPhysicalNodeMaterial,
 	MeshStandardMaterial,
 	PerspectiveCamera,
 	PlaneGeometry,
@@ -22,7 +20,7 @@ import {
 	Vector3,
 	WebGPURenderer,
 } from 'three/webgpu';
-import { texture, uv, vec3 } from 'three/tsl';
+import { texture, uv } from 'three/tsl';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -41,33 +39,6 @@ import {
 	LightmapShadingModel,
 } from 'three-gpu-pathtracer/webgpu';
 import { loadDenoiser } from 'oidn-webgpu';
-
-// the lightmap already holds the environment's diffuse light, so the environment must only add its
-// reflections. three.js has no switch for that ( mrdoob/three.js#34741 ), so the diffuse term is
-// diverted into a throwaway
-class SpecularEnvironmentNode extends EnvironmentNode {
-
-	setup( builder ) {
-
-		const { iblIrradiance } = builder.context;
-		builder.context.iblIrradiance = vec3( 0.0 ).toVar();
-		super.setup( builder );
-		builder.context.iblIrradiance = iblIrradiance;
-
-	}
-
-}
-
-class LightmapViewMaterial extends MeshPhysicalNodeMaterial {
-
-	setupEnvironment( builder ) {
-
-		const envNode = this.envNode || builder.environmentNode;
-		return envNode ? new SpecularEnvironmentNode( envNode ) : null;
-
-	}
-
-}
 
 const MODEL_URL = 'https://raw.githubusercontent.com/gkjohnson/3d-demo-data/main/models/kitchen-room/kitchen-room.glb';
 const VIEW_ENV_URL = 'https://raw.githubusercontent.com/gkjohnson/3d-demo-data/master/hdri/chinese_garden_1k.hdr';
@@ -188,7 +159,7 @@ async function init() {
 
 			pbrMeshes.push( {
 				mesh: c,
-				lightmapMaterial: new LightmapViewMaterial().copy( c.material ),
+				lightmapMaterial: c.material.clone(),
 				aoMaterial: c.material.clone(),
 				originalMaterial: c.material.clone(),
 			} );
