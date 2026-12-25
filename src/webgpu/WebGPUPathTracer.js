@@ -22,8 +22,7 @@ import { GLTFShadingModel } from './shadingModels/GLTFShadingModel.js';
 import { expandByNearPlane } from '../utils/nearPlaneBounds.js';
 import { TRANSMISSIVE_BACKGROUND_OVERLAY, RANDOM_SOBOL } from './constants.js';
 import { createOutputTarget } from './compute/targets.js';
-/** @import { Camera, Object3D, Scene, Texture, WebGPURenderer } from 'three/webgpu' */
-/** @import { ObjectInfo } from 'three-mesh-bvh/webgpu' */
+/** @import { Camera, Scene, Texture, WebGPURenderer } from 'three/webgpu' */
 /** @import { AtlasTexture } from './AtlasTexture.js' */
 /** @import { OIDNDenoiser } from './denoise/OIDNDenoiser.js' */
 /** @import { FSRUpscaler } from './upscale/FSRUpscaler.js' */
@@ -1400,7 +1399,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	/**
 	 * Replaces the shading model and recompiles the kernels. The model evaluates every surface the
 	 * paths hit, so a custom one can bake quantities other than the rendered color, as
-	 * `AOMapShadingModel` and `LightmapShadingModel` do.
+	 * `AOMapShadingModel` does.
 	 *
 	 * @param {ShadingModel} shadingModel
 	 */
@@ -1438,30 +1437,19 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
-	 * Where an object's geometry group landed in the packed scene buffers, as in three-mesh-bvh's
-	 * `BVHComputeData.getObjectInfo`, or null if it was not packed. For a camera that reads the scene
-	 * data by triangle, such as `UVMapCamera`. Valid once the scene is set.
-	 *
-	 * @param {Object3D} object
-	 * @param {number} [instanceId=0] - The instance of an instanced or batched mesh.
-	 * @param {number} [group=0] - The geometry group.
-	 * @returns {ObjectInfo|null}
-	 */
-	getObjectInfo( object, instanceId = 0, group = 0 ) {
-
-		return this._bvhData.getObjectInfo( object, instanceId, group );
-
-	}
-
-	/**
 	 * Replaces the camera the rays are generated from. `ArrayCamera` renders each camera in its viewport. Cameras with
 	 * a `getCameraRayFn`, such as `PhysicalCamera` and `EquirectCamera`, provide their own ray generation: a WGSL
 	 * `getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray ) -> bool` given the pixel to render,
 	 * where pixel row 0 is v = 0, and a `[ 0, 1 )` random sample for the point within it. Returning `false`
 	 * marks the pixel finished, with no content. The kernel context exposes the scene data as `bvhData`, so
 	 * the function can read the geometry and materials through `contextProxy` and `contextProxyFn`. Its
-	 * `update( pathTracer )` is called when the scene, camera or size changes. Optionally
-	 * `getRayOriginBounds( box, boundsToWorld )` gives the bounds of where their rays start in camera space.
+	 * `update( pathTracer )` is called when the scene, camera or size changes. These are optional:
+	 * - `onBeforeSample( pathTracer )` is called before each round of samples.
+	 * - `getRayOriginBounds( box, boundsToWorld )` gives the bounds of where their rays start in camera space.
+	 * - `surfaceNormalFn`, a WGSL `getCameraSurfaceNormal( pixel: vec2u, resolution: vec2f ) -> vec3f`, starts the paths on
+	 *   surfaces instead, which don't have to be in the scene. The ray's origin is a point on the surface, its direction
+	 *   goes straight into the shading normal, and the function gives the face normal. The surface is a white diffuse, so
+	 *   the pixel holds the light arriving there, as `LightmapCamera` bakes.
 	 *
 	 * @param {Camera} camera
 	 */
@@ -1519,7 +1507,10 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
-		this._bvhData.fns.getCameraRay = this._cameraRayFnHandle.fn;
+		const { fn, surfaceNormalFn } = this._cameraRayFnHandle;
+		this._bvhData.fns.getCameraRay = fn;
+		this._bvhData.fns.getCameraSurfaceNormal = surfaceNormalFn;
+		this._bvhData.cameraStartsOnSurface = Boolean( surfaceNormalFn );
 		this._cameraRayFnHandle.update( this );
 		this._updateCameraUniforms();
 		this._updateCameraInVolume();
@@ -1560,8 +1551,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this.scene.updateMatrixWorld( true );
 		this._bvhData.updateTransforms();
 		this._updateEmissiveTriangles();
-		this._updateCameraInVolume();
-		this.reset();
+
+		// cameras can depend on the transforms, such as UVMapCamera
+		this.updateCamera();
 
 	}
 
@@ -1844,6 +1836,12 @@ export class WebGPUPathTracer extends EventDispatcher {
 		if ( this._queuedUpdates >= MAX_QUEUED_UPDATES ) {
 
 			return;
+
+		}
+
+		if ( this._cameraRayFnHandle.onBeforeSample ) {
+
+			this._cameraRayFnHandle.onBeforeSample( this );
 
 		}
 

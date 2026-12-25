@@ -20,6 +20,7 @@ import {
 } from './structs.js';
 import { getMediumSegmentWeightFn } from '../../nodes/medium.wgsl.js';
 import { ifFeature } from '../../nodes/features.js';
+import { ifCameraSurface } from '../../nodes/cameraSurface.wgsl.js';
 import { SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 
 // Path logic over the persistent slot pool: resolves the previous frame's shadow and bounce trace
@@ -166,7 +167,18 @@ export class LogicKernel extends ComputeKernel {
 
 				} else if ( ! isTerminated ) {
 
-					let hitResult = ${ params.rayIntersectionsStorage }[ u32( input.rayIntersectionIndex ) ];
+					var hitResult = ${ params.rayIntersectionsStorage }[ u32( input.rayIntersectionIndex ) ];
+					${ ifCameraSurface/* wgsl */`
+						if ( input.hit.bounce == 0u ) {
+
+							// the surface the path starts on, at its origin. It isn't an object's, so the index only marks a hit
+							hitResult = ${ intersectionResultStruct }();
+							hitResult.position = input.origin;
+							hitResult.normal = input.hit.normal;
+
+						}
+					` }
+
 					let didHitSurface = hitResult.objectIndex >= 0;
 					let surfaceDist = select( ${ LIGHT_FAR_DISTANCE }, hitResult.dist, didHitSurface );
 

@@ -1,38 +1,42 @@
 import { rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
-import { offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
 import { UVMapCamera, texelSurfaceStruct } from './UVMapCamera.js';
 
 /**
- * Camera for baking lightmaps with `LightmapShadingModel`. Each ray lands on the texel's surface, so the
- * tracer shades the texel as the first hit with light sampling.
+ * Camera for baking lightmaps. Each path starts on the texel's surface as a white diffuse, so it gathers the light arriving
+ * there, its irradiance, including from the lights it samples. The meshes' own colors and emission aren't in the map.
  */
 export class LightmapCamera extends UVMapCamera {
 
-	_getCameraRayNode() {
+	getCameraRayFn() {
 
-		const getTexelSurface = this._getTexelSurfaceNode();
+		const { getTexelSurface } = this;
 
-		return wgslTagFn/* wgsl */`
-			fn getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray: ptr<function, ${ rayStruct }> ) -> bool {
+		return {
+			...super.getCameraRayFn(),
 
-				var texel: ${ texelSurfaceStruct };
-				if ( ! ${ getTexelSurface }( pixel, sample, resolution, &texel ) ) {
+			// arrives at the surface along its shading normal
+			fn: wgslTagFn/* wgsl */`
+				fn getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray: ptr<function, ${ rayStruct }> ) -> bool {
 
-					return false;
+					var texel: ${ texelSurfaceStruct };
+					let isCovered = ${ getTexelSurface }( pixel, resolution, &texel );
+					ray.origin = texel.position;
+					ray.direction = - texel.normal;
+					ray.maxDist = 0.0;
+					return isCovered;
 
 				}
+			`,
+			surfaceNormalFn: wgslTagFn/* wgsl */`
+				fn getCameraSurfaceNormal( pixel: vec2u, resolution: vec2f ) -> vec3f {
 
-				// start just above the surface, by a distance that grows with the position's float precision, and aim
-				// straight back down at it
-				let offsetPoint = ${ offsetRayOriginFunc }( texel.position, texel.faceNormal, texel.faceNormal );
-				let offset = distance( offsetPoint, texel.position );
-				ray.origin = texel.position + texel.faceNormal * offset;
-				ray.direction = - texel.faceNormal;
-				ray.maxDist = 2.0 * offset;
-				return true;
+					var texel: ${ texelSurfaceStruct };
+					${ getTexelSurface }( pixel, resolution, &texel );
+					return texel.faceNormal;
 
-			}
-		`;
+				}
+			`,
+		};
 
 	}
 

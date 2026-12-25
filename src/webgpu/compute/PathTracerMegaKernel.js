@@ -3,7 +3,11 @@ import { ComputeKernel } from './ComputeKernel.js';
 import { createAuxTarget, createOutputTarget, createSampleCountTarget } from './targets.js';
 import { texture, sampler, uniform, globalId, textureStore } from 'three/tsl';
 import { blendAuxFn, AUX_LAYERS } from '../nodes/auxiliary.wgsl.js';
-import { rngInit, rngNextBounce, rand1, rand2, rand4, RNG_INDEX_RAY_JITTER, RNG_INDEX_BACKGROUND_SAMPLE, RNG_INDEX_DIRECT_LIGHT_SAMPLE, RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_DISPERSION_WAVELENGTH, RNG_INDEX_ALPHA_TEST, RNG_INDEX_MEDIUM_DISTANCE, RNG_INDEX_MEDIUM_DIRECTION } from '../nodes/random.wgsl.js';
+import {
+	rngInit, rngNextBounce, rand1, rand2, rand4, RNG_INDEX_RAY_JITTER, RNG_INDEX_BACKGROUND_SAMPLE, RNG_INDEX_DIRECT_LIGHT_SAMPLE,
+	RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_DISPERSION_WAVELENGTH, RNG_INDEX_ALPHA_TEST, RNG_INDEX_MEDIUM_DISTANCE, RNG_INDEX_MEDIUM_DIRECTION,
+	RNG_INDEX_SCATTER_DIRECTION,
+} from '../nodes/random.wgsl.js';
 import { misHeuristicFn, weightedAlphaBlendFn, sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../nodes/sampling.wgsl.js';
 import {
 	mediumStackStruct, addToMediumStackFn, removeFromMediumStackFn, getCombinedMediumFn, getSubsurfaceMediumFn, isSubsurfaceMaterialFn,
@@ -12,9 +16,10 @@ import {
 } from '../nodes/medium.wgsl.js';
 import { proxy, proxyFn, contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
-import { lightRecordStruct, hitRecordStruct, scatterRecordStruct, SCATTER_TRANSMISSION } from '../nodes/structs.wgsl.js';
+import { lightRecordStruct, hitRecordStruct, scatterRecordStruct, SCATTER_DIFFUSE, SCATTER_TRANSMISSION } from '../nodes/structs.wgsl.js';
 import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
 import { ifFeature } from '../nodes/features.js';
+import { ifCameraSurface, evalCameraSurfaceFn, sampleCameraSurfaceFn } from '../nodes/cameraSurface.wgsl.js';
 import { LIGHT_FAR_DISTANCE, getShadowRayFn } from '../nodes/lights.wgsl.js';
 import { dispersionColorWeightFunc, sampleDispersionWavelengthFunc } from '../nodes/material.wgsl.js';
 import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_OVERLAY, TRANSMISSIVE_BACKGROUND_TRANSPARENT, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../constants.js';
@@ -71,6 +76,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
 		const getCameraRayFn = contextProxyFn( 'bvhData.fns.getCameraRay' );
+		const getCameraSurfaceNormalFn = contextProxyFn( 'bvhData.fns.getCameraSurfaceNormal' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
 		const getMaterialMediumFn = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
@@ -266,7 +272,19 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					var hitResult = ${ raycastOutput }();
 					var didHitSurface = false;
 					var scatterDist = 0.0;
-					if ( medium.subsurface == 0u ) {
+					var startsOnSurface = false;
+					${ ifCameraSurface/* wgsl */`
+						if ( bounce == 0u ) {
+
+							// the surface the path starts on, at its origin, so nothing is traced
+							startsOnSurface = true;
+							didHitSurface = true;
+							hitResult.normal = ${ getCameraSurfaceNormalFn }( indexUV, vec2f( targetDimensions ) );
+
+						}
+					` }
+
+					if ( medium.subsurface == 0u && ! startsOnSurface ) {
 
 						${ ifFeature( 'FOG' )/* wgsl */`
 							scatterDist = ${ sampleFogDistanceFn }( medium, throughputColor, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DISTANCE } ) );
@@ -471,7 +489,31 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					var hit = ${ hitRecordStruct }();
 					hit.bounce = bounce;
 
-					// without fog the surface branch below is a plain block
+					// without these the surface branch below is a plain block
+					${ ifCameraSurface/* wgsl */`
+						if ( startsOnSurface ) {
+
+							// the surface the camera starts the path on, facing back along the ray
+							let normal = - ray.direction;
+							let faceNormal = hitResult.normal;
+							let evalRec = ${ evalCameraSurfaceFn }( normal, faceNormal, lightRec.direction );
+							lightEvalColor = evalRec.color;
+							lightEvalPdf = evalRec.pdf;
+							shadowHitNormal = faceNormal;
+
+							scatterRec = ${ sampleCameraSurfaceFn }( normal, faceNormal, ${ rand2 }( ${ RNG_INDEX_SCATTER_DIRECTION } ) );
+							bounceOrigin = ${ offsetRayOriginFunc }( position, scatterRec.direction, faceNormal );
+							minPdf = min( minPdf, scatterRec.pdf );
+							isCameraPath = false;
+							isTerminated = ${ isTerminatingScatterFunc }( scatterRec );
+							isTerminated = isTerminated || ${ countBounceFn }( &bounceCounts, ${ SCATTER_DIFFUSE }u, vec3u( maxDiffuseBounces ) );
+
+							auxFound = true;
+							auxAlbedo = vec3f( 1.0 );
+							auxNormal = normal;
+
+						} else
+					` }
 					${ ifFeature( 'FOG' )/* wgsl */`
 						if ( isFogScatter ) {
 

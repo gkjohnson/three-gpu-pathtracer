@@ -15,6 +15,7 @@ import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sa
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
 import { ifFeature } from '../../nodes/features.js';
+import { ifCameraSurface } from '../../nodes/cameraSurface.wgsl.js';
 
 // queue entries a free slot tries before waiting for the next round
 const PIXEL_QUEUE_POP_ATTEMPTS = 4;
@@ -49,6 +50,7 @@ export class CameraRayKernel extends ComputeKernel {
 		};
 
 		const getCameraRayFn = contextProxyFn( 'bvhData.fns.getCameraRay' );
+		const getCameraSurfaceNormalFn = contextProxyFn( 'bvhData.fns.getCameraSurfaceNormal' );
 
 		const fn = wgslTagFn/* wgsl */`
 
@@ -199,16 +201,27 @@ export class CameraRayKernel extends ComputeKernel {
 				` }
 				record.scatterDist = scatterDist;
 
-				// queue the ray to be traced, in fog up to the scatter distance, as a whole struct like MaterialKernel
-				var queuedRay: ${ traceQueuedRayStruct };
-				queuedRay.origin = ray.origin;
-				queuedRay.direction = ray.direction;
-				queuedRay.isCameraPath = record.isCameraPath;
-				queuedRay.maxDist = select( ray.maxDist, select( scatterDist, min( ray.maxDist, scatterDist ), ray.maxDist > 0.0 ), scatterDist > 0.0 );
+				// a path that starts on a surface has nothing to trace, LogicKernel stages the surface
+				var startsOnSurface = false;
+				${ ifCameraSurface/* wgsl */`
+					startsOnSurface = true;
+					record.hit.normal = ${ getCameraSurfaceNormalFn }( indexUV, vec2f( targetDimensions ) );
+				` }
 
-				let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );
-				${ params.rayQueue }.rays[ rayIndex ] = queuedRay;
-				record.rayIntersectionIndex = i32( rayIndex );
+				if ( ! startsOnSurface ) {
+
+					// queue the ray to be traced, in fog up to the scatter distance, as a whole struct like MaterialKernel
+					var queuedRay: ${ traceQueuedRayStruct };
+					queuedRay.origin = ray.origin;
+					queuedRay.direction = ray.direction;
+					queuedRay.isCameraPath = record.isCameraPath;
+					queuedRay.maxDist = select( ray.maxDist, select( scatterDist, min( ray.maxDist, scatterDist ), ray.maxDist > 0.0 ), scatterDist > 0.0 );
+
+					let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );
+					${ params.rayQueue }.rays[ rayIndex ] = queuedRay;
+					record.rayIntersectionIndex = i32( rayIndex );
+
+				}
 
 				// a whole struct is written to the buffer, not through the pointer alias, which Safari fails to compile
 				${ params.rayDataStorage }[ index ] = record;

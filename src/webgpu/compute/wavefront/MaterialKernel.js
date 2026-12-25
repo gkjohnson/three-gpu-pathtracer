@@ -2,7 +2,10 @@ import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
-import { rngInit, rand1, rand2, RNG_INDEX_ALPHA_TEST, RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_MEDIUM_DIRECTION, RNG_INDEX_MEDIUM_DISTANCE } from '../../nodes/random.wgsl.js';
+import {
+	rngInit, rand1, rand2, RNG_INDEX_ALPHA_TEST, RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_MEDIUM_DIRECTION, RNG_INDEX_MEDIUM_DISTANCE,
+	RNG_INDEX_SCATTER_DIRECTION,
+} from '../../nodes/random.wgsl.js';
 import {
 	rayDataStruct, traceQueuedRayStruct, rayQueueStruct, slotListsStruct,
 	SLOT_LIST_COUNT, TRACED_LIST, SHADE_LIST,
@@ -13,11 +16,12 @@ import {
 } from '../../nodes/medium.wgsl.js';
 import { sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../../nodes/sampling.wgsl.js';
 import { dispersionColorWeightFunc } from '../../nodes/material.wgsl.js';
-import { scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
+import { scatterRecordStruct, SCATTER_DIFFUSE, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
 import { countBounceFn } from '../../nodes/bounceCounts.wgsl.js';
 import { isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
 import { ifFeature } from '../../nodes/features.js';
+import { ifCameraSurface, evalCameraSurfaceFn, sampleCameraSurfaceFn } from '../../nodes/cameraSurface.wgsl.js';
 
 // Pure material evaluation: live slots evaluate the vertex staged by LogicKernel, a surface or a scatter event in
 // fog, sample the next direction, and enqueue the next bounce ray plus the NEE shadow ray toward the light
@@ -172,7 +176,29 @@ export class MaterialKernel extends ComputeKernel {
 					var bounceCounts = input.bounceCounts;
 					var isTerminated = false;
 
-					// without fog the surface branch below is a plain block
+					// without these the surface branch below is a plain block
+					${ ifCameraSurface/* wgsl */`
+						if ( input.hit.bounce == 0u ) {
+
+							// the surface the camera starts the path on, at "origin" and facing back along "direction"
+							let normal = - input.direction;
+							let faceNormal = input.hit.normal;
+							let evalRec = ${ evalCameraSurfaceFn }( normal, faceNormal, input.lightDirection );
+							lightEvalColor = evalRec.color;
+							lightEvalPdf = evalRec.pdf;
+							shadowHitNormal = faceNormal;
+
+							scatterRec = ${ sampleCameraSurfaceFn }( normal, faceNormal, ${ rand2 }( ${ RNG_INDEX_SCATTER_DIRECTION } ) );
+							bounceOrigin = ${ offsetRayOriginFunc }( input.origin, scatterRec.direction, faceNormal );
+							minPdf = min( minPdf, scatterRec.pdf );
+							isTerminated = ${ isTerminatingScatterFunc }( scatterRec );
+							isTerminated = isTerminated || ${ countBounceFn }( &bounceCounts, ${ SCATTER_DIFFUSE }u, vec3u( maxDiffuseBounces ) );
+
+							rayDataStorage[ index ].auxAlbedo = pack4x8unorm( vec4f( 1.0 ) );
+							rayDataStorage[ index ].auxNormal = pack4x8snorm( vec4f( normal, 0.0 ) );
+
+						} else
+					` }
 					${ ifFeature( 'FOG' )/* wgsl */`
 						if ( input.fogScatter != 0u ) {
 

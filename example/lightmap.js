@@ -36,7 +36,7 @@ import {
 	AOMapCamera,
 	AOMapShadingModel,
 	LightmapCamera,
-	LightmapShadingModel,
+	GLTFShadingModel,
 } from 'three-gpu-pathtracer/webgpu';
 import { loadDenoiser } from 'oidn-webgpu';
 
@@ -210,8 +210,8 @@ async function init() {
 	seamStitch = new SeamStitchGenerator( renderer );
 	seamStitch.setGeometry( model );
 
-	// what each map bakes with: a camera that lands each ray on a texel of the atlas, the shading model at the
-	// texel, the scene's background, the clamps and a denoiser. The finished map, and the lightmap's albedo and
+	// what each map bakes with: a camera that starts each path at a texel of the atlas, the shading model for what
+	// the paths hit, the scene's background, the clamps and a denoiser. The finished map, and the lightmap's albedo and
 	// normal guides, get their gutters filled before the denoise so chart edges don't blur into empty texels
 	// TODO: try a port of three.js' LightMapDenoiser ( mrdoob/three.js#35302 ) through "setDenoiser"
 	bakeModes = {
@@ -220,7 +220,7 @@ async function init() {
 		// the throughput of a render, so the display tuned clamps would cut the bounced light
 		'lightmap': {
 			camera: new LightmapCamera( model ),
-			shadingModel: new LightmapShadingModel(),
+			shadingModel: new GLTFShadingModel(),
 			background: sky.texture,
 			environment: sky.texture,
 			environmentIntensity: SKY_INTENSITY,
