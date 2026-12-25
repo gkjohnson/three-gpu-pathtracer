@@ -6,8 +6,8 @@ import { offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
 import { UVMapCamera } from './UVMapCamera.js';
 
 /**
- * Camera for baking AO maps with `AOMapShadingModel`. Each ray leaves the texel's surface in a cosine
- * weighted direction around its shading normal, normal map included, so the first hit is the occluder.
+ * Camera for baking AO maps with `AOMapShadingModel`. Rays leave each texel's surface in random directions, so what they hit
+ * is what occludes it.
  */
 export class AOMapCamera extends UVMapCamera {
 
@@ -25,7 +25,7 @@ export class AOMapCamera extends UVMapCamera {
 
 					}
 
-					// sample around the shading normal, mirroring directions below the triangle back above it
+					// pick a direction around the shading normal, and flip it if it goes below the triangle
 					var direction = ${ sampleHemisphereFn }( texel.normal, ${ rand2 }( ${ RNG_INDEX_APERTURE_SAMPLE } ) );
 					let below = dot( direction, texel.faceNormal );
 					if ( below < 0.0 ) {

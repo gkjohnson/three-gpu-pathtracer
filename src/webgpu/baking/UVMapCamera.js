@@ -1,30 +1,18 @@
 /** @import { Object3D } from 'three/webgpu' */
 import { Camera } from 'three/webgpu';
-import { texture } from 'three/tsl';
+import { expression, texture, unpackOctahedralToNormal } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { cameraSurfaceStruct } from '../nodes/cameraSurface.wgsl.js';
 import { UVSurfaceTexture } from './UVSurfaceTexture.js';
 
-const octDecode = wgslTagFn/* wgsl */`
-	fn octDecode( p: vec2f ) -> vec3f {
-
-		let z = 1.0 - abs( p.x ) - abs( p.y );
-		let fold = max( - z, 0.0 );
-		return normalize( vec3f( p + select( vec2f( fold ), vec2f( - fold ), p >= vec2f( 0.0 ) ), z ) );
-
-	}
-`;
-
 /**
- * Base camera that starts each path at a texel of the meshes' shared "uv1" atlas instead of a pixel, so
- * the path tracer renders a map in uv space. Subclasses, such as `AOMapCamera` and `LightmapCamera`, add the "fn" to
- * what `getCameraRayFn` returns, starting from the texel's surface.
+ * Base class for the baking cameras. Each pixel is a texel of the meshes' "uv1" atlas, and its path starts from the surface
+ * there. Subclasses provide the "fn" of `getCameraRayFn`.
  */
 export class UVMapCamera extends Camera {
 
 	/**
-	 * @param {Object3D} root - A mesh or hierarchy whose meshes share one "uv1" atlas, such as from three.js'
-	 *   `unwrapUVs`. They don't need to be in the scene given to the tracer, which is only what the light comes from.
+	 * @param {Object3D} root - The meshes to bake, sharing one "uv1" atlas. They don't have to be in the path traced scene.
 	 */
 	constructor( root ) {
 
@@ -37,12 +25,11 @@ export class UVMapCamera extends Camera {
 		const positions = texture( positionTexture ).setSampler( false );
 		const normals = texture( normalTexture ).setSampler( false );
 
-		// finds the surface at the pixel's texel, false if there's none
+		// gets the surface at a texel, or returns false if it's empty
 		this.getTexelSurface = wgslTagFn/* wgsl */`
 			fn getTexelSurface( pixel: vec2u, sample: vec2f, resolution: vec2f, surface: ptr<function, ${ cameraSurfaceStruct }> ) -> bool {
 
-				// a render smaller than the atlas, such as the low res preview, samples every few texels across all of
-				// it. The tracer stores pixel rows flipped
+				// the low res preview has fewer pixels than the atlas has texels, and pixel rows are flipped
 				let dims = vec2f( textureDimensions( ${ positions }, 0 ) );
 				let scaled = floor( ( vec2f( pixel ) + 0.5 ) * dims / resolution );
 				let texel = vec2i( vec2f( scaled.x, dims.y - 1.0 - scaled.y ) );
@@ -50,8 +37,8 @@ export class UVMapCamera extends Camera {
 				let position = textureLoad( ${ positions }, texel, 0 );
 				let encodedNormals = textureLoad( ${ normals }, texel, 0 );
 				surface.position = position.xyz;
-				surface.faceNormal = ${ octDecode }( encodedNormals.xy );
-				surface.normal = ${ octDecode }( encodedNormals.zw );
+				surface.faceNormal = ${ unpackOctahedralToNormal( expression( 'encodedNormals.xy', 'vec2' ) ) };
+				surface.normal = ${ unpackOctahedralToNormal( expression( 'encodedNormals.zw', 'vec2' ) ) };
 				return position.a > 0.0;
 
 			}
@@ -65,7 +52,7 @@ export class UVMapCamera extends Camera {
 
 		return {
 
-			// called by the tracer when the scene, its transforms or the size change
+			// called when the scene, transforms or size change
 			update: pathTracer => {
 
 				const { x, y } = pathTracer._size;

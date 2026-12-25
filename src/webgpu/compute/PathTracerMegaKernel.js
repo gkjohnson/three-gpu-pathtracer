@@ -192,7 +192,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				// the sample count indexes the pixel's sequence, as in the wavefront, and the global seed gives each render its own
 				${ rngInit }( globalSeed, indexUV.xy, sampleCount, 0 );
 
-				// scene ray, and the face normal of the surface if the path starts on one
+				// scene ray
 				var ray: ${ rayStruct };
 				var cameraFaceNormal = vec3f( 0.0 );
 				if ( ! ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &cameraFaceNormal ) ) {
@@ -275,7 +275,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					${ ifCameraSurface/* wgsl */`
 						if ( bounce == 0u ) {
 
-							// the surface the path starts on, at its origin, so nothing is traced
+							// already on a surface, so there's nothing to trace
 							startsOnSurface = true;
 							didHitSurface = true;
 							hitResult.normal = cameraFaceNormal;
@@ -488,11 +488,11 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					var hit = ${ hitRecordStruct }();
 					hit.bounce = bounce;
 
-					// without these the surface branch below is a plain block
+					// without fog or a camera surface the branch below is a plain block
 					${ ifCameraSurface/* wgsl */`
 						if ( startsOnSurface ) {
 
-							// the surface the camera starts the path on, facing back along the ray
+							// the camera's surface. The ray points straight at it
 							let normal = - ray.direction;
 							let faceNormal = hitResult.normal;
 							let evalRec = ${ evalCameraSurfaceFn }( normal, faceNormal, lightRec.direction );

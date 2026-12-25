@@ -176,11 +176,11 @@ export class MaterialKernel extends ComputeKernel {
 					var bounceCounts = input.bounceCounts;
 					var isTerminated = false;
 
-					// without these the surface branch below is a plain block
+					// without fog or a camera surface the branch below is a plain block
 					${ ifCameraSurface/* wgsl */`
 						if ( input.hit.bounce == 0u ) {
 
-							// the surface the camera starts the path on, at "origin" and facing back along "direction"
+							// the camera's surface. The ray points straight at it
 							let normal = - input.direction;
 							let faceNormal = input.hit.normal;
 							let evalRec = ${ evalCameraSurfaceFn }( normal, faceNormal, input.lightDirection );

@@ -171,7 +171,7 @@ export class LogicKernel extends ComputeKernel {
 					${ ifCameraSurface/* wgsl */`
 						if ( input.hit.bounce == 0u ) {
 
-							// the surface the path starts on, at its origin. It isn't an object's, so the index only marks a hit
+							// already on the camera's surface, so there's no trace result
 							hitResult = ${ intersectionResultStruct }();
 							hitResult.position = input.origin;
 							hitResult.normal = input.hit.normal;

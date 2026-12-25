@@ -210,9 +210,7 @@ async function init() {
 	seamStitch = new SeamStitchGenerator( renderer );
 	seamStitch.setGeometry( model );
 
-	// what each map bakes with: a camera that starts each path at a texel of the atlas, the shading model for what
-	// the paths hit, the scene's background, the clamps and a denoiser. The finished map, and the lightmap's albedo and
-	// normal guides, get their gutters filled before the denoise so chart edges don't blur into empty texels
+	// The settings for each map. Gutters are filled before denoising so chart edges don't blur into empty texels.
 	// TODO: try a port of three.js' LightMapDenoiser ( mrdoob/three.js#35302 ) through "setDenoiser"
 	bakeModes = {
 

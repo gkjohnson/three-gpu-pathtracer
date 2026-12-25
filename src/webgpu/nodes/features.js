@@ -1,6 +1,6 @@
 import { wgslTagCode } from 'three-mesh-bvh/webgpu';
 
-// kernel code that's only compiled in when the given check of the kernel's context passes
+// code that's only included when "isUsed" returns true for the kernel's context
 export const ifContext = isUsed => ( tokens, ...args ) => {
 
 	const code = wgslTagCode( tokens, ...args );

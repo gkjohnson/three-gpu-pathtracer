@@ -1438,16 +1438,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Replaces the camera the rays are generated from. `ArrayCamera` renders each camera in its viewport. Cameras with
-	 * a `getCameraRayFn`, such as `PhysicalCamera` and `EquirectCamera`, provide their own ray generation: a WGSL
-	 * `getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray ) -> bool` given the pixel to render,
-	 * where pixel row 0 is v = 0, and a `[ 0, 1 )` random sample for the point within it. Returning `false`
-	 * marks the pixel finished, with no content. The kernel context exposes the scene data as `bvhData`, so
-	 * the function can read the geometry and materials through `contextProxy` and `contextProxyFn`. Its
-	 * `update( pathTracer )` is called when the scene, camera or size changes. These are optional:
-	 * - `getRayOriginBounds( box, boundsToWorld )` gives the bounds of where their rays start in camera space.
-	 * - `isSurface`, set to true when the function gives a `CameraSurface` to start the path on in place of the ray, with
-	 *   its "position", "normal" and "faceNormal". It doesn't have to be in the scene, and is a white diffuse, so the pixel
-	 *   holds the light arriving there, as `LightmapCamera` bakes.
+	 * a `getCameraRayFn`, such as `PhysicalCamera` and `EquirectCamera`, provide their own rays. It returns an object with:
+	 * - `fn`: a WGSL function `getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray ) -> bool`. "sample" is a
+	 *   random point within the pixel. Return false to skip the pixel.
+	 * - `update( pathTracer )`: called when the scene, camera or size changes.
+	 * - `getRayOriginBounds( box, boundsToWorld )`: optional, the bounds of where the rays start in camera space.
+	 * - `isSurface`: optional, true if "fn" fills in a `CameraSurface` rather than a ray. The pixel then stores the light
+	 *   arriving at that surface, as in `LightmapCamera`.
 	 *
 	 * @param {Camera} camera
 	 */

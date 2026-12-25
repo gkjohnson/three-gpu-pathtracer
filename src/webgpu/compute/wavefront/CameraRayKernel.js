@@ -199,7 +199,7 @@ export class CameraRayKernel extends ComputeKernel {
 				` }
 				record.scatterDist = scatterDist;
 
-				// a path that starts on a surface has nothing to trace, LogicKernel stages the surface
+				// a path that starts on a surface has nothing to trace
 				var startsOnSurface = false;
 				${ ifCameraSurface/* wgsl */`
 					startsOnSurface = true;

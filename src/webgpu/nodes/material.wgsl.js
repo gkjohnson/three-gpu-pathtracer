@@ -737,16 +737,14 @@ export const dispersionIorFunc = wgslFn( /* wgsl */ `
 
 ` );
 
-// These read the materials, texture sampling and vertex data through the node context so any shading model whose material
-// struct has the fields can use them
+// read through the context so any shading model can use the functions below
 const materialsStorage = /* @__PURE__ */ contextProxy( 'shadingModel.storage.materials' );
 const sampleTrianglePoint = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
 const sampleTexel = /* @__PURE__ */ contextProxyFn( 'shadingModel.fns.sampleTexel' );
 const getUvFromChannel = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getUvFromChannel' );
 const getColor = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getColor' );
 
-// The opacity of a point on a surface from the material and object opacity, the vertex colors and the alpha of the map
-// and alpha map. Zero where it's alpha tested away
+// gets the opacity at a point, or 0 where it's alpha tested away
 export const getVertexOpacityFunc = wgslTagFn/* wgsl */ `
 
 	fn getVertexOpacity( materialIndex: u32, objectAlpha: f32, vertex: ${ contextProxy( 'bvhData.structs.attributes' ) } ) -> f32 {
@@ -790,8 +788,7 @@ export const getVertexOpacityFunc = wgslTagFn/* wgsl */ `
 
 `;
 
-// The opacity of a hit during traversal, zero on the side the material doesn't render, for a shading model's
-// "getHitOpacity"
+// gets the opacity of a triangle hit during traversal, or 0 on a side that isn't rendered
 // TODO: run the material's graphs here too. Traversal alpha tests the material's own opacity, while the surface record
 // alpha tests the graph's, so shadows ignore graph opacity and Discard, and a point the material's opacity cuts is cut
 // even when the graph's opacity is above the cutoff
