@@ -64,6 +64,10 @@ const BUDGET_CHANGE_THRESHOLD = 1.15;
 const BUDGET_MAX_STEP = 2;
 const MIN_FRAME_BUDGET = 4096;
 
+// The most "renderSample" calls queued on the gpu. Work that isn't drawn to the canvas otherwise piles up, which delays
+// the next frame that is
+const MAX_QUEUED_UPDATES = 3;
+
 // the options the mesh geometry bvhs are built with and how many workers build them at once
 const MESH_BVH_OPTIONS = { strategy: SAH, targetLeafSize: 5 };
 const MAX_BVH_WORKERS = 4;
@@ -879,6 +883,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 		} );
 
 		this._blitQuad = new FullScreenQuad( new RenderToScreenNodeMaterial() );
+
+		// the updates whose gpu work isn't done yet
+		this._queuedUpdates = 0;
 
 		// adaptive frame budget and preview state
 		this._timingCount = 0;
@@ -1811,6 +1818,24 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	}
 
+	// Traces unless the gpu is still busy with enough of the calls before
+	_queueUpdate() {
+
+		if ( this._queuedUpdates >= MAX_QUEUED_UPDATES ) {
+
+			return;
+
+		}
+
+		this._pathTracer.update();
+		this._readTiming();
+
+		const onDone = () => this._queuedUpdates --;
+		this._queuedUpdates ++;
+		this._renderer.backend.device.queue.onSubmittedWorkDone().then( onDone, onDone );
+
+	}
+
 	// Adapts the frame budget to the tracer's latest gpu time measurement
 	_readTiming() {
 
@@ -1874,6 +1899,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Accumulates one round of samples and presents the result to the canvas. Call once per frame.
+	 * @note Up to three calls' work is queued on the GPU at a time, and calls past that add no samples.
 	 */
 	renderSample() {
 
@@ -1987,8 +2013,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			pathTracer.lowResMode = lowResMode;
 			pathTracer.stableNoise = this.stableNoise;
-			pathTracer.update();
-			this._readTiming();
+			this._queueUpdate();
 			rendered = true;
 
 		}
