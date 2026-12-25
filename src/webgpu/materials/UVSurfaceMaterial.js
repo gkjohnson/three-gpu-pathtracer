@@ -1,8 +1,8 @@
 /** @import { Node } from 'three/webgpu' */
 import { DoubleSide, NoBlending, NodeMaterial, TangentSpaceNormalMap, Vector2 } from 'three/webgpu';
 import {
-	faceDirection, materialReference, modelNormalMatrix, modelWorldMatrix, mrt, normalLocal, normalWorld, normalWorldGeometry,
-	packNormalToOctahedral, positionLocal, positionWorld, uv, varying, vec4,
+	Fn, faceDirection, materialReference, modelNormalMatrix, modelWorldMatrix, mrt, normalLocal, normalWorld, normalWorldGeometry,
+	packNormalToOctahedral, positionLocal, positionWorld, uv, varying, vec3, vec4,
 } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 
@@ -133,7 +133,9 @@ export class UVSurfaceMaterial extends NodeMaterial {
 		const faceNormal = getFaceNormalFn( positionLocal, modelNormalMatrix, modelWorldMatrix, faceDirection, side );
 		const normal = getShadingNormalFn( normalWorld, faceNormal, faceDirection, side, isFlat );
 
-		const planes = [ 0, 1, 2 ].map( row => varying( getTangentPlaneFn( positionLocal, normalLocal, modelNormalMatrix, modelWorldMatrix, row ) ) );
+		// a mesh with no normals is flat, so any normal will do
+		const vertexNormal = Fn( ( { geometry } ) => geometry.hasAttribute( 'normal' ) ? normalLocal : vec3( 0, 1, 0 ) )();
+		const planes = [ 0, 1, 2 ].map( row => varying( getTangentPlaneFn( positionLocal, vertexNormal, modelNormalMatrix, modelWorldMatrix, row ) ) );
 		const rounding = getRoundingFn( positionLocal, modelWorldMatrix, faceNormal, ...planes, isFlat );
 		const roundedNormal = getRoundedNormalFn( normalWorldGeometry, faceNormal, rounding, side );
 		this.fragmentNode = mrt( {
