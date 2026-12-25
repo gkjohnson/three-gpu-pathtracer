@@ -373,6 +373,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		const { storage, fns } = this;
 
 		// the shading model decides how a material's surfaces are hit and its volume traversed
+		// TODO: pass these a ray context, such as whether it's a camera path or a shadow ray (#1128)
 		const getHitOpacity = contextProxyFn( 'shadingModel.fns.getHitOpacity' );
 		const getHitTransmission = contextProxyFn( 'shadingModel.fns.getHitTransmission' );
 		const getMaterialMedium = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
