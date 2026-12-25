@@ -145,10 +145,6 @@ export class UVMapCamera extends Camera {
 
 				}
 
-				let p0 = ( objectInfo.matrixWorld * vec4f( v0.position, 1.0 ) ).xyz;
-				let p1 = ( objectInfo.matrixWorld * vec4f( v1.position, 1.0 ) ).xyz;
-				let p2 = ( objectInfo.matrixWorld * vec4f( v2.position, 1.0 ) ).xyz;
-
 				// the triangle normal from its winding, since the vertex normals can bend past it on thin edges. It's
 				// transformed as a normal because a mirrored object's world positions wind the other way
 				let localNormal = cross( v1.position - v0.position, v2.position - v0.position );
@@ -162,10 +158,12 @@ export class UVMapCamera extends Camera {
 
 				}
 
+				let localPosition = v0.position * bary.x + v1.position * bary.y + v2.position * bary.z;
+
 				surface.indices = indices;
 				surface.barycoord = bary;
 				surface.objectIndex = objectIndex;
-				surface.position = p0 * bary.x + p1 * bary.y + p2 * bary.z;
+				surface.position = ( objectInfo.matrixWorld * vec4f( localPosition, 1.0 ) ).xyz;
 				surface.faceNormal = normalize( worldNormal );
 				return true;
 
