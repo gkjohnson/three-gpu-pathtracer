@@ -64,6 +64,10 @@ const BUDGET_CHANGE_THRESHOLD = 1.15;
 const BUDGET_MAX_STEP = 2;
 const MIN_FRAME_BUDGET = 4096;
 
+// The most "renderSample" calls queued on the gpu. Work that isn't drawn to the canvas otherwise piles up, which delays
+// the next frame that is
+const MAX_QUEUED_UPDATES = 3;
+
 // the options the mesh geometry bvhs are built with and how many workers build them at once
 const MESH_BVH_OPTIONS = { strategy: SAH, targetLeafSize: 5 };
 const MAX_BVH_WORKERS = 4;
@@ -1014,15 +1018,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this.renderToCanvas = true;
 
 		/**
-		 * The most {@link WebGPUPathTracer#renderSample} calls to queue on the GPU. Calls past it don't trace, since
-		 * work that isn't drawn to the canvas otherwise piles up and delays the next frame that is. Set it to
-		 * `Infinity` to call `renderSample` in a loop.
-		 * @type {number}
-		 * @default 3
-		 */
-		this.maxQueuedUpdates = 3;
-
-		/**
 		 * Whether to generate the attributes in {@link WebGPUPathTracer#commonAttributes} on
 		 * geometry that is missing them when the scene is set.
 		 * @type {boolean}
@@ -1826,7 +1821,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	// Traces unless the gpu is still busy with enough of the calls before
 	_queueUpdate() {
 
-		if ( this._queuedUpdates >= this.maxQueuedUpdates ) {
+		if ( this._queuedUpdates >= MAX_QUEUED_UPDATES ) {
 
 			return;
 
@@ -1903,7 +1898,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
-	 * Accumulates one round of samples and presents the result to the canvas. Call once per frame.
+	 * Accumulates one round of samples and presents the result to the canvas. Call once per frame. Up to three calls'
+	 * work is queued on the GPU at a time, and calls past that add no samples.
 	 */
 	renderSample() {
 

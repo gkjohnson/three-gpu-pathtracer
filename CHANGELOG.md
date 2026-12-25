@@ -10,7 +10,6 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: `DirectionalLight.radius`, the angular radius of the light's disk in radians, for soft shadows.
 - WebGPUPathTracer: "maxDiffuseBounces", "maxGlossyBounces" and "maxTransmissiveBounces", limiting each kind of bounce within "maxBounces", as in Cycles.
 - WebGPUPathTracer: Thin walled scattering, like leaves or paper, following "KHR_materials_scatter", with `MeshPhysicalMaterial.scatterStrengthMap` and `multiscatterColorMap`.
-- WebGPUPathTracer: "maxQueuedUpdates", limiting the GPU work queued by "renderSample" when it isn't drawn to the canvas.
 
 ### Changed
 - WebGPUPathTracer: Requires three.js r188. Frame times are measured with three's GPUTimer, so the renderer no longer needs `trackTimestamp`.
@@ -23,6 +22,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: The wavefront's first pass after a camera move starts its paths without the pixel queue.
 - WebGPUPathTracer: The wavefront no longer keeps CPU copies of its GPU buffers, which saves up to roughly 200 MB of memory.
 - WebGPUPathTracer: The wavefront kernels run only over the path slots with work, kept in lists, which renders faster.
+- WebGPUPathTracer: "renderSample" queues up to three calls' work on the GPU, and calls past that add no samples.
 
 ### Fixed
 - WebGPUPathTracer: Scenes with a FogVolumeNodeMaterial crashing.
