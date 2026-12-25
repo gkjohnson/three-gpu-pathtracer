@@ -111,16 +111,15 @@ export class UVMapCamera extends Camera {
 				let scaled = floor( ( vec2f( pixel ) + 0.5 ) * dims / resolution );
 				let texel = vec2f( scaled.x, dims.y - 1.0 - scaled.y );
 				let ids = textureLoad( ${ _idTextureNode }, vec2i( texel ), 0 );
-				let id = i32( round( ids.r ) ) - 1;
-				if ( id < 0 ) {
+				if ( ids.r == 0u ) {
 
 					return false;
 
 				}
 
-				let objectIndex = u32( round( ids.g ) );
+				let objectIndex = ids.g;
 				let objectInfo = ${ objects }[ objectIndex ];
-				let indices = ${ getTriangleIndices }( u32( id ), objectInfo.indexOffset );
+				let indices = ${ getTriangleIndices }( ids.r - 1u, objectInfo.indexOffset );
 				let v0 = ${ getVertex }( indices.x, objectInfo.attributesOffset );
 				let v1 = ${ getVertex }( indices.y, objectInfo.attributesOffset );
 				let v2 = ${ getVertex }( indices.z, objectInfo.attributesOffset );

@@ -1,8 +1,21 @@
 /** @import { WebGPURenderer } from 'three/webgpu' */
 /** @import { ObjectInfo } from 'three-mesh-bvh/webgpu' */
 /** @import { PathtracerBVHComputeData } from '../nodes/PathtracerBVHComputeData.js' */
-import { BufferAttribute, DoubleSide, FloatType, InstancedBufferGeometry, Mesh, NearestFilter, NodeMaterial, OrthographicCamera, RendererUtils, RenderTarget, Scene } from 'three/webgpu';
-import { float, instanceIndex, uniform, vec4, vertexIndex } from 'three/tsl';
+import {
+	BufferAttribute,
+	DoubleSide,
+	InstancedBufferGeometry,
+	Mesh,
+	NearestFilter,
+	NodeMaterial,
+	OrthographicCamera,
+	RendererUtils,
+	RenderTarget,
+	RGIntegerFormat,
+	Scene,
+	UnsignedIntType,
+} from 'three/webgpu';
+import { instanceIndex, uniform, uvec4, vertexIndex } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 
 let _rendererState;
@@ -10,17 +23,15 @@ let _rendererState;
 /**
  * Rasterizes triangles of the path tracer's scene in their "uv1" space on the GPU so every texel records
  * the triangle covering its center. The red channel holds the triangle's index in its geometry plus one, so
- * zero marks an empty texel, the green channel the index of the object's record, and alpha is one where a
- * triangle covers the texel. Texel row 0 is v = 0.
+ * zero marks an empty texel, and the green channel the index of the object's record. Texel row 0 is v = 0.
  */
 export class UVTriangleIdTexture {
 
 	constructor() {
 
-		// TODO: the blue and alpha channels could be removed, leaving an RG texture, if the seam stitcher
-		// read coverage from "red > 0" rather than alpha
 		this.renderTarget = new RenderTarget( 1, 1, {
-			type: FloatType,
+			format: RGIntegerFormat,
+			type: UnsignedIntType,
 			depthBuffer: false,
 			generateMipmaps: false,
 			minFilter: NearestFilter,
@@ -74,7 +85,7 @@ export class UVTriangleIdTexture {
 			material.depthTest = false;
 			material.depthWrite = false;
 			material.vertexNode = uvPosition( instanceIndex, vertexIndex );
-			material.fragmentNode = vec4( float( offset.add( instanceIndex ).add( 1 ) ), float( objectIndex ), 0, 1 );
+			material.fragmentNode = uvec4( offset.add( instanceIndex ).add( 1 ), objectIndex, 0, 0 );
 
 			const geometry = new InstancedBufferGeometry();
 			geometry.setAttribute( 'position', position );
