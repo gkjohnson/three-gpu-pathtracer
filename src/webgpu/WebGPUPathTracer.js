@@ -1543,9 +1543,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this.scene.updateMatrixWorld( true );
 		this._bvhData.updateTransforms();
 		this._updateEmissiveTriangles();
-
-		// cameras can depend on the transforms, such as UVMapCamera
-		this.updateCamera();
+		this._updateCameraInVolume();
+		this.reset();
 
 	}
 
