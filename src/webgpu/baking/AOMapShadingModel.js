@@ -3,7 +3,7 @@ import { uniform } from 'three/tsl';
 import { wgslTagFn, contextProxy } from 'three-mesh-bvh/webgpu';
 import { ShadingModel } from '../shadingModels/ShadingModel.js';
 import { hitRecordStruct, scatterRecordStruct } from '../nodes/structs.wgsl.js';
-import { getHitOpacityFunc } from '../nodes/material.wgsl.js';
+import { getHitOpacityFunc, getVertexOpacityFunc } from '../nodes/material.wgsl.js';
 
 // Only what the alpha test reads
 const aoMaterialStruct = new StructTypeNode( {
@@ -61,14 +61,12 @@ export class AOMapShadingModel extends ShadingModel {
 
 		super.updateFunctions();
 
-		const { structs, fns, radius, falloff } = this;
+		const { structs, storage, fns, radius, falloff } = this;
 		structs.material = aoMaterialStruct;
 		structs.surfaceRecord = aoSurfaceRecordStruct;
 
 		// alpha tested surfaces are passed as in the glTF model
 		fns.getHitOpacity = getHitOpacityFunc;
-
-		const objects = contextProxy( 'bvhData.storage.objects' );
 
 		// the opacity for transparent surfaces, and the hit's occlusion as its emission
 		fns.getSurfaceRecord = wgslTagFn/* wgsl */`
@@ -90,13 +88,17 @@ export class AOMapShadingModel extends ShadingModel {
 
 				}
 
-				let attributesOffset = ${ objects }[ hit.objectIndex ].attributesOffset;
-
 				var surf: ${ structs.surfaceRecord };
 				surf.normal = hit.normal;
 				surf.color = vec3f( 1.0 );
 				surf.emission = vec3f( occlusion );
-				surf.opacity = ${ fns.getHitOpacity }( materialIndex, objectColor.a, hit.indices, attributesOffset, hit.barycoord, hit.side );
+				surf.opacity = 1.0;
+				if ( ${ storage.materials }[ materialIndex ].transparent != 0 ) {
+
+					surf.opacity = ${ getVertexOpacityFunc }( materialIndex, objectColor.a, vertexData );
+
+				}
+
 				return surf;
 
 			}
