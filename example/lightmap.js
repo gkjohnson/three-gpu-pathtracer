@@ -26,7 +26,6 @@ import { texture, uv, vec3 } from 'three/tsl';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { unwrapUVs } from 'three/examples/jsm/utils/unwrapUVs.js';
 import { GutterFillGenerator } from 'three/examples/jsm/utils/GutterFillGenerator.js';
 import { SeamStitchGenerator } from 'three/examples/jsm/utils/SeamStitchGenerator.js';
 import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
@@ -95,7 +94,6 @@ const SUN_DISC_RADIUS = 0.53;
 const params = {
 	map: 'lightmap',
 	view: 'pbr',
-	unwrapper: 'xatlas',
 	// TODO: start in daylight once a radiance cache makes the sunlit bake converge faster
 	sunElevation: 0,
 	ceilingLight: true,
@@ -117,7 +115,6 @@ const sky = new SkyTexture();
 const bakeTarget = new RenderTarget( 1, 1, { type: HalfFloatType, depthBuffer: false } );
 
 const roomLights = [];
-const sourceGeometries = new Map();
 
 init();
 
@@ -126,12 +123,10 @@ async function init() {
 	loader = new LoaderElement();
 	loader.attach( document.body );
 
-	// the bake camera reads the scene geometry, which needs more storage buffers than the default
-	// TODO: drop the raised limit once the next three.js release lets us lower the buffer bindings
-	const adapter = await navigator.gpu.requestAdapter();
 	// the denoiser keeps the whole image in one buffer, past the default size limit at 4096
-	const { maxStorageBuffersPerShaderStage, maxStorageBufferBindingSize, maxBufferSize } = adapter.limits;
-	const requiredLimits = { maxStorageBuffersPerShaderStage, maxStorageBufferBindingSize, maxBufferSize };
+	const adapter = await navigator.gpu.requestAdapter();
+	const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits;
+	const requiredLimits = { maxStorageBufferBindingSize, maxBufferSize };
 	renderer = new WebGPURenderer( { antialias: true, requiredLimits } );
 	renderer.toneMapping = ACESFilmicToneMapping;
 	await renderer.init();
@@ -158,17 +153,10 @@ async function init() {
 	const { center, radius } = bounds.getBoundingSphere( new Sphere() );
 
 	// bake every surface double sided so rays can't pass through the back of one, except the room's walls and window
-	// frame, which stay one sided so the views see in. The source geometries are kept to unwrap again
+	// frame, which stay one sided so the views see in
 	model.traverse( c => {
 
-		if ( ! c.isMesh ) {
-
-			return;
-
-		}
-
-		sourceGeometries.set( c, c.geometry );
-		if ( c.name !== 'Room' && c.name !== 'WindowFrame' ) {
+		if ( c.isMesh && c.name !== 'Room' && c.name !== 'WindowFrame' ) {
 
 			c.material.side = DoubleSide;
 
@@ -184,7 +172,10 @@ async function init() {
 	roomLights.push( ceilingLight, ...cabinetLights );
 
 	// unwrap the meshes into one atlas, packing their own uv charts
-	await unwrap();
+	const unwrapper = new UVUnwrapper();
+	unwrapper.resolution = MAP_SIZE;
+	unwrapper.useInputUVs = true;
+	await unwrapper.generate( model );
 
 	// the view: a copy of the model with its own materials, lit by the lightmap, using the ao map, or shaded by the
 	// map alone
@@ -345,7 +336,6 @@ async function init() {
 	bakeFolder.add( params, 'resolution', [ 128, 256, 512, 1024, 2048, 4096 ] ).onChange( size => pathTracer.setSize( size, size ) );
 	bakeFolder.add( pathTracer, 'maxSamples', 1, 100, 1 );
 	bakeFolder.add( pathTracer, 'maxBounces', 1, 20, 1 );
-	bakeFolder.add( params, 'unwrapper', [ 'three.js', 'xatlas' ] ).onChange( onUnwrapperChange );
 	bakeFolder.add( params, 'regenerate' );
 
 	const lightingFolder = gui.addFolder( 'Lighting' );
@@ -407,51 +397,6 @@ function updateViewMaterials() {
 	// the lightmap holds all of the room's light, while the ao map and the original materials are lit by an hdr,
 	// the ao map darkening it
 	scene.environment = params.view === 'original' || params.map === 'ao map' ? viewEnvironment : null;
-
-}
-
-// unwraps the meshes into one atlas with the selected unwrapper, packing their own uv charts. Each mesh
-// starts again from its source geometry
-async function unwrap() {
-
-	sourceGeometries.forEach( ( geometry, mesh ) => {
-
-		mesh.geometry = geometry;
-
-	} );
-
-	if ( params.unwrapper === 'xatlas' ) {
-
-		const unwrapper = new UVUnwrapper();
-		unwrapper.resolution = MAP_SIZE;
-		unwrapper.useInputUVs = true;
-		await unwrapper.generate( model );
-
-	} else if ( unwrapUVs( model, { resolution: MAP_SIZE, useInputUVs: true } ) === null ) {
-
-		throw new Error( 'unwrapUVs: The charts do not fit the atlas.' );
-
-	}
-
-}
-
-// unwraps again with the selected unwrapper and bakes the new atlas
-async function onUnwrapperChange() {
-
-	const meshes = [ ...sourceGeometries.keys() ];
-	const previous = meshes.map( mesh => mesh.geometry );
-	await unwrap();
-	previous.forEach( geometry => geometry.dispose() );
-
-	// the view shares the model's geometries
-	pbrMeshes.forEach( ( { mesh }, i ) => {
-
-		mesh.geometry = meshes[ i ].geometry;
-
-	} );
-
-	pathTracer.setScene( bakeScene, bakeModes[ params.map ].camera );
-	seamStitch.setGeometry( model );
 
 }
 
