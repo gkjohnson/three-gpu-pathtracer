@@ -1,6 +1,5 @@
-/** @import { Object3D } from 'three/webgpu' */
-import { uniform } from 'three/tsl';
 import { rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
 import { UVMapCamera, texelSurfaceStruct } from './UVMapCamera.js';
 
 /**
@@ -9,24 +8,9 @@ import { UVMapCamera, texelSurfaceStruct } from './UVMapCamera.js';
  */
 export class LightmapCamera extends UVMapCamera {
 
-	/**
-	 * @param {Object3D} root - A mesh or hierarchy whose indexed meshes share one "uv1" atlas.
-	 * @param {Object} [options]
-	 * @param {number} [options.originOffset=1e-4] - Distance above the surface the ray starts.
-	 */
-	constructor( root, options = {} ) {
-
-		super( root );
-
-		const { originOffset = 1e-4 } = options;
-		this.originOffset = uniform( originOffset );
-
-	}
-
 	_getCameraRayNode() {
 
 		const getTexelSurface = this._getTexelSurfaceNode();
-		const { originOffset } = this;
 
 		return wgslTagFn/* wgsl */`
 			fn getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray: ptr<function, ${ rayStruct }> ) -> bool {
@@ -38,9 +22,13 @@ export class LightmapCamera extends UVMapCamera {
 
 				}
 
-				ray.origin = texel.position + texel.faceNormal * ${ originOffset };
+				// start just above the surface, by a distance that grows with the position's float precision, and aim
+				// straight back down at it
+				let offsetPoint = ${ offsetRayOriginFunc }( texel.position, texel.faceNormal, texel.faceNormal );
+				let offset = distance( offsetPoint, texel.position );
+				ray.origin = texel.position + texel.faceNormal * offset;
 				ray.direction = - texel.faceNormal;
-				ray.maxDist = 2.0 * ${ originOffset };
+				ray.maxDist = 2.0 * offset;
 				return true;
 
 			}

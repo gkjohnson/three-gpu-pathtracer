@@ -230,19 +230,7 @@ export class UVMapCamera extends Camera {
 
 export class AOMapCamera extends UVMapCamera {}
 
-export interface LightmapCameraOptions {
-
-	originOffset?: number;
-
-}
-
-export class LightmapCamera extends UVMapCamera {
-
-	constructor( root: Object3D, options?: LightmapCameraOptions );
-
-	originOffset: { value: number };
-
-}
+export class LightmapCamera extends UVMapCamera {}
 
 // path tracer
 
