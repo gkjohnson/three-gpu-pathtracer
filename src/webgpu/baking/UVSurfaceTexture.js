@@ -20,15 +20,11 @@ import {
 } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 
-// the draws that find every texel a triangle touches before the first sample
-const COVERAGE_DRAWS = 16;
+// the shifted draws form a grid over the texel, this many steps from its center to its edge
+const SHIFT_STEPS = 2;
 
 // the sine of the angle between a triangle's edges across a texel under which it has no area to take a normal from
 const DEGENERATE_EPSILON = 1e-5;
-
-// the R2 sequence, which spreads the draws evenly over a texel
-const R2_X = 0.7548776662466927;
-const R2_Y = 0.5698402909980532;
 
 const octEncode = wgslTagFn/* wgsl */`
 	fn octEncode( n: vec3f ) -> vec2f {
@@ -47,9 +43,9 @@ let _rendererState;
  * The first texture holds the world position, with an alpha of one where a triangle covers the texel, and the second the face
  * normal and the shading normal, each octahedral encoded. Texel row 0 is v = 0.
  *
- * Every draw shifts the meshes by a part of a texel and keeps what's there where nothing is drawn, so a texel sees each of
- * the triangles that touch it over time and stays covered once one has. Skinned and morphed meshes are drawn in their current
- * pose. Instanced and batched meshes aren't supported, since their copies share the same texels.
+ * A texel holds the surface at its center, or the nearest one found within it where no triangle covers the center, so thin
+ * triangles aren't missed. Skinned and morphed meshes are drawn in their current pose. Instanced and batched meshes aren't
+ * supported, since their copies share the same texels.
  */
 export class UVSurfaceTexture {
 
@@ -71,8 +67,7 @@ export class UVSurfaceTexture {
 		this.positionTexture = positionTexture;
 		this.normalTexture = normalTexture;
 
-		this._jitter = uniform( new Vector2() );
-		this._drawCount = 0;
+		this._shift = uniform( new Vector2() );
 		this._scene = new Scene();
 		this._camera = new OrthographicCamera();
 
@@ -119,41 +114,33 @@ export class UVSurfaceTexture {
 
 		} );
 
-		this._drawCount = 0;
-		for ( let i = 0; i < COVERAGE_DRAWS; i ++ ) {
-
-			this.draw( renderer );
-
-		}
-
-	}
-
-	/**
-	 * Draws the surfaces again at the next position within the texels.
-	 *
-	 * @param {WebGPURenderer} renderer
-	 */
-	draw( renderer ) {
-
-		const { renderTarget, _jitter, _scene, _camera } = this;
-		const { width, height } = renderTarget;
-		const index = this._drawCount ++;
-		_jitter.value.set( ( index * R2_X ) % 1 - 0.5, ( index * R2_Y ) % 1 - 0.5 );
-		_jitter.value.multiplyScalar( 2 );
-		_jitter.value.x /= width;
-		_jitter.value.y /= height;
-
 		_rendererState = RendererUtils.resetRendererState( renderer, _rendererState );
 		renderer.autoClear = false;
 		renderer.setClearColor( 0, 0 );
-		renderer.setRenderTarget( renderTarget );
-		if ( index === 0 ) {
+		renderer.setRenderTarget( this.renderTarget );
+		renderer.clear();
 
-			renderer.clear();
+		// from the edge of the texel inward, each ring drawing over the last, so the unshifted draw wins where it covers
+		for ( let ring = SHIFT_STEPS; ring >= 0; ring -- ) {
+
+			for ( let y = - ring; y <= ring; y ++ ) {
+
+				for ( let x = - ring; x <= ring; x ++ ) {
+
+					if ( Math.max( Math.abs( x ), Math.abs( y ) ) === ring ) {
+
+						// a texel is two units of clip space over the size
+						this._shift.value.set( x / ( SHIFT_STEPS * width ), y / ( SHIFT_STEPS * height ) );
+						renderer.render( this._scene, this._camera );
+
+					}
+
+				}
+
+			}
 
 		}
 
-		renderer.render( _scene, _camera );
 		RendererUtils.restoreRendererState( renderer, _rendererState );
 
 	}
@@ -200,7 +187,7 @@ export class UVSurfaceTexture {
 		const isFlat = source.flatShading || ! geometry.hasAttribute( 'normal' );
 		const normal = isFlat ? faceNormal : normalWorld.mul( faceDirection ).mul( side );
 
-		material.vertexNode = vec4( uv( 1 ).flipY().mul( 2 ).sub( 1 ).add( this._jitter ), 0, 1 );
+		material.vertexNode = vec4( uv( 1 ).flipY().mul( 2 ).sub( 1 ).add( this._shift ), 0, 1 );
 		material.fragmentNode = mrt( {
 			position: vec4( positionWorld, 1 ),
 			normal: vec4( octEncode( faceNormal ), octEncode( normal ) ),

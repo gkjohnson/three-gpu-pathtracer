@@ -84,7 +84,6 @@ export class UVMapCamera extends Camera {
 				return false;
 
 			},
-			onBeforeSample: pathTracer => surfaceTexture.draw( pathTracer._renderer ),
 		};
 
 	}

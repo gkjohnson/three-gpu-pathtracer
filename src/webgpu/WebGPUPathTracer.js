@@ -1444,7 +1444,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 * marks the pixel finished, with no content. The kernel context exposes the scene data as `bvhData`, so
 	 * the function can read the geometry and materials through `contextProxy` and `contextProxyFn`. Its
 	 * `update( pathTracer )` is called when the scene, camera or size changes. These are optional:
-	 * - `onBeforeSample( pathTracer )` is called before each round of samples.
 	 * - `getRayOriginBounds( box, boundsToWorld )` gives the bounds of where their rays start in camera space.
 	 * - `surfaceNormalFn`, a WGSL `getCameraSurfaceNormal( pixel: vec2u, resolution: vec2f ) -> vec3f`, starts the paths on
 	 *   surfaces instead, which don't have to be in the scene. The ray's origin is a point on the surface, its direction
@@ -1836,12 +1835,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		if ( this._queuedUpdates >= MAX_QUEUED_UPDATES ) {
 
 			return;
-
-		}
-
-		if ( this._cameraRayFnHandle.onBeforeSample ) {
-
-			this._cameraRayFnHandle.onBeforeSample( this );
 
 		}
 
