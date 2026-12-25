@@ -1,4 +1,4 @@
-import { rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { cameraSurfaceStruct } from '../nodes/cameraSurface.wgsl.js';
 import { UVMapCamera, texelSurfaceStruct } from './UVMapCamera.js';
 
@@ -12,15 +12,6 @@ export class LightmapCamera extends UVMapCamera {
 
 		return {
 			...super.getCameraRayFn(),
-
-			// texels without a surface are skipped
-			fn: wgslTagFn/* wgsl */`
-				fn getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray: ptr<function, ${ rayStruct }> ) -> bool {
-
-					return false;
-
-				}
-			`,
 
 			// A matte surface. The color is PI because a white surface reflects its light divided by PI.
 			surfaceFn: wgslTagFn/* wgsl */`

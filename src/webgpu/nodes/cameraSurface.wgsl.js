@@ -19,32 +19,19 @@ export const cameraSurfaceStruct = new StructTypeNode( {
 	specularIntensity: 'float',
 }, 'CameraSurface' );
 
-// code that's only included when the camera has a "surfaceFn"
+// code that's only included for cameras that give surfaces, or rays
 export const ifCameraSurface = ifContext( ( { bvhData } ) => bvhData.hasCameraSurface );
+export const ifCameraRay = ifContext( ( { bvhData } ) => ! bvhData.hasCameraSurface );
 
-const getCameraRayFn = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getCameraRay' );
-const getCameraSurfaceFn = /* @__PURE__ */ contextProxyFn( 'bvhData.fns.getCameraSurface' );
+// the "getCameraRay" of a camera that gives surfaces, returning the ray that hit the surface
+export const getCameraSurfaceRayFn = wgslTagFn/* wgsl */`
+	fn getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray: ptr<function, ${ rayStruct }> ) -> bool {
 
-// Starts a pixel's path on the camera's surface if it has one, or with a ray to trace. Returns false to skip the pixel.
-// For a surface the ray is the one that hit it.
-export const startCameraPathFn = wgslTagFn/* wgsl */`
-	fn startCameraPath(
-		pixel: vec2u, sample: vec2f, resolution: vec2f, ray: ptr<function, ${ rayStruct }>, isSurface: ptr<function, bool>,
-	) -> bool {
-
-		${ ifCameraSurface/* wgsl */`
-			var surface: ${ cameraSurfaceStruct };
-			if ( ${ getCameraSurfaceFn }( pixel, resolution, &surface ) ) {
-
-				ray.origin = surface.position;
-				ray.direction = - surface.view;
-				*isSurface = true;
-				return true;
-
-			}
-		` }
-
-		return ${ getCameraRayFn }( pixel, sample, resolution, ray );
+		var surface: ${ cameraSurfaceStruct };
+		let hasSurface = ${ contextProxyFn( 'bvhData.fns.getCameraSurface' ) }( pixel, resolution, &surface );
+		ray.origin = surface.position;
+		ray.direction = - surface.view;
+		return hasSurface;
 
 	}
 `;

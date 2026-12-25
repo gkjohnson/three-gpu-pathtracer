@@ -150,13 +150,12 @@ export const shadowTraceResultStruct = new StructTypeNode( {
 // length is always the first word, where QueueLengthToDispatchKernel reads it, and "*_QUEUE_HEADER" is the words
 // before the elements.
 
-// The ray and shadow ray queues. The length is padded to the rays' 16 byte alignment. The queue only names the rays'
-// struct, so the kernels type the rays they read and write with "traceQueuedRayStruct", which declares it
+// The ray and shadow ray queues. The length is padded to the rays' 16 byte alignment
 export const RAY_QUEUE_HEADER = 4;
-export const rayQueueStruct = new StructTypeNode( {
+export const rayQueueStruct = new DependentStructTypeNode( {
 	length: { type: 'uint', atomic: true },
 	rays: 'array<TraceQueuedRay>',
-}, 'RayQueue' );
+}, 'RayQueue', [ traceQueuedRayStruct ] );
 
 // The path slots walking through a medium this pass, for SubsurfaceKernel
 export const MEDIUM_QUEUE_HEADER = 1;

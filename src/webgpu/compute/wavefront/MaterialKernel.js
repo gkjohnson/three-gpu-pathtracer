@@ -206,7 +206,7 @@ export class MaterialKernel extends ComputeKernel {
 						var surface: ${ surfaceRecordStruct };
 						var materialMedium: ${ materialMediumStruct };
 						${ ifCameraSurface/* wgsl */`
-							if ( input.rayIntersectionIndex < 0 ) {
+							if ( input.hit.bounce == 0u ) {
 
 								// the camera's surface, which isn't an object in the scene
 								var cameraSurface: ${ cameraSurfaceStruct };

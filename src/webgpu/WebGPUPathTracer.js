@@ -22,6 +22,7 @@ import { GLTFShadingModel } from './shadingModels/GLTFShadingModel.js';
 import { expandByNearPlane } from '../utils/nearPlaneBounds.js';
 import { TRANSMISSIVE_BACKGROUND_OVERLAY, RANDOM_SOBOL } from './constants.js';
 import { createOutputTarget } from './compute/targets.js';
+import { getCameraSurfaceRayFn } from './nodes/cameraSurface.wgsl.js';
 /** @import { Camera, Scene, Texture, WebGPURenderer } from 'three/webgpu' */
 /** @import { AtlasTexture } from './AtlasTexture.js' */
 /** @import { OIDNDenoiser } from './denoise/OIDNDenoiser.js' */
@@ -1445,8 +1446,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 * the function can read the geometry and materials through `contextProxy` and `contextProxyFn`. Its
 	 * `update( pathTracer )` is called when the scene, camera or size changes. Optionally
 	 * `getRayOriginBounds( box, boundsToWorld )` gives the bounds of where their rays start in camera space.
-	 * An optional `surfaceFn`, a WGSL `getCameraSurface( pixel: vec2u, resolution: vec2f, surface ) -> bool`, fills in
-	 * the first surface so it isn't traced, as in `LightmapCamera`. Returning `false` traces the pixel's ray instead.
+	 * A camera can give surfaces instead of rays with a `surfaceFn`, a WGSL `getCameraSurface( pixel: vec2u,
+	 * resolution: vec2f, surface ) -> bool` that fills in the first surface so it isn't traced, as in `LightmapCamera`.
 	 *
 	 * @param {Camera} camera
 	 */
@@ -1505,9 +1506,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 		}
 
 		const { fn, surfaceFn = null } = this._cameraRayFnHandle;
-		this._bvhData.fns.getCameraRay = fn;
-		this._bvhData.fns.getCameraSurface = surfaceFn;
 		this._bvhData.hasCameraSurface = surfaceFn !== null;
+		this._bvhData.fns.getCameraSurface = surfaceFn;
+		this._bvhData.fns.getCameraRay = surfaceFn ? getCameraSurfaceRayFn : fn;
 		this._cameraRayFnHandle.update( this );
 		this._updateCameraUniforms();
 		this._updateCameraInVolume();
