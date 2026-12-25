@@ -76,9 +76,9 @@ export class AOMapShadingModel extends ShadingModel {
 		fns.getHitOpacity = getHitOpacityFunc;
 
 		const getUvFromChannel = contextProxyFn( 'bvhData.fns.getUvFromChannel' );
-		const getColor = contextProxyFn( 'bvhData.fns.getColor' );
+		const objects = contextProxy( 'bvhData.storage.objects' );
 
-		// the shading normal for the hemisphere, the opacity for alpha tested surfaces, and the hit's
+		// the shading normal for the hemisphere, the opacity for transparent surfaces, and the hit's
 		// occlusion as its emission
 		fns.getSurfaceRecord = wgslTagFn/* wgsl */`
 
@@ -122,27 +122,6 @@ export class AOMapShadingModel extends ShadingModel {
 				normal = ${ ensureValidViewNormal }( normal, faceNormal, view );
 				normal = ${ ensureValidReflectionNormal }( normal, faceNormal, view );
 
-				var opacity = material.opacity * objectColor.a;
-				if ( material.vertexColors == 1 ) {
-
-					opacity *= ${ getColor }( vertexData ).a;
-
-				}
-
-				if ( material.map != -1 ) {
-
-					let uvPrime = material.mapTransform * vec3f( ${ getUvFromChannel }( vertexData, material.map ), 1 );
-					opacity *= ${ fns.sampleTexel }( uvPrime.xy, material.map, 0 ).a;
-
-				}
-
-				if ( material.alphaMap != -1 ) {
-
-					let uvPrime = material.alphaMapTransform * vec3f( ${ getUvFromChannel }( vertexData, material.alphaMap ), 1 );
-					opacity *= ${ fns.sampleTexel }( uvPrime.xy, material.alphaMap, 0 ).g;
-
-				}
-
 				// occluders past the radius count as open
 				var occlusion = step( ${ radius }, hit.dist );
 				if ( ${ falloff } != 0u ) {
@@ -151,11 +130,13 @@ export class AOMapShadingModel extends ShadingModel {
 
 				}
 
+				let attributesOffset = ${ objects }[ hit.objectIndex ].attributesOffset;
+
 				var surf: ${ structs.surfaceRecord };
 				surf.normal = normal;
 				surf.color = vec3f( 1.0 );
 				surf.emission = vec3f( occlusion );
-				surf.opacity = select( 1.0, opacity, material.transparent != 0 );
+				surf.opacity = ${ fns.getHitOpacity }( materialIndex, objectColor.a, hit.indices, attributesOffset, hit.barycoord, side );
 				return surf;
 
 			}
@@ -167,11 +148,7 @@ export class AOMapShadingModel extends ShadingModel {
 
 			fn aoBsdfSample( hit: ${ hitRecordStruct }, surf: ${ structs.surfaceRecord }, worldWo: vec3f ) -> ${ scatterRecordStruct } {
 
-				var record: ${ scatterRecordStruct };
-				record.color = vec3f( 0.0 );
-				record.pdf = 0.0;
-				record.direction = worldWo;
-				return record;
+				return ${ scatterRecordStruct }();
 
 			}
 
@@ -181,15 +158,24 @@ export class AOMapShadingModel extends ShadingModel {
 
 			fn aoBsdfEvalPdf( hit: ${ hitRecordStruct }, surf: ${ structs.surfaceRecord }, worldWo: vec3f, worldWi: vec3f ) -> ${ scatterRecordStruct } {
 
-				var record: ${ scatterRecordStruct };
-				record.color = vec3f( 0.0 );
-				record.pdf = 0.0;
-				record.direction = worldWi;
-				return record;
+				return ${ scatterRecordStruct }();
 
 			}
 
 		`;
+
+	}
+
+	detectFeatures( material, features ) {
+
+		super.detectFeatures( material, features );
+
+		// "getHitOpacity" only tests the opacity with this on
+		if ( material.transparent || material.alphaTest > 0.0 ) {
+
+			features.setUsed( 'ALPHA_TEST' );
+
+		}
 
 	}
 
