@@ -4,6 +4,7 @@ import { Material } from 'three/webgpu';
 // properties that belong to a single material
 const OWN_PROPERTIES = [ 'uuid', 'version', '_listeners' ];
 
+// TODO: switch to three.js' "NodeMaterialInstance" once its instances can set their own nodes
 /**
  * A copy of a node material that shares its shader. Unlike three.js' `NodeMaterialInstance`, each instance can also
  * set its own nodes. Instances with the same nodes share a shader.
