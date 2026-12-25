@@ -1,0 +1,102 @@
+/** @import { Node } from 'three/webgpu' */
+import { DoubleSide, NoBlending, NodeMaterial, TangentSpaceNormalMap, Vector2 } from 'three/webgpu';
+import {
+	Fn, faceDirection, materialReference, modelNormalMatrix, modelWorldMatrix, mrt, normalWorld, packNormalToOctahedral,
+	positionLocal, positionWorld, uv, vec4,
+} from 'three/tsl';
+import { wgslTagFn } from 'three-mesh-bvh/webgpu';
+
+// triangles thinner than this have no usable normal
+const DEGENERATE_EPSILON = 1e-5;
+
+// places a vertex at its uv
+const getAtlasPositionFn = wgslTagFn/* wgsl */`
+	fn getAtlasPosition( uv: vec2f, shift: vec2f ) -> vec4f {
+
+		let position = vec2f( uv.x, 1.0 - uv.y ) * 2.0 - 1.0;
+		return vec4f( position + shift, 0.0, 1.0 );
+
+	}
+`;
+
+// gets the normal of the flat triangle in world space
+const getFaceNormalFn = wgslTagFn/* wgsl */`
+	fn getFaceNormal( localPosition: vec3f, normalMatrix: mat3x3f, worldMatrix: mat4x4f, faceDirection: f32, side: f32 ) -> vec3f {
+
+		let dx = dpdx( localPosition );
+		let dy = - dpdy( localPosition );
+		let localNormal = cross( dx, dy );
+
+		// skip triangles with no area
+		if ( length( localNormal ) <= ${ DEGENERATE_EPSILON } * length( dx ) * length( dy ) ) {
+
+			discard;
+
+		}
+
+		// the triangle can be flipped in the atlas or by a mirrored object
+		let winding = faceDirection * sign( determinant( worldMatrix ) );
+		return side * winding * normalize( normalMatrix * normalize( localNormal ) );
+
+	}
+`;
+
+// three.js flips the normal on back faces, so flip it back
+const getShadingNormalFn = wgslTagFn/* wgsl */`
+	fn getShadingNormal( normal: vec3f, faceDirection: f32, side: f32 ) -> vec3f {
+
+		return side * faceDirection * normal;
+
+	}
+`;
+
+/**
+ * Draws a mesh at its "uv1" and outputs its world position and normals. Takes a `normalMap` or `normalNode`.
+ */
+export class UVSurfaceMaterial extends NodeMaterial {
+
+	/**
+	 * @param {Node} shift - How far to shift the mesh in clip space.
+	 */
+	constructor( shift ) {
+
+		super();
+
+		this.normalMap = null;
+		this.normalMapType = TangentSpaceNormalMap;
+		this.normalScale = new Vector2( 1, 1 );
+
+		// - 1 for back sided surfaces, which are lit from behind
+		this.surfaceSide = 1;
+
+		// for flat shading, or a mesh with no normals
+		this.useFaceNormal = false;
+
+		// triangles can face either way in the atlas
+		this.side = DoubleSide;
+		this.blending = NoBlending;
+		this.depthTest = false;
+		this.depthWrite = false;
+
+		const side = materialReference( 'surfaceSide', 'float' );
+		const getNormals = Fn( ( { material } ) => {
+
+			const faceNormal = getFaceNormalFn( positionLocal, modelNormalMatrix, modelWorldMatrix, faceDirection, side ).toVar();
+			const normal = material.useFaceNormal ? faceNormal : getShadingNormalFn( normalWorld, faceDirection, side );
+			return vec4( packNormalToOctahedral( faceNormal ), packNormalToOctahedral( normal ) );
+
+		} );
+
+		this.fragmentNode = mrt( { position: vec4( positionWorld, 1 ), normal: getNormals() } );
+		this._shift = shift;
+
+	}
+
+	// Used rather than "vertexNode", which makes three.js lose the surface's position that normal maps need.
+	setupModelViewProjection() {
+
+		return getAtlasPositionFn( uv( 1 ), this._shift );
+
+	}
+
+}

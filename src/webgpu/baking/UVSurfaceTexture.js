@@ -1,12 +1,10 @@
 /** @import { Object3D, WebGPURenderer } from 'three/webgpu' */
 import {
 	BackSide,
-	DoubleSide,
 	FloatType,
 	HalfFloatType,
 	Mesh,
 	NearestFilter,
-	NoBlending,
 	OrthographicCamera,
 	RendererUtils,
 	RenderTarget,
@@ -14,49 +12,15 @@ import {
 	SkinnedMesh,
 	Vector2,
 } from 'three/webgpu';
-import {
-	faceDirection, modelNormalMatrix, modelWorldMatrix, mrt, normalWorld, packNormalToOctahedral, positionLocal, positionWorld,
-	uniform, uv, vec4,
-} from 'three/tsl';
-import { wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { uniform } from 'three/tsl';
+import { MaterialInstance } from '../materials/MaterialInstance.js';
+import { UVSurfaceMaterial } from '../materials/UVSurfaceMaterial.js';
 
 // how many times the meshes are shifted between the center and the edge of a texel
 const SHIFT_STEPS = 2;
 
-// triangles thinner than this have no usable normal
-const DEGENERATE_EPSILON = 1e-5;
-
-// places a vertex at its uv
-const getAtlasPositionFn = wgslTagFn/* wgsl */`
-	fn getAtlasPosition( uv: vec2f, shift: vec2f ) -> vec4f {
-
-		let position = vec2f( uv.x, 1.0 - uv.y ) * 2.0 - 1.0;
-		return vec4f( position + shift, 0.0, 1.0 );
-
-	}
-`;
-
-// gets the normal of the flat triangle in world space
-const getFaceNormalFn = wgslTagFn/* wgsl */`
-	fn getFaceNormal( localPosition: vec3f, normalMatrix: mat3x3f, worldMatrix: mat4x4f, faceDirection: f32 ) -> vec3f {
-
-		let dx = dpdx( localPosition );
-		let dy = - dpdy( localPosition );
-		let localNormal = cross( dx, dy );
-
-		// skip triangles with no area
-		if ( length( localNormal ) <= ${ DEGENERATE_EPSILON } * length( dx ) * length( dy ) ) {
-
-			discard;
-
-		}
-
-		// the triangle can be flipped in the atlas or by a mirrored object
-		let winding = faceDirection * sign( determinant( worldMatrix ) );
-		return winding * normalize( normalMatrix * normalize( localNormal ) );
-
-	}
-`;
+// TODO: support bump maps. The strength of three.js' depends on the size of a texel
+const NORMAL_PROPERTIES = [ 'normalMap', 'normalMapType', 'normalScale' ];
 
 let _rendererState;
 
@@ -89,6 +53,7 @@ export class UVSurfaceTexture {
 		this.normalTexture = normalTexture;
 
 		this._shift = uniform( new Vector2() );
+		this._material = new UVSurfaceMaterial( this._shift );
 		this._scene = new Scene();
 		this._camera = new OrthographicCamera();
 
@@ -117,7 +82,7 @@ export class UVSurfaceTexture {
 			}
 
 			const { geometry, material } = mesh;
-			const createMaterial = m => this._createMaterial( renderer, m, geometry );
+			const createMaterial = m => this._createMaterial( m, geometry );
 			const proxyMaterial = Array.isArray( material ) ? material.map( createMaterial ) : createMaterial( material );
 			const proxy = mesh.isSkinnedMesh ? new SkinnedMesh( geometry, proxyMaterial ) : new Mesh( geometry, proxyMaterial );
 			if ( mesh.isSkinnedMesh ) {
@@ -169,36 +134,31 @@ export class UVSurfaceTexture {
 	dispose() {
 
 		this._clearScene();
+		this._material.dispose();
 		this.renderTarget.dispose();
 
 	}
 
-	// creates a copy of the material that outputs the position and normals
-	_createMaterial( renderer, source, geometry ) {
+	// creates an instance of the shared material with the source's normal settings
+	_createMaterial( source, geometry ) {
 
-		const material = source.isNodeMaterial ? source.clone() : renderer.library.fromMaterial( source );
+		const { normalNode = null } = source;
+		const material = new MaterialInstance( this._material );
+		material.normalNode = normalNode;
+		material.surfaceSide = source.side === BackSide ? - 1 : 1;
+		material.useFaceNormal = Boolean( source.flatShading ) || ! geometry.hasAttribute( 'normal' );
+		for ( const key in source ) {
 
-		// triangles can face either way in the atlas
-		material.side = DoubleSide;
-		material.flatShading = false;
-		material.transparent = false;
-		material.blending = NoBlending;
-		material.depthTest = false;
-		material.depthWrite = false;
+			// normal nodes can read custom properties with "materialReference"
+			const isCustom = normalNode !== null && ! ( key in material );
+			if ( isCustom || NORMAL_PROPERTIES.includes( key ) ) {
 
-		// back sided surfaces are lit from behind
-		const side = source.side === BackSide ? - 1 : 1;
-		const isFlat = source.flatShading || ! geometry.hasAttribute( 'normal' );
-		const faceNormal = getFaceNormalFn( positionLocal, modelNormalMatrix, modelWorldMatrix, faceDirection ).mul( side ).toVar();
+				material[ key ] = source[ key ];
 
-		// three.js flips "normalWorld" on back faces, so flip it back
-		const normal = isFlat ? faceNormal : normalWorld.mul( faceDirection ).mul( side );
+			}
 
-		material.vertexNode = getAtlasPositionFn( uv( 1 ), this._shift );
-		material.fragmentNode = mrt( {
-			position: vec4( positionWorld, 1 ),
-			normal: vec4( packNormalToOctahedral( faceNormal ), packNormalToOctahedral( normal ) ),
-		} );
+		}
+
 		return material;
 
 	}
