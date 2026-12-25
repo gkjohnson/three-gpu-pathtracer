@@ -52,7 +52,7 @@ export class UVMapCamera extends Camera {
 
 		return {
 
-			// called when the scene, transforms or size change
+			// called when the scene, camera or size changes
 			update: pathTracer => {
 
 				const { x, y } = pathTracer._size;
