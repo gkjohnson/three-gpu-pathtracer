@@ -22,8 +22,7 @@ import { GLTFShadingModel } from './shadingModels/GLTFShadingModel.js';
 import { expandByNearPlane } from '../utils/nearPlaneBounds.js';
 import { TRANSMISSIVE_BACKGROUND_OVERLAY, RANDOM_SOBOL } from './constants.js';
 import { createOutputTarget } from './compute/targets.js';
-/** @import { Camera, Object3D, Scene, Texture, WebGPURenderer } from 'three/webgpu' */
-/** @import { ObjectInfo } from 'three-mesh-bvh/webgpu' */
+/** @import { Camera, Scene, Texture, WebGPURenderer } from 'three/webgpu' */
 /** @import { AtlasTexture } from './AtlasTexture.js' */
 /** @import { OIDNDenoiser } from './denoise/OIDNDenoiser.js' */
 /** @import { FSRUpscaler } from './upscale/FSRUpscaler.js' */
@@ -1434,22 +1433,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._random = random;
 		this._pathTracer.setRandom( random );
 		this.reset();
-
-	}
-
-	/**
-	 * Where an object's geometry group landed in the packed scene buffers, as in three-mesh-bvh's
-	 * `BVHComputeData.getObjectInfo`, or null if it was not packed. For a camera that reads the scene
-	 * data by triangle, such as `UVMapCamera`. Valid once the scene is set.
-	 *
-	 * @param {Object3D} object
-	 * @param {number} [instanceId=0] - The instance of an instanced or batched mesh.
-	 * @param {number} [group=0] - The geometry group.
-	 * @returns {ObjectInfo|null}
-	 */
-	getObjectInfo( object, instanceId = 0, group = 0 ) {
-
-		return this._bvhData.getObjectInfo( object, instanceId, group );
 
 	}
 

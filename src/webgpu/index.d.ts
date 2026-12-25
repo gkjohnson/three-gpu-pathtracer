@@ -1,6 +1,5 @@
-import { Camera, Color, EventDispatcher, Mesh, Object3D, RenderTarget, Scene, Texture, ExternalTexture } from 'three';
+import { Camera, Color, EventDispatcher, Object3D, RenderTarget, Scene, Texture, ExternalTexture } from 'three';
 import { StorageArrayTexture, WebGPURenderer, MeshBasicNodeMaterial, MeshBasicNodeMaterialParameters } from 'three/webgpu';
-import { ObjectInfo } from 'three-mesh-bvh/webgpu';
 import { BVHWorker } from '../index.js';
 
 // three.js type augmentation
@@ -222,7 +221,7 @@ export class UVMapCamera extends Camera {
 	constructor( root: Object3D );
 
 	root: Object3D;
-	readonly idTexture: { readonly texture: Texture };
+	readonly surfaceTexture: { readonly positionTexture: Texture, readonly normalTexture: Texture };
 
 	dispose(): void;
 
@@ -315,7 +314,6 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 
 	getSampleCountsAsync(): Promise<SampleCounts>;
 	setShadingModel( shadingModel: ShadingModel ): void;
-	getObjectInfo( object: Mesh, instanceId?: number, group?: number ): ObjectInfo | null;
 	setMultipleImportanceSampling( value: boolean ): void;
 	setDenoiser( denoiser: OIDNDenoiser | null ): void;
 	setUpscaler( upscaler: FSRUpscaler | null ): void;
