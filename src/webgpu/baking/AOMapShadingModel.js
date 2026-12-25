@@ -1,36 +1,29 @@
 import { StructTypeNode } from 'three/webgpu';
 import { uniform } from 'three/tsl';
-import { wgslTagFn, contextProxy, contextProxyFn } from 'three-mesh-bvh/webgpu';
+import { wgslTagFn, contextProxy } from 'three-mesh-bvh/webgpu';
 import { ShadingModel } from '../shadingModels/ShadingModel.js';
 import { hitRecordStruct, scatterRecordStruct } from '../nodes/structs.wgsl.js';
-import { ensureValidReflectionNormal, ensureValidViewNormal, getHitOpacityFunc } from '../nodes/material.wgsl.js';
+import { getHitOpacityFunc, getVertexOpacityFunc } from '../nodes/material.wgsl.js';
 
-// Only what the alpha test reads and the normal map for the hemisphere
+// Only what the alpha test reads
 const aoMaterialStruct = new StructTypeNode( {
 	// offset 0 floats
 	map: 'int',
 	alphaMap: 'int',
-	normalMap: 'int',
 	vertexColors: 'int',
+	transparent: 'int',
 
 	// offset 4 floats
 	opacity: 'float',
 	alphaTest: 'float',
 	side: 'float',
-	transparent: 'int',
+	_alignment0: 'int',
 
 	// offset 8 floats
-	flatShading: 'int',
-	_alignment0: 'int',
-	normalScale: 'vec2',
-
-	// offset 12 floats
 	mapTransform: 'mat3',
-	// offset 24 floats
+	// offset 20 floats
 	alphaMapTransform: 'mat3',
-	// offset 36 floats
-	normalMapTransform: 'mat3',
-	// total size = 48
+	// total size = 32
 }, 'Material' );
 
 // The fields the kernels read
@@ -75,11 +68,7 @@ export class AOMapShadingModel extends ShadingModel {
 		// alpha tested surfaces are passed as in the glTF model
 		fns.getHitOpacity = getHitOpacityFunc;
 
-		const getUvFromChannel = contextProxyFn( 'bvhData.fns.getUvFromChannel' );
-		const objects = contextProxy( 'bvhData.storage.objects' );
-
-		// the shading normal for the hemisphere, the opacity for transparent surfaces, and the hit's
-		// occlusion as its emission
+		// the opacity for transparent surfaces, and the hit's occlusion as its emission
 		fns.getSurfaceRecord = wgslTagFn/* wgsl */`
 
 			fn getSurfaceRecord(
@@ -91,37 +80,6 @@ export class AOMapShadingModel extends ShadingModel {
 				blurRoughness: f32,
 			) -> ${ structs.surfaceRecord } {
 
-				let material = &${ storage.materials }[ materialIndex ];
-				let side = hit.side;
-				let faceNormal = hit.normal;
-
-				// "faceNormal" is provided on the hit side so flip it back to the geometric side
-				var normal = faceNormal * side;
-				if ( material.flatShading == 0 ) {
-
-					normal = normalize( vertexData.normal.xyz );
-
-				}
-
-				// some provided tangents can be malformed (0, 0, 0) causing the normal to be degenerate
-				if ( material.normalMap != -1 && length( vertexData.tangent.xyz ) > 0.0 && vertexData.tangent.w != 0.0 ) {
-
-					let tangent = normalize( vertexData.tangent.xyz );
-					let bitangent = normalize( cross( normal, tangent ) * vertexData.tangent.w );
-					let vTBN = mat3x3f( tangent, bitangent, normal );
-
-					let uvPrime = material.normalMapTransform * vec3( ${ getUvFromChannel }( vertexData, material.normalMap ), 1.0 );
-					var texNormal = ${ fns.sampleTexel }( uvPrime.xy, material.normalMap, 0 ).xyz;
-					texNormal = texNormal * 2.0 - 1.0;
-					texNormal = texNormal * vec3f( material.normalScale, 1.0 );
-					normal = normalize( vTBN * texNormal );
-
-				}
-
-				normal *= side;
-				normal = ${ ensureValidViewNormal }( normal, faceNormal, view );
-				normal = ${ ensureValidReflectionNormal }( normal, faceNormal, view );
-
 				// occluders past the radius count as open
 				var occlusion = step( ${ radius }, hit.dist );
 				if ( ${ falloff } != 0u ) {
@@ -130,13 +88,17 @@ export class AOMapShadingModel extends ShadingModel {
 
 				}
 
-				let attributesOffset = ${ objects }[ hit.objectIndex ].attributesOffset;
-
 				var surf: ${ structs.surfaceRecord };
-				surf.normal = normal;
+				surf.normal = hit.normal;
 				surf.color = vec3f( 1.0 );
 				surf.emission = vec3f( occlusion );
-				surf.opacity = ${ fns.getHitOpacity }( materialIndex, objectColor.a, hit.indices, attributesOffset, hit.barycoord, side );
+				surf.opacity = 1.0;
+				if ( ${ storage.materials }[ materialIndex ].transparent != 0 ) {
+
+					surf.opacity = ${ getVertexOpacityFunc }( materialIndex, objectColor.a, vertexData );
+
+				}
+
 				return surf;
 
 			}
@@ -193,26 +155,19 @@ export class AOMapShadingModel extends ShadingModel {
 			// offset 0
 			intArray[ index ++ ] = this.getTextureDescriptor( m, 'map' );
 			intArray[ index ++ ] = this.getTextureDescriptor( m, 'alphaMap' );
-			intArray[ index ++ ] = this.getTextureDescriptor( m, 'normalMap' );
 			intArray[ index ++ ] = Number( m.vertexColors );
+			intArray[ index ++ ] = Number( m.transparent );
 
 			// offset 4
 			// every surface is double sided so rays leaving through the back of a surface still count as blocked
 			floatArray[ index ++ ] = m.opacity;
 			floatArray[ index ++ ] = m.alphaTest;
 			floatArray[ index ++ ] = 0;
-			intArray[ index ++ ] = Number( m.transparent );
+			index ++;
 
 			// offset 8
-			intArray[ index ++ ] = Number( m.flatShading );
-			index ++;
-			floatArray[ index ++ ] = 'normalScale' in m ? m.normalScale.x : 1;
-			floatArray[ index ++ ] = 'normalScale' in m ? m.normalScale.y : 1;
-
-			// offset 12
 			index += this.writeTextureMatrixToArray( m, 'map', floatArray, index );
 			index += this.writeTextureMatrixToArray( m, 'alphaMap', floatArray, index );
-			index += this.writeTextureMatrixToArray( m, 'normalMap', floatArray, index );
 
 		}
 
