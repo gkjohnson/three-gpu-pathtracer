@@ -22,7 +22,8 @@ export class LightmapShadingModel extends GLTFShadingModel {
 		const gltfBsdfEvalPdf = fns.bsdfEvalPdf.proxyNode;
 
 		// the texel's own emission belongs in the emissive map, not the lightmap, and its color is white
-		// so the denoiser's albedo guide matches the irradiance being baked
+		// so the denoiser's albedo guide matches the irradiance being baked. It's opaque so that the ray can't
+		// pass through the texel it's baking
 		fns.getSurfaceRecord = wgslTagFn/* wgsl */`
 
 			fn lightmapGetSurfaceRecord(
@@ -39,6 +40,8 @@ export class LightmapShadingModel extends GLTFShadingModel {
 
 					surf.emission = vec3f( 0.0 );
 					surf.color = vec3f( 1.0 );
+					surf.opacity = 1.0;
+					surf.matte = false;
 
 				}
 
