@@ -422,6 +422,7 @@ export class MaterialKernel extends ComputeKernel {
 					rayDataStorage[ index ].scatterColor = scatterRec.color;
 					rayDataStorage[ index ].scatterPdf = select( scatterRec.pdf, 0.0, isTerminated );
 					rayDataStorage[ index ].misPdf = select( scatterRec.pdf, input.misPdf, keepsScatterPdf );
+					rayDataStorage[ index ].misOrigin = select( bounceOrigin, input.misOrigin, keepsScatterPdf );
 					rayDataStorage[ index ].minPdf = minPdf;
 					rayDataStorage[ index ].isCameraPath = isCameraPath;
 					rayDataStorage[ index ].emission = emission;

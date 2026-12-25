@@ -213,6 +213,9 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				var minPdf = 1.0;
 				var isCameraPath = true;
 
+				// where the scatter "scatterPdf" is from left
+				var misOrigin = ray.origin;
+
 				// alpha pass throughs move the traversal start, "rayStart" along the ray, and keep the origin for MIS
 				var alphaDepth = 0u;
 				var rayStart = 0.0;
@@ -336,7 +339,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					let isMISWeighted = misEnabled != 0u && bounce > 0u && ! mediumScattered;
 
 					// area lights crossed along the segment
-					let segmentLightHits = ${ getLightHitsFn }( ray.origin, ray.direction, rayStart, rayStart + segmentDist, throughputColor, scatterPdf, isMISWeighted, bounce );
+					let segmentLightHits = ${ getLightHitsFn }( ray.origin, ray.direction, rayStart, rayStart + segmentDist, throughputColor, scatterPdf, isMISWeighted, bounce, misOrigin );
 					lightHitColor += segmentLightHits.rgb;
 					cameraHitLight = cameraHitLight || ( bounce == 0u && segmentLightHits.a > 0.0 );
 
@@ -355,7 +358,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					var emissionWeight = 1.0;
 					if ( isMISWeighted && didHitSurface ) {
 
-						emissionWeight = ${ getEmissiveHitWeightFn }( ray.origin, position, hitResult.normal, hitResult.objectIndex, hitResult.indices.w, scatterPdf );
+						emissionWeight = ${ getEmissiveHitWeightFn }( misOrigin, position, hitResult.normal, hitResult.objectIndex, hitResult.indices.w, scatterPdf );
 
 					}
 
@@ -377,7 +380,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							if ( isMISWeighted ) {
 
 								// weighted against the light sampling choosing the environment
-								let envPdf = ${ getEnvironmentPdfFn }( ray.origin, ray.direction );
+								let envPdf = ${ getEnvironmentPdfFn }( misOrigin, ray.direction );
 								misWeight = select( 1.0, ${ misHeuristicFn }( scatterPdf, envPdf ), envPdf > 0.0 );
 
 							}
@@ -692,6 +695,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					// apply the scatter across the next segment
 					throughputColor *= scatterRec.color / scatterRec.pdf;
 					scatterPdf = select( scatterRec.pdf, scatterPdf, keepsScatterPdf );
+					misOrigin = select( bounceOrigin, misOrigin, keepsScatterPdf );
 					mediumScattered = false;
 					if ( all( throughputColor == vec3f( 0.0 ) ) ) {
 

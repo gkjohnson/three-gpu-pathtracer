@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: "useMegakernel" resetting the bounce limits.
 - WebGPUPathTracer: The megakernel's low resolution preview fading out before every tile has rendered, leaving empty tiles after a reset.
 - WebGPUPathTracer: Normal and bump maps lighting surfaces from behind.
+- WebGPUPathTracer: Emissive meshes and area lights close behind transmissive objects hidden with "visibleToShadowRays" being counted almost twice.
 
 ## [0.0.31] - 2026.12.10
 ### Changed
