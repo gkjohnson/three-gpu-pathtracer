@@ -27,12 +27,12 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { unwrapUVs } from 'three/examples/jsm/utils/unwrapUVs.js';
+import { GutterFillGenerator } from 'three/examples/jsm/utils/GutterFillGenerator.js';
+import { SeamStitchGenerator } from 'three/examples/jsm/utils/SeamStitchGenerator.js';
 import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { LoaderElement } from './src/LoaderElement.js';
 import { SkyTexture } from './src/SkyTexture.js';
 import { UVUnwrapper } from './src/libs/UVUnwrapper.js';
-import { GutterFillGenerator } from './src/libs/GutterFillGenerator.js';
-import { SeamStitchGenerator } from './src/libs/SeamStitchGenerator.js';
 import {
 	WebGPUPathTracer,
 	OIDNDenoiser,
@@ -132,7 +132,7 @@ async function init() {
 	// the denoiser keeps the whole image in one buffer, past the default size limit at 4096
 	const { maxStorageBuffersPerShaderStage, maxStorageBufferBindingSize, maxBufferSize } = adapter.limits;
 	const requiredLimits = { maxStorageBuffersPerShaderStage, maxStorageBufferBindingSize, maxBufferSize };
-	renderer = new WebGPURenderer( { antialias: true, requiredLimits, trackTimestamp: true } );
+	renderer = new WebGPURenderer( { antialias: true, requiredLimits } );
 	renderer.toneMapping = ACESFilmicToneMapping;
 	await renderer.init();
 	document.body.appendChild( renderer.domElement );

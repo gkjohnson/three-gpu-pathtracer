@@ -1,7 +1,7 @@
 /** @import { WebGPURenderer } from 'three/webgpu' */
 import { EquirectangularReflectionMapping, HalfFloatType, NodeMaterial, QuadMesh, RenderTarget } from 'three/webgpu';
 import { Fn, float, sin, cos, uv, vec3 } from 'three/tsl';
-import { SkyNode } from './libs/SkyMesh.js';
+import { SkyNode } from 'three/examples/jsm/objects/SkyMesh.js';
 
 // equirect uv -> world direction, matching three.js' env sampling direction, as in BlurredEnvMapGenerator
 const equirectUvToDirection = /*@__PURE__*/ Fn( ( [ coord ] ) => {
