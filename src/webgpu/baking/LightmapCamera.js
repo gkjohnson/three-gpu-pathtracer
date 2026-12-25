@@ -9,6 +9,9 @@ export class LightmapCamera extends UVMapCamera {
 
 	getCameraRayFn() {
 
+		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
+		const initSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.initSurfaceRecord' );
+
 		return {
 			...super.getCameraRayFn(),
 
@@ -27,14 +30,13 @@ export class LightmapCamera extends UVMapCamera {
 
 			// A matte surface. The color is PI because a white surface reflects its light divided by PI.
 			surfaceFn: wgslTagFn/* wgsl */`
-				fn getCameraSurface( pixel: vec2u, resolution: vec2f ) -> ${ contextProxy( 'shadingModel.structs.surfaceRecord' ) } {
+				fn getCameraSurface( pixel: vec2u, resolution: vec2f, surface: ptr<function, ${ surfaceRecordStruct }> ) -> bool {
 
 					var texel: ${ texelSurfaceStruct };
-					${ this.getTexelSurface }( pixel, vec2f( 0.5 ), resolution, &texel );
-
-					var surface = ${ contextProxyFn( 'shadingModel.fns.initSurfaceRecord' ) }( texel.normal, texel.faceNormal );
+					let hasSurface = ${ this.getTexelSurface }( pixel, vec2f( 0.5 ), resolution, &texel );
+					*surface = ${ initSurfaceRecordFn }( texel.normal, texel.faceNormal );
 					surface.color = vec3f( ${ Math.PI } );
-					return surface;
+					return hasSurface;
 
 				}
 			`,

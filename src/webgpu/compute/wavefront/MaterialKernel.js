@@ -207,8 +207,8 @@ export class MaterialKernel extends ComputeKernel {
 							if ( input.hit.bounce == 0u ) {
 
 								// the camera's surface, which isn't an object in the scene
+								${ getCameraSurfaceFn }( indexUV, vec2f( targetDimensions ), &surface );
 								hitPoint = input.origin;
-								surface = ${ getCameraSurfaceFn }( indexUV, vec2f( targetDimensions ) );
 								input.hit.normal = surface.faceNormal;
 
 							} else
