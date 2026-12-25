@@ -7,6 +7,7 @@ import { AtlasTexture } from '../AtlasTexture.js';
 import { rand2, RNG_INDEX_SCATTER_DIRECTION } from '../nodes/random.wgsl.js';
 import { diffuseDirectionFunc } from '../nodes/sampling.wgsl.js';
 import { hitRecordStruct, scatterRecordStruct, materialMediumStruct, SCATTER_DIFFUSE } from '../nodes/structs.wgsl.js';
+import { cameraSurfaceStruct } from '../nodes/cameraSurface.wgsl.js';
 import { getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
 import { getTextureKey } from '../../core/utils/sceneUpdateUtils.js';
 import { MaterialFeatures } from '../../uniforms/MaterialsTexture.js';
@@ -65,6 +66,7 @@ export class ShadingModel {
 			sampleTexel: null,
 			getTextureSize: null,
 			getSurfaceRecord: null,
+			getCameraSurfaceRecord: null,
 			bsdfSample: null,
 			bsdfEvalPdf: null,
 			getHitOpacity: null,
@@ -119,6 +121,7 @@ export class ShadingModel {
 	 * - "fns.getSurfaceRecord": ( materialIndex, objectColor, vertexData, hit, view, blurRoughness ) -> SurfaceRecord,
 	 *   reading the surface from the material at a HitRecord, tinted by the object's instance color. Reading only the
 	 *   fields used from "storage.materials" is faster than copying the whole material struct.
+	 * - "fns.getCameraSurfaceRecord": ( CameraSurface ) -> SurfaceRecord, for a camera that gives the first surface.
 	 * - "fns.bsdfSample": ( hit, surface, worldView ) -> ScatterRecord, sampling the next direction, with its
 	 *   "scatterType" set to SCATTER_DIFFUSE, SCATTER_GLOSSY or SCATTER_TRANSMISSION for the bounce limits.
 	 * - "fns.bsdfEvalPdf": ( hit, surface, worldView, worldLight ) -> ScatterRecord, the bsdf value and sampling
@@ -162,6 +165,21 @@ export class ShadingModel {
 				var surf: ${ structs.surfaceRecord };
 				surf.normal = hit.normal;
 				surf.color = ${ storage.materials }[ materialIndex ].color * objectColor.rgb;
+				surf.opacity = 1.0;
+				return surf;
+
+			}
+
+		`;
+
+		fns.getCameraSurfaceRecord = wgslTagFn/* wgsl */`
+
+			fn getCameraSurfaceRecord( surface: ${ cameraSurfaceStruct } ) -> ${ structs.surfaceRecord } {
+
+				var surf: ${ structs.surfaceRecord };
+				surf.normal = surface.normal;
+				surf.color = surface.color;
+				surf.emission = surface.emission;
 				surf.opacity = 1.0;
 				return surf;
 

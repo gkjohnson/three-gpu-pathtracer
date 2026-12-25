@@ -1,11 +1,8 @@
-import { StorageBufferAttribute } from 'three/webgpu';
+import { StorageBufferAttribute, Vector2 } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
-import {
-	rngInit, rand1, rand2, RNG_INDEX_ALPHA_TEST, RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_MEDIUM_DIRECTION, RNG_INDEX_MEDIUM_DISTANCE,
-	RNG_INDEX_SCATTER_DIRECTION,
-} from '../../nodes/random.wgsl.js';
+import { rngInit, rand1, rand2, RNG_INDEX_ALPHA_TEST, RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_MEDIUM_DIRECTION, RNG_INDEX_MEDIUM_DISTANCE } from '../../nodes/random.wgsl.js';
 import {
 	rayDataStruct, traceQueuedRayStruct, rayQueueStruct, slotListsStruct,
 	SLOT_LIST_COUNT, TRACED_LIST, SHADE_LIST,
@@ -16,12 +13,12 @@ import {
 } from '../../nodes/medium.wgsl.js';
 import { sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../../nodes/sampling.wgsl.js';
 import { dispersionColorWeightFunc } from '../../nodes/material.wgsl.js';
-import { scatterRecordStruct, SCATTER_DIFFUSE, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
+import { materialMediumStruct, scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
 import { countBounceFn } from '../../nodes/bounceCounts.wgsl.js';
 import { isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
 import { ifFeature } from '../../nodes/features.js';
-import { ifCameraSurface, evalCameraSurfaceFn, sampleCameraSurfaceFn } from '../../nodes/cameraSurface.wgsl.js';
+import { ifCameraSurface } from '../../nodes/cameraSurface.wgsl.js';
 
 // Pure material evaluation: live slots evaluate the vertex staged by LogicKernel, a surface or a scatter event in
 // fog, sample the next direction, and enqueue the next bounce ray plus the NEE shadow ray toward the light
@@ -39,6 +36,7 @@ export class MaterialKernel extends ComputeKernel {
 			maxTransmissiveBounces: uniform( 12, 'uint' ),
 			maxBounces: uniform( 5, 'uint' ),
 			maxFogBounces: uniform( 0, 'uint' ),
+			targetDimensions: uniform( new Vector2() ),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
 			rayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
@@ -50,7 +48,10 @@ export class MaterialKernel extends ComputeKernel {
 		};
 
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
+		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
+		const getCameraSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getCameraSurfaceRecord' );
+		const getCameraSurfaceFn = contextProxyFn( 'bvhData.fns.getCameraSurface' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
 		const getMaterialMediumFn = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
@@ -121,6 +122,7 @@ export class MaterialKernel extends ComputeKernel {
 				maxTransmissiveBounces: u32,
 				maxBounces: u32,
 				maxFogBounces: u32,
+				targetDimensions: vec2u,
 
 				globalId: vec3u
 			) -> void {
@@ -147,7 +149,7 @@ export class MaterialKernel extends ComputeKernel {
 				${ params.slotLists }.slots[ ${ TRACED_LIST }u * listStride + tracedIndex ] = index;
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
-				let input = ${ params.rayDataStorage }[ index ];
+				var input = ${ params.rayDataStorage }[ index ];
 				if ( input.walkPending == 0u ) {
 
 					// evaluate the vertex staged by LogicKernel. Paths still walking a medium have none
@@ -176,29 +178,7 @@ export class MaterialKernel extends ComputeKernel {
 					var bounceCounts = input.bounceCounts;
 					var isTerminated = false;
 
-					// without fog or a camera surface the branch below is a plain block
-					${ ifCameraSurface/* wgsl */`
-						if ( input.hit.bounce == 0u ) {
-
-							// the camera's surface. The ray points straight at it
-							let normal = - input.direction;
-							let faceNormal = input.hit.normal;
-							let evalRec = ${ evalCameraSurfaceFn }( normal, faceNormal, input.lightDirection );
-							lightEvalColor = evalRec.color;
-							lightEvalPdf = evalRec.pdf;
-							shadowHitNormal = faceNormal;
-
-							scatterRec = ${ sampleCameraSurfaceFn }( normal, faceNormal, ${ rand2 }( ${ RNG_INDEX_SCATTER_DIRECTION } ) );
-							bounceOrigin = ${ offsetRayOriginFunc }( input.origin, scatterRec.direction, faceNormal );
-							minPdf = min( minPdf, scatterRec.pdf );
-							isTerminated = ${ isTerminatingScatterFunc }( scatterRec );
-							isTerminated = isTerminated || ${ countBounceFn }( &bounceCounts, ${ SCATTER_DIFFUSE }u, vec3u( maxDiffuseBounces ) );
-
-							rayDataStorage[ index ].auxAlbedo = pack4x8unorm( vec4f( 1.0 ) );
-							rayDataStorage[ index ].auxNormal = pack4x8snorm( vec4f( normal, 0.0 ) );
-
-						} else
-					` }
+					// without fog the surface branch below is a plain block
 					${ ifFeature( 'FOG' )/* wgsl */`
 						if ( input.fogScatter != 0u ) {
 
@@ -228,8 +208,24 @@ export class MaterialKernel extends ComputeKernel {
 						// from the Cycles "filter glossy" approach in integrator/surface_shader.h
 						let blurRoughness = sqrt( clamp( 1.0 - filterGlossy * input.minPdf, 0.0, 1.0 ) ) * 0.5;
 
-						var surface = ${ getSurfaceRecordFn }( objectInfo.materialIndex, objectInfo.color, vertexData, input.hit, view, blurRoughness );
-						let materialMedium = ${ getMaterialMediumFn }( objectInfo.materialIndex );
+						var surface: ${ surfaceRecordStruct };
+						var materialMedium: ${ materialMediumStruct };
+						${ ifCameraSurface/* wgsl */`
+							if ( input.hit.bounce == 0u ) {
+
+								// the camera's surface, which isn't an object in the scene
+								let cameraSurface = ${ getCameraSurfaceFn }( indexUV, vec2f( targetDimensions ) );
+								surface = ${ getCameraSurfaceRecordFn }( cameraSurface );
+								vertexData.position = input.origin;
+								input.hit.normal = cameraSurface.faceNormal;
+
+							} else
+						` } {
+
+							surface = ${ getSurfaceRecordFn }( objectInfo.materialIndex, objectInfo.color, vertexData, input.hit, view, blurRoughness );
+							materialMedium = ${ getMaterialMediumFn }( objectInfo.materialIndex );
+
+						}
 
 						// a matte surface hit by the camera ray renders as a fully transparent, behind the lights its
 						// segment passed, which stay opaque: at this point the result holds only those light hits

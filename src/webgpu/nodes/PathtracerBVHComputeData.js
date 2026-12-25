@@ -5,6 +5,7 @@ import { bool, float, uint } from 'three/tsl';
 import { SkinnedMeshBVH, MeshBVH, SAH, NOT_INTERSECTED, INTERSECTED, STOP_TRAVERSAL, OrientedBox } from 'three-mesh-bvh';
 import { getFogShadowDistanceFn } from './medium.wgsl.js';
 import { ifFeature } from './features.js';
+import { ifCameraSurface } from './cameraSurface.wgsl.js';
 
 const _colorVec = new Vector4();
 const _instanceMatrix = /* @__PURE__ */ new Matrix4();
@@ -560,6 +561,17 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		// "isCameraPath" is whether the path still shows what the camera sees, with only transmissive scatters so far
 		const raycastFirstHit = wgslTagFn/* wgsl */`
 			fn raycastFirstHit( ray: ${ rayStruct }, isCameraPath: bool, result: ptr<function, ${ intersectionResultStruct }> ) -> bool {
+
+				// the camera's ray already starts on a surface
+				${ ifCameraSurface/* wgsl */`
+					if ( isCameraPath ) {
+
+						result.didHit = true;
+						result.side = 1.0;
+						return true;
+
+					}
+				` }
 
 				${ isCameraPathVar } = isCameraPath;
 				return ${ traverseFirstHit }( ray, result );

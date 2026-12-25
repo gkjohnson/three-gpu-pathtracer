@@ -28,7 +28,8 @@ import { rand2, RNG_INDEX_SCATTER_DIRECTION, RNG_INDEX_SCATTER_TYPE } from '../n
 import { ifFeature } from '../nodes/features.js';
 import { TurquinTexture } from '../TurquinTexture.js';
 import { MaterialGraphs } from '../materialGraphs/MaterialGraphs.js';
-import { iorToF0Func, schlickFresnelFunc, schlickFresnelVecFunc, dielectricFresnelFunc } from '../nodes/utils.wgsl.js';
+import { cameraSurfaceStruct } from '../nodes/cameraSurface.wgsl.js';
+import { iorToF0Func, schlickFresnelFunc, schlickFresnelVecFunc, dielectricFresnelFunc, getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
 
 const _emissive = /* @__PURE__ */ new Vector3();
 const _luminanceCoefficients = /* @__PURE__ */ new Vector3();
@@ -156,6 +157,42 @@ export class GLTFShadingModel extends ShadingModel {
 		} );
 
 		const surfaceRecordStruct = structs.surfaceRecord;
+		fns.getCameraSurfaceRecord = wgslTagFn/* wgsl */`
+
+			fn getCameraSurfaceRecord( surface: ${ cameraSurfaceStruct } ) -> ${ surfaceRecordStruct } {
+
+				var surf: ${ surfaceRecordStruct };
+				surf.frontFace = true;
+				surf.faceNormal = surface.faceNormal;
+				surf.normal = surface.normal;
+				surf.normalBasis = ${ getBasisFromNormalFunc }( surface.normal );
+				surf.normalInvBasis = transpose( surf.normalBasis );
+
+				surf.color = surface.color;
+				surf.emission = surface.emission;
+				surf.opacity = 1.0;
+				surf.roughness = max( surface.roughness, MIN_ROUGHNESS );
+				surf.metalness = surface.metalness;
+				surf.specularIntensity = surface.specularIntensity;
+				surf.specularColor = vec3f( 1.0 );
+
+				// no reflections are sampled at an ior of 1
+				surf.ior = select( 1.0, 1.5, surface.specularIntensity > 0.0 );
+				surf.eta = 1.0 / surf.ior;
+				surf.f0 = ${ iorToF0Func }( surf.eta );
+
+				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
+					surf.clearcoatNormal = surf.normal;
+					surf.clearcoatBasis = surf.normalBasis;
+					surf.clearcoatInvBasis = surf.normalInvBasis;
+				` }
+
+				return surf;
+
+			}
+
+		`;
+
 		const bsdfEvalFunc = wgslTagFn/* wgsl */`
 
 			// The material is organized as one scoped block per lobe in cascade order - clearcoat,

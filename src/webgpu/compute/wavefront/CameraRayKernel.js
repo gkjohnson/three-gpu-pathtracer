@@ -3,7 +3,7 @@ import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { createSampleCountTarget } from '../targets.js';
 import { uniform, storage, storageStruct, textureStore, globalId } from 'three/tsl';
-import { rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { contextProxyFn, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import {
 	rngInit, rand1, rand2, RNG_INDEX_RAY_JITTER, RNG_INDEX_DISPERSION_WAVELENGTH, RNG_INDEX_MEDIUM_DISTANCE,
 } from '../../nodes/random.wgsl.js';
@@ -15,7 +15,6 @@ import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sa
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
 import { ifFeature } from '../../nodes/features.js';
-import { ifCameraSurface, startCameraPathFn } from '../../nodes/cameraSurface.wgsl.js';
 
 // queue entries a free slot tries before waiting for the next round
 const PIXEL_QUEUE_POP_ATTEMPTS = 4;
@@ -49,6 +48,8 @@ export class CameraRayKernel extends ComputeKernel {
 			globalId: globalId,
 		};
 
+		const getCameraRayFn = contextProxyFn( 'bvhData.fns.getCameraRay' );
+
 		const fn = wgslTagFn/* wgsl */`
 
 			fn compute(
@@ -77,7 +78,6 @@ export class CameraRayKernel extends ComputeKernel {
 				var indexUV = vec2u( 0u );
 				var samples = 0u;
 				var ray: ${ rayStruct };
-				var faceNormal = vec3f( 0.0 );
 				var hasPixel = false;
 				if ( firstPass != 0u ) {
 
@@ -86,7 +86,7 @@ export class CameraRayKernel extends ComputeKernel {
 					pixelIndex = ( indexUV.x << 16 ) | indexUV.y;
 
 					${ rngInit }( globalSeed, indexUV, samples, 0 );
-					hasPixel = ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &faceNormal );
+					hasPixel = ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray );
 
 				} else if ( rayDataStorage[ index ].hit.objectIndex >= 0 ) {
 
@@ -128,7 +128,7 @@ export class CameraRayKernel extends ComputeKernel {
 
 						${ rngInit }( globalSeed, indexUV, samples, 0 );
 
-						if ( ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &faceNormal ) ) {
+						if ( ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray ) ) {
 
 							hasPixel = true;
 							break;
@@ -199,27 +199,16 @@ export class CameraRayKernel extends ComputeKernel {
 				` }
 				record.scatterDist = scatterDist;
 
-				// a path that starts on a surface has nothing to trace
-				var startsOnSurface = false;
-				${ ifCameraSurface/* wgsl */`
-					startsOnSurface = true;
-					record.hit.normal = faceNormal;
-				` }
+				// queue the ray to be traced, in fog up to the scatter distance, as a whole struct like MaterialKernel
+				var queuedRay: ${ traceQueuedRayStruct };
+				queuedRay.origin = ray.origin;
+				queuedRay.direction = ray.direction;
+				queuedRay.isCameraPath = record.isCameraPath;
+				queuedRay.maxDist = select( ray.maxDist, select( scatterDist, min( ray.maxDist, scatterDist ), ray.maxDist > 0.0 ), scatterDist > 0.0 );
 
-				if ( ! startsOnSurface ) {
-
-					// queue the ray to be traced, in fog up to the scatter distance, as a whole struct like MaterialKernel
-					var queuedRay: ${ traceQueuedRayStruct };
-					queuedRay.origin = ray.origin;
-					queuedRay.direction = ray.direction;
-					queuedRay.isCameraPath = record.isCameraPath;
-					queuedRay.maxDist = select( ray.maxDist, select( scatterDist, min( ray.maxDist, scatterDist ), ray.maxDist > 0.0 ), scatterDist > 0.0 );
-
-					let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );
-					${ params.rayQueue }.rays[ rayIndex ] = queuedRay;
-					record.rayIntersectionIndex = i32( rayIndex );
-
-				}
+				let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );
+				${ params.rayQueue }.rays[ rayIndex ] = queuedRay;
+				record.rayIntersectionIndex = i32( rayIndex );
 
 				// a whole struct is written to the buffer, not through the pointer alias, which Safari fails to compile
 				${ params.rayDataStorage }[ index ] = record;
