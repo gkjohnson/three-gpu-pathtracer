@@ -229,6 +229,17 @@ export class AOMapCamera extends UVMapCamera {}
 
 export class LightmapCamera extends UVMapCamera {}
 
+export class VertexLightBakeCamera extends Camera {
+
+	constructor( root: Object3D );
+
+	root: Object3D;
+
+	updateAttributes( pathTracer: WebGPUPathTracer ): void;
+	dispose(): void;
+
+}
+
 // path tracer
 
 export interface SampleCounts {
