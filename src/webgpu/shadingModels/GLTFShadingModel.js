@@ -338,14 +338,24 @@ export class GLTFShadingModel extends ShadingModel {
 
 						} else {
 
+							var reflection = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.H, alpha ) * fresnel.reflectance;
+							${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
+								// the reflection with the light mirrored about the normal, as in the specular lobe below
+								if ( surf.retroreflectivity > 0.0 ) {
+
+									let mirroredL = vec3f( - ctx.L.xy, ctx.L.z );
+									let mirroredH = normalize( ctx.V + mirroredL );
+									let mirroredCosine = select( saturate( dot( ctx.V, mirroredH ) ), NdotV, surf.thinWall );
+									let mirroredFresnel = ${ this.transmissionFresnel }( mirroredCosine, surf );
+									let retroreflection = ${ this.specularBrdf }( ctx.V, mirroredL, mirroredH, alpha ) * mirroredFresnel.reflectance;
+									reflection = mix( reflection, retroreflection, surf.retroreflectivity );
+
+								}
+							` }
+
 							// the raw single scatter lobe scaled by the glass compensation boost rather
 							// than the opaque dielectric boost
-							let specular = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.H, alpha );
-							let dielectricSpecular = specular * glassBoost;
-
-							let reflection = dielectricSpecular * fresnel.reflectance;
-
-							result += attenuation * ( 1.0 - surf.metalness ) * surf.transmission * reflection;
+							result += attenuation * ( 1.0 - surf.metalness ) * surf.transmission * glassBoost * reflection;
 
 						}
 
@@ -537,6 +547,13 @@ export class GLTFShadingModel extends ShadingModel {
 						if ( doReflect ) {
 
 							wi = - normalize( reflect( wo, wh ) );
+							${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
+								if ( sideSample < fresnel.reflectProbability * surf.retroreflectivity ) {
+
+									wi = vec3f( - wi.xy, wi.z );
+
+								}
+							` }
 
 						} else if ( ${ isMatchedIorFunc }( surf.eta ) ) {
 
@@ -740,7 +757,16 @@ export class GLTFShadingModel extends ShadingModel {
 
 						if ( wi.z > 0.0 ) {
 
-							result.pdf += weights.transmission * fresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
+							var reflectionPdf = fresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
+							${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
+								let mirroredWh = normalize( wo + vec3f( - wi.xy, wi.z ) );
+								let mirroredCosine = select( dot( wo, mirroredWh ), wo.z, surf.thinWall );
+								let mirroredFresnel = ${ this.transmissionFresnel }( mirroredCosine, surf );
+								let mirroredPdf = mirroredFresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, mirroredWh, alpha );
+								reflectionPdf = mix( reflectionPdf, mirroredPdf, surf.retroreflectivity );
+							` }
+
+							result.pdf += weights.transmission * reflectionPdf;
 
 						} else if ( matchedIor ) {
 
