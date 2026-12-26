@@ -418,6 +418,7 @@ export const getSurfaceRecordFunc = ( {
 			}
 
 			// each hit is fully retroreflective or not at all, which averages out to the blend
+			// TODO: this could evaluate both reflections and blend them instead, for less noise at partial values
 			surf.isRetroreflective = ${ rand1 }( ${ RNG_INDEX_RETROREFLECTION } ) < retroreflectivity;
 		` }
 
