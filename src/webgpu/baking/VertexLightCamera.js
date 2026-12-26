@@ -7,7 +7,7 @@ import { VertexLightKernel } from '../compute/VertexLightKernel.js';
 import { cameraSurfaceStruct } from '../nodes/structs.wgsl.js';
 import { linearTextureLoadUintFn } from '../nodes/utils.wgsl.js';
 
-// vertices this close, relative to the size of the scene, and with normals this similar share their light
+// how closely vertices must match to share their light, with the position relative to the scene's size
 const POSITION_TOLERANCE = 1e-5;
 const NORMAL_TOLERANCE = 1e-2;
 
@@ -20,14 +20,13 @@ const _triangle = /* @__PURE__ */ new Triangle();
 const createUint2Texture = array => new LinearDataTexture( array, 2, RGIntegerFormat, UnsignedIntType );
 
 /**
- * Camera for baking the light arriving at the vertices of a scene's meshes into a `bakedLight` attribute, which can be used
- * as a material's `lightMapNode`. Call `updateAttributes` after `WebGPUPathTracer.renderSample` to write the light so far.
+ * Camera for baking the light at each vertex of a scene's meshes. The light is written to a `bakedLight` attribute, which can
+ * be used as a material's `lightMapNode`.
  *
- * Each pixel is a corner of a triangle, and gathers the light around it. The path tracer is resized to fit them, so turn its
- * `synchronizeRenderSize` and `renderToCanvas` off.
+ * Each pixel bakes one corner of a triangle. The camera sets the path tracer's size, so turn off its `synchronizeRenderSize`
+ * and `renderToCanvas`.
  *
- * Only the front of double sided meshes is baked. Meshes need their own geometry to hold their light. Instanced and batched
- * meshes affect the light but don't get an attribute.
+ * Meshes can't share a geometry, and double sided meshes only bake their front. Instanced and batched meshes aren't baked.
  */
 export class VertexLightCamera extends Camera {
 
@@ -35,11 +34,11 @@ export class VertexLightCamera extends Camera {
 
 		super();
 
-		// the object and index of each triangle
+		// the object index and triangle index of each baked triangle
 		this._triangles = texture( createUint2Texture( new Uint32Array( 2 ) ) );
 		this._triangleCount = uniform( 0, 'uint' );
 
-		// where each mesh's vertices start in the kernel's list
+		// the index of each mesh's first vertex in the list of all vertices
 		this._vertexStarts = new Map();
 		this._kernel = new VertexLightKernel();
 		this._bvhData = null;
@@ -54,10 +53,11 @@ export class VertexLightCamera extends Camera {
 		const getVertexPositionFn = contextProxyFn( 'bvhData.fns.getVertexPosition' );
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
 
-		// a random point on the triangle, more often near its corner
+		// picks a random point on the triangle, favoring points near the corner
 		const getBarycoordFn = wgslTagFn/* wgsl */`
 			fn getCornerBarycoord( corner: u32, sample: vec2f ) -> vec3f {
 
+				// the inverse of smoothstep
 				let weight = 0.5 - sin( asin( 1.0 - 2.0 * sample.x ) / 3.0 );
 				var result: vec3f;
 				result[ corner ] = weight;
@@ -70,7 +70,7 @@ export class VertexLightCamera extends Camera {
 
 		return {
 
-			// TODO: leave out the samples in a cutout's holes, which needs a way to skip a sample
+			// TODO: skip samples that land in the holes of cutout materials
 			surfaceFn: wgslTagFn/* wgsl */`
 				fn getCornerSurface( pixel: vec2u, sample: vec2f, resolution: vec2f, surface: ptr<function, ${ cameraSurfaceStruct }> ) -> bool {
 
@@ -89,7 +89,7 @@ export class VertexLightCamera extends Camera {
 					let barycoord = ${ getBarycoordFn }( index % 3u, sample );
 					let vertexData = ${ sampleTrianglePointFn }( barycoord, indices, offset );
 
-					// the normal of the side that's rendered, the front if both are
+					// back sided materials use the back's normal
 					let a = ${ getVertexPositionFn }( indices.x, offset );
 					let b = ${ getVertexPositionFn }( indices.y, offset );
 					let c = ${ getVertexPositionFn }( indices.z, offset );
@@ -127,13 +127,13 @@ export class VertexLightCamera extends Camera {
 	}
 
 	/**
-	 * Writes the light baked so far to the meshes' attributes.
+	 * Writes the light baked so far to the meshes' attributes. Call it after `WebGPUPathTracer.renderSample`.
 	 *
 	 * @param {WebGPUPathTracer} pathTracer - The path tracer rendering with this camera.
 	 */
 	updateAttributes( pathTracer ) {
 
-		// the low res preview has fewer pixels than the corners
+		// the low res preview doesn't have a pixel for every corner
 		if ( pathTracer.lowResMode ) {
 
 			return;
@@ -170,7 +170,7 @@ export class VertexLightCamera extends Camera {
 
 	}
 
-	// lists the meshes' triangles, and the triangle corners around each vertex
+	// lists the triangles to bake, and which of their corners touch each vertex
 	_updateVertices( scene ) {
 
 		const { _bvhData, _vertexStarts, _kernel } = this;
@@ -178,9 +178,9 @@ export class VertexLightCamera extends Camera {
 		_box.setFromObject( scene );
 		const positionScale = 1 / ( POSITION_TOLERANCE * _box.getSize( _position ).length() );
 
-		// the corners around each vertex, in a list shared by the vertices at the same place
-		const cornerLists = new Map();
-		const vertices = [];
+		// the corners touching each vertex, where matching vertices share one list
+		const sharedCorners = new Map();
+		const vertexCorners = [];
 		const triangles = [];
 		_vertexStarts.clear();
 		for ( const { object, objectIndex, indexOffset, primitiveOffset, primitiveCount } of _bvhData.getAllObjectInfo() ) {
@@ -191,11 +191,11 @@ export class VertexLightCamera extends Camera {
 
 			}
 
-			// the objects of a mesh's groups share its vertices
+			// a mesh with several materials is listed once for each, but its vertices are only added once
 			const { geometry, matrixWorld } = object;
 			if ( ! _vertexStarts.has( object ) ) {
 
-				_vertexStarts.set( object, vertices.length );
+				_vertexStarts.set( object, vertexCorners.length );
 				_normalMatrix.getNormalMatrix( matrixWorld );
 
 				const { normal } = geometry.attributes;
@@ -204,17 +204,17 @@ export class VertexLightCamera extends Camera {
 					object.getVertexPosition( i, _position ).applyMatrix4( matrixWorld ).multiplyScalar( positionScale ).round();
 					_normal.fromBufferAttribute( normal, i ).applyNormalMatrix( _normalMatrix ).divideScalar( NORMAL_TOLERANCE ).round();
 					const key = [ ..._position, ..._normal ].join();
-					if ( ! cornerLists.has( key ) ) {
+					if ( ! sharedCorners.has( key ) ) {
 
-						cornerLists.set( key, [] );
+						sharedCorners.set( key, [] );
 
 					}
 
-					vertices.push( cornerLists.get( key ) );
+					vertexCorners.push( sharedCorners.get( key ) );
 
 				}
 
-				// the attributes are kept between bakes
+				// reuse the attribute from the last bake
 				if ( geometry.attributes.bakedLight?.count !== normal.count ) {
 
 					geometry.setAttribute( 'bakedLight', new StorageBufferAttribute( normal.count, 4 ) );
@@ -230,20 +230,21 @@ export class VertexLightCamera extends Camera {
 				[ a, b, c ].forEach( ( corner, j ) => object.getVertexPosition( indices[ j ], corner ).applyMatrix4( matrixWorld ) );
 
 				const area = _triangle.getArea();
-				const pixel = 3 * triangles.length;
-				indices.forEach( ( index, j ) => vertices[ _vertexStarts.get( object ) + index ].push( { pixel: pixel + j, area } ) );
+				const firstPixel = 3 * triangles.length;
+				const vertexStart = _vertexStarts.get( object );
+				indices.forEach( ( index, j ) => vertexCorners[ vertexStart + index ].push( { pixel: firstPixel + j, area } ) );
 				triangles.push( [ objectIndex, i ] );
 
 			}
 
 		}
 
-		// the pixel and triangle area of each corner, one list after another, and where each vertex's list starts and ends
+		// pack the lists into one array, and keep where each starts and ends
 		const corners = new Uint32Array( 6 * triangles.length );
 		const cornerAreas = new Float32Array( corners.buffer );
 		const ranges = new Map();
 		let cornerCount = 0;
-		cornerLists.forEach( list => {
+		sharedCorners.forEach( list => {
 
 			ranges.set( list, [ cornerCount, cornerCount + list.length ] );
 			list.forEach( ( { pixel, area } ) => {
@@ -259,7 +260,7 @@ export class VertexLightCamera extends Camera {
 		this._disposeTextures();
 		this._triangles.value = createUint2Texture( Uint32Array.from( triangles.flat() ) );
 		this._triangleCount.value = triangles.length;
-		_kernel.cornerRanges = createUint2Texture( Uint32Array.from( vertices.flatMap( list => ranges.get( list ) ) ) );
+		_kernel.cornerRanges = createUint2Texture( Uint32Array.from( vertexCorners.flatMap( list => ranges.get( list ) ) ) );
 		_kernel.corners = createUint2Texture( corners );
 
 	}

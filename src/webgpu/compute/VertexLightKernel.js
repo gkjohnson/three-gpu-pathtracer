@@ -9,16 +9,18 @@ import { linearTextureLoadUintFn } from '../nodes/utils.wgsl.js';
 
 const createUint2Node = () => texture( new LinearDataTexture( new Uint32Array( 2 ), 2, RGIntegerFormat, UnsignedIntType ) );
 
-// Writes a mesh's vertex light, averaging the pixels of the triangle corners around each vertex
+// Writes the light at each vertex of a mesh, by averaging the triangle corners that touch it
 export class VertexLightKernel extends ComputeKernel {
 
 	constructor() {
 
 		const params = {
 
-			// the mesh's vertices in "cornerRanges", which gives the start and end of each vertex's corners
+			// the mesh's vertices in "cornerRanges"
 			vertexStart: uniform( 0, 'uint' ),
 			vertexCount: uniform( 0, 'uint' ),
+
+			// where each vertex's corners start and end in "corners"
 			cornerRanges: createUint2Node(),
 
 			// the pixel and triangle area of each corner
@@ -57,7 +59,10 @@ export class VertexLightKernel extends ComputeKernel {
 						textureLoad( ${ outputTarget }, texel, 1 ).r,
 						textureLoad( ${ outputTarget }, texel, 2 ).r,
 					);
-					sum += vec4f( light, 1.0 ) * f32( samples ) * bitcast<f32>( corner.g );
+
+					// weigh each corner by its samples and its triangle's area
+					let weight = f32( samples ) * bitcast<f32>( corner.g );
+					sum += weight * vec4f( light, 1.0 );
 
 				}
 
