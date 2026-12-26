@@ -724,6 +724,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				materialKernel.maxTransmissiveBounces = this.maxTransmissiveBounces;
 				materialKernel.maxBounces = this.maxBounces;
 				materialKernel.maxFogBounces = this.maxFogBounces;
+				materialKernel.targetDimensions.copy( targetDimensions );
 				this.dispatch( materialKernel, shadeDispatch );
 
 			}

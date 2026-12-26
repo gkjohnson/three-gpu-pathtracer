@@ -1,4 +1,4 @@
-import { StorageBufferAttribute } from 'three/webgpu';
+import { StorageBufferAttribute, Vector2 } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
@@ -13,11 +13,11 @@ import {
 } from '../../nodes/medium.wgsl.js';
 import { sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../../nodes/sampling.wgsl.js';
 import { dispersionColorWeightFunc } from '../../nodes/material.wgsl.js';
-import { scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
+import { materialMediumStruct, scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
 import { countBounceFn } from '../../nodes/bounceCounts.wgsl.js';
 import { isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
-import { ifFeature } from '../../nodes/features.js';
+import { ifFeature, ifCameraSurface } from '../../nodes/features.js';
 
 // Pure material evaluation: live slots evaluate the vertex staged by LogicKernel, a surface or a scatter event in
 // fog, sample the next direction, and enqueue the next bounce ray plus the NEE shadow ray toward the light
@@ -35,6 +35,7 @@ export class MaterialKernel extends ComputeKernel {
 			maxTransmissiveBounces: uniform( 12, 'uint' ),
 			maxBounces: uniform( 5, 'uint' ),
 			maxFogBounces: uniform( 0, 'uint' ),
+			targetDimensions: uniform( new Vector2() ),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
 			rayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
@@ -46,7 +47,9 @@ export class MaterialKernel extends ComputeKernel {
 		};
 
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
+		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
+		const getCameraSurfaceFn = contextProxyFn( 'bvhData.fns.getCameraSurface' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
 		const getMaterialMediumFn = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
@@ -117,6 +120,7 @@ export class MaterialKernel extends ComputeKernel {
 				maxTransmissiveBounces: u32,
 				maxBounces: u32,
 				maxFogBounces: u32,
+				targetDimensions: vec2u,
 
 				globalId: vec3u
 			) -> void {
@@ -143,7 +147,7 @@ export class MaterialKernel extends ComputeKernel {
 				${ params.slotLists }.slots[ ${ TRACED_LIST }u * listStride + tracedIndex ] = index;
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
-				let input = ${ params.rayDataStorage }[ index ];
+				var input = ${ params.rayDataStorage }[ index ];
 				if ( input.walkPending == 0u ) {
 
 					// evaluate the vertex staged by LogicKernel. Paths still walking a medium have none
@@ -190,20 +194,35 @@ export class MaterialKernel extends ComputeKernel {
 					` } {
 
 						let objectInfo = ${ objectsStorage }[ u32( input.hit.objectIndex ) ];
-
-						var vertexData = ${ sampleTrianglePointFn }( input.hit.barycoord, input.hit.indices, objectInfo.attributesOffset );
-						vertexData.normal = normalize( transpose( objectInfo.inverseMatrixWorld ) * vec4f( vertexData.normal.xyz, 0.0 ) );
-						vertexData.tangent = vec4f( ( objectInfo.matrixWorld * vec4f( vertexData.tangent.xyz, 0.0 ) ).xyz, vertexData.tangent.w );
-						vertexData.position = ( objectInfo.matrixWorld * vec4f( vertexData.position, 1.0 ) ).xyz;
-
 						let view = - input.direction;
 
 						// blur glossy surfaces after low-probability bounces to suppress fireflies,
 						// from the Cycles "filter glossy" approach in integrator/surface_shader.h
 						let blurRoughness = sqrt( clamp( 1.0 - filterGlossy * input.minPdf, 0.0, 1.0 ) ) * 0.5;
 
-						var surface = ${ getSurfaceRecordFn }( objectInfo.materialIndex, objectInfo.color, vertexData, input.hit, view, blurRoughness );
-						let materialMedium = ${ getMaterialMediumFn }( objectInfo.materialIndex );
+						var hitPoint: vec3f;
+						var surface: ${ surfaceRecordStruct };
+						var materialMedium: ${ materialMediumStruct };
+						${ ifCameraSurface/* wgsl */`
+							if ( input.hit.bounce == 0u ) {
+
+								${ getCameraSurfaceFn }( indexUV, vec2f( targetDimensions ), &surface );
+								hitPoint = input.origin;
+								input.hit.normal = surface.faceNormal;
+
+							} else
+						` } {
+
+							var vertexData = ${ sampleTrianglePointFn }( input.hit.barycoord, input.hit.indices, objectInfo.attributesOffset );
+							vertexData.normal = normalize( transpose( objectInfo.inverseMatrixWorld ) * vec4f( vertexData.normal.xyz, 0.0 ) );
+							vertexData.tangent = vec4f( ( objectInfo.matrixWorld * vec4f( vertexData.tangent.xyz, 0.0 ) ).xyz, vertexData.tangent.w );
+							vertexData.position = ( objectInfo.matrixWorld * vec4f( vertexData.position, 1.0 ) ).xyz;
+
+							hitPoint = vertexData.position.xyz;
+							surface = ${ getSurfaceRecordFn }( objectInfo.materialIndex, objectInfo.color, vertexData, input.hit, view, blurRoughness );
+							materialMedium = ${ getMaterialMediumFn }( objectInfo.materialIndex );
+
+						}
 
 						// a matte surface hit by the camera ray renders as a fully transparent, behind the lights its
 						// segment passed, which stay opaque: at this point the result holds only those light hits
@@ -258,7 +277,7 @@ export class MaterialKernel extends ComputeKernel {
 								}
 							` }
 
-							let alphaOrigin = ${ offsetRayOriginFunc }( vertexData.position.xyz, input.direction, input.hit.normal );
+							let alphaOrigin = ${ offsetRayOriginFunc }( hitPoint, input.direction, input.hit.normal );
 							if ( medium.subsurface != 0u ) {
 
 								// inside a medium, SubsurfaceKernel walks on past the surface, from the surface. No fog
@@ -322,7 +341,7 @@ export class MaterialKernel extends ComputeKernel {
 							let evalRec = ${ bsdfEvalPdfFn }( input.hit, surface, view, input.lightDirection );
 							lightEvalColor = evalRec.color;
 							lightEvalPdf = evalRec.pdf;
-							shadowHitPoint = vertexData.position.xyz;
+							shadowHitPoint = hitPoint;
 							shadowHitNormal = input.hit.normal;
 							shadowStack = ${ getShadowMediumStackFn }(
 								medium.stack, objectInfo.materialIndex, input.hit.side, ! materialMedium.volume,
@@ -391,7 +410,7 @@ export class MaterialKernel extends ComputeKernel {
 
 						}
 
-						bounceOrigin = ${ offsetRayOriginFunc }( vertexData.position.xyz, scatterRec.direction, input.hit.normal );
+						bounceOrigin = ${ offsetRayOriginFunc }( hitPoint, scatterRec.direction, input.hit.normal );
 
 					}
 

@@ -1399,7 +1399,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	/**
 	 * Replaces the shading model and recompiles the kernels. The model evaluates every surface the
 	 * paths hit, so a custom one can bake quantities other than the rendered color, as
-	 * `AOMapShadingModel` and `LightmapShadingModel` do.
+	 * `AOMapShadingModel` does.
 	 *
 	 * @param {ShadingModel} shadingModel
 	 */
@@ -1445,6 +1445,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 * the function can read the geometry and materials through `contextProxy` and `contextProxyFn`. Its
 	 * `update( pathTracer )` is called when the scene, camera or size changes. Optionally
 	 * `getRayOriginBounds( box, boundsToWorld )` gives the bounds of where their rays start in camera space.
+	 * An optional `surfaceFn` sets the first surface, as in `LightmapCamera`.
 	 *
 	 * @param {Camera} camera
 	 */
@@ -1503,6 +1504,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		}
 
 		this._bvhData.fns.getCameraRay = this._cameraRayFnHandle.fn;
+		this._bvhData.fns.getCameraSurface = this._cameraRayFnHandle.surfaceFn ?? null;
 		this._cameraRayFnHandle.update( this );
 		this._updateCameraUniforms();
 		this._updateCameraInVolume();

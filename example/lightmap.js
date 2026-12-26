@@ -36,7 +36,7 @@ import {
 	AOMapCamera,
 	AOMapShadingModel,
 	LightmapCamera,
-	LightmapShadingModel,
+	GLTFShadingModel,
 } from 'three-gpu-pathtracer/webgpu';
 import { loadDenoiser } from 'oidn-webgpu';
 
@@ -220,7 +220,7 @@ async function init() {
 		// the throughput of a render, so the display tuned clamps would cut the bounced light
 		'lightmap': {
 			camera: new LightmapCamera( model ),
-			shadingModel: new LightmapShadingModel(),
+			shadingModel: new GLTFShadingModel(),
 			background: sky.texture,
 			environment: sky.texture,
 			environmentIntensity: SKY_INTENSITY,

@@ -214,8 +214,6 @@ export class AOMapShadingModel extends ShadingModel {
 
 }
 
-export class LightmapShadingModel extends GLTFShadingModel {}
-
 export class UVMapCamera extends Camera {
 
 	constructor( root: Object3D );
