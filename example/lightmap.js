@@ -3,11 +3,9 @@ import {
 	Box3,
 	BoxGeometry,
 	CircleGeometry,
-	Color,
 	CylinderGeometry,
 	DoubleSide,
 	Group,
-	HalfFloatType,
 	HemisphereLight,
 	MathUtils,
 	Mesh,
@@ -17,7 +15,6 @@ import {
 	PerspectiveCamera,
 	PlaneGeometry,
 	QuadMesh,
-	RenderTarget,
 	Scene,
 	Sphere,
 	SphereGeometry,
@@ -28,21 +25,12 @@ import {
 import { texture, uv } from 'three/tsl';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { GutterFillGenerator } from 'three/examples/jsm/utils/GutterFillGenerator.js';
-import { SeamStitchGenerator } from 'three/examples/jsm/utils/SeamStitchGenerator.js';
 import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { LoaderElement } from './src/LoaderElement.js';
 import { SkyTexture } from './src/SkyTexture.js';
 import { UVUnwrapper } from './src/libs/UVUnwrapper.js';
 import { LightmapStandardMaterial } from './src/materials/LightmapStandardMaterial.js';
-import {
-	WebGPUPathTracer,
-	OIDNDenoiser,
-	AOMapCamera,
-	AOMapShadingModel,
-	LightmapCamera,
-	GLTFShadingModel,
-} from 'three-gpu-pathtracer/webgpu';
+import { AOMapBaker, LightmapBaker, OIDNDenoiser } from 'three-gpu-pathtracer/webgpu';
 import { loadDenoiser } from 'oidn-webgpu';
 
 const KITCHEN_URL = 'https://raw.githubusercontent.com/gkjohnson/3d-demo-data/main/models/kitchen-room/kitchen-room.glb';
@@ -105,14 +93,20 @@ const params = {
 	aoFalloff: true,
 	aoIntensity: 1,
 	resolution: MAP_SIZE,
+	maxSamples: MAX_SAMPLES,
+	maxBounces: 12,
 	denoise: true,
-	regenerate: () => pathTracer.reset(),
+	regenerate: () => baker.reset(),
 };
 
-let renderer, pathTracer, camera, scene, loader;
-let gutterFill, seamStitch, stitchedMap, finishedMap, mapNode, textureQuad;
-let filledColor, filledAlbedo, filledNormal;
-let mapMaterial, bakeScene, bakeModes, mapSettings;
+// TODO: try a port of three.js' LightMapDenoiser ( mrdoob/three.js#35302 ) through "setDenoiser"
+const denoisers = {
+	'lightmap': new OIDNDenoiser( { loadDenoiser, auxWeightsUrl: WEIGHTS_AUX_URL } ),
+	'ao map': new OIDNDenoiser( { loadDenoiser, colorWeightsUrl: WEIGHTS_COLOR_URL, useAuxiliaryBuffers: false } ),
+};
+
+let renderer, baker, camera, scene, loader;
+let mapNode, textureQuad, mapMaterial, bakeModel, bakeScene, mapSettings;
 
 const pbrMeshes = [];
 const roomLights = [];
@@ -122,9 +116,6 @@ const sky = new SkyTexture();
 
 // lights the view for the ao map to darken
 const ambientLight = new HemisphereLight( 0xffffff, 0x888888, 3 );
-
-// the map as it bakes, faded in over the low res preview
-const bakeTarget = new RenderTarget( 1, 1, { type: HalfFloatType, depthBuffer: false } );
 
 init();
 
@@ -178,8 +169,10 @@ async function init() {
 	scene.environmentIntensity = environmentIntensity;
 	scene.add( pbrModel, ambientLight );
 
-	// the bake scene, its background set by the map being baked
+	bakeModel = model;
 	bakeScene = new Scene();
+	bakeScene.background = sky.texture;
+	bakeScene.environment = sky.texture;
 	bakeScene.environmentIntensity = environmentIntensity;
 	bakeScene.add( model );
 
@@ -195,89 +188,6 @@ async function init() {
 		light.userData.intensity = light.material.emissiveIntensity;
 
 	}
-
-	pathTracer = new WebGPUPathTracer( renderer );
-	pathTracer.synchronizeRenderSize = false;
-	pathTracer.renderToCanvas = false;
-	pathTracer.maxSamples = MAX_SAMPLES;
-	pathTracer.minSamples = 0;
-	pathTracer.fadeDuration = 0;
-
-	pathTracer.addEventListener( 'progress', ( { stage, progress, samples } ) => {
-
-		loader.setStage( stage, progress, samples );
-
-	} );
-
-	// the gutter fill and seam stitch read the charts' coverage from the map's alpha
-	gutterFill = new GutterFillGenerator( renderer );
-	seamStitch = new SeamStitchGenerator( renderer );
-	seamStitch.setGeometry( model );
-
-	// what each map bakes with. The gutters get filled before the denoise so chart edges don't blur into empty texels
-	// TODO: try a port of three.js' LightMapDenoiser ( mrdoob/three.js#35302 ) through "setDenoiser"
-	bakeModes = {
-
-		// the texel's white lambertian gathers the light arriving there, its irradiance. Paths carry PI times
-		// the throughput of a render, so the display tuned clamps would cut the bounced light
-		'lightmap': {
-			camera: new LightmapCamera( model ),
-			shadingModel: new GLTFShadingModel(),
-			background: sky.texture,
-			environment: sky.texture,
-			clamp: 0,
-			denoiser: new OIDNDenoiser( {
-				loadDenoiser,
-				auxWeightsUrl: WEIGHTS_AUX_URL,
-				onBeforeDenoise: ( color, albedo, normal ) => {
-
-					filledColor = gutterFill.generate( color, filledColor );
-					filledAlbedo = gutterFill.generate( albedo, filledAlbedo );
-					filledNormal = gutterFill.generate( normal, filledNormal );
-					return {
-						color: filledColor.texture,
-						albedo: filledAlbedo.texture,
-						normal: filledNormal.texture,
-					};
-
-				},
-			} ),
-		},
-
-		// a ray that escapes reads white. The rays leave the texel, so the albedo and normal guides would show the occluders
-		'ao map': {
-			camera: new AOMapCamera( model ),
-			shadingModel: new AOMapShadingModel( { radius: params.aoRadius, falloff: params.aoFalloff } ),
-			background: new Color( 0xffffff ),
-			environment: null,
-			clamp: pathTracer.clampDirect,
-			denoiser: new OIDNDenoiser( {
-				loadDenoiser,
-				colorWeightsUrl: WEIGHTS_COLOR_URL,
-				useAuxiliaryBuffers: false,
-				onBeforeDenoise: color => {
-
-					filledColor = gutterFill.generate( color, filledColor );
-					return { color: filledColor.texture };
-
-				},
-			} ),
-		},
-
-	};
-
-	// shows the stitched map once the bake, and its denoise if it's on, finish
-	pathTracer.addEventListener( 'complete', () => {
-
-		pathTracer.renderTo( bakeTarget );
-		const map = params.denoise ? bakeModes[ params.map ].denoiser.texture : bakeTarget.texture;
-		stitchedMap = seamStitch.generate( map, stitchedMap );
-		finishedMap = gutterFill.generate( stitchedMap.texture, finishedMap );
-		setMap( finishedMap.texture );
-
-	} );
-
-	pathTracer.setSize( params.resolution, params.resolution );
 
 	camera = new PerspectiveCamera( 50, 1, 0.01, 100 );
 	camera.position.set( center.x + radius * 0.9, center.y + radius * 0.6, center.z + radius * 2.6 );
@@ -307,15 +217,10 @@ async function init() {
 	} ).onChange( updateViewMaterials );
 
 	const bakeFolder = gui.addFolder( 'Bake' );
-	bakeFolder.add( params, 'resolution', [ 128, 256, 512, 1024, 2048, 4096 ] ).onChange( size => pathTracer.setSize( size, size ) );
-	bakeFolder.add( pathTracer, 'maxSamples', 1, 100, 1 );
-	const maxBounces = bakeFolder.add( pathTracer, 'maxBounces', 1, 20, 1 );
-	bakeFolder.add( params, 'denoise' ).onChange( () => {
-
-		updateDenoiser();
-		pathTracer.reset();
-
-	} );
+	bakeFolder.add( params, 'resolution', [ 128, 256, 512, 1024, 2048, 4096 ] ).onChange( size => baker.setSize( size, size ) );
+	bakeFolder.add( params, 'maxSamples', 1, 100, 1 ).onChange( v => baker.maxSamples = v );
+	const maxBounces = bakeFolder.add( params, 'maxBounces', 1, 20, 1 ).onChange( v => baker.maxBounces = v );
+	bakeFolder.add( params, 'denoise' ).onChange( updateDenoiser );
 	bakeFolder.add( params, 'regenerate' );
 
 	const lightingFolder = gui.addFolder( 'Lighting' );
@@ -422,15 +327,22 @@ function onMapChange() {
 
 	}
 
-	const mode = bakeModes[ params.map ];
-	bakeScene.background = mode.background;
-	bakeScene.environment = mode.environment;
-	pathTracer.clampDirect = mode.clamp;
-	pathTracer.clampIndirect = mode.clamp;
-	pathTracer.setShadingModel( mode.shadingModel );
+	baker?.dispose();
+	baker = params.map === 'lightmap' ? new LightmapBaker( renderer ) : new AOMapBaker( renderer );
+	baker.setSize( params.resolution, params.resolution );
+	baker.maxSamples = params.maxSamples;
+	baker.maxBounces = params.maxBounces;
+	baker.addEventListener( 'progress', ( { stage, progress, samples } ) => {
+
+		loader.setStage( stage, progress, samples );
+
+	} );
+
+	setMap( baker.texture );
 	updateDenoiser();
+	updateAO();
 	updateRoomLights();
-	pathTracer.setScene( bakeScene, mode.camera );
+	baker.setScene( bakeScene, bakeModel );
 
 	updateViewMaterials();
 
@@ -440,16 +352,18 @@ function onMapChange() {
 
 function updateDenoiser() {
 
-	pathTracer.setDenoiser( params.denoise ? bakeModes[ params.map ].denoiser : null );
+	baker.setDenoiser( params.denoise ? denoisers[ params.map ] : null );
 
 }
 
 function updateAO() {
 
-	const { shadingModel } = bakeModes[ 'ao map' ];
-	shadingModel.radius.value = params.aoRadius;
-	shadingModel.falloff.value = params.aoFalloff ? 1 : 0;
-	pathTracer.reset();
+	if ( params.map === 'ao map' ) {
+
+		baker.radius = params.aoRadius;
+		baker.falloff = params.aoFalloff;
+
+	}
 
 }
 
@@ -511,7 +425,7 @@ function onSunElevationChange() {
 	updateSky();
 	if ( params.map === 'lightmap' ) {
 
-		pathTracer.updateEnvironment();
+		baker.updateEnvironment();
 
 	}
 
@@ -530,7 +444,7 @@ function updateRoomLights() {
 
 	}
 
-	pathTracer.updateMaterials();
+	baker.updateMaterials();
 
 }
 
@@ -577,7 +491,6 @@ function createLightPanel( color, intensity, width, height ) {
 
 function setMap( map ) {
 
-	map.channel = 1;
 	mapMaterial.map = map;
 	for ( const { lightmapMaterial, aoMaterial } of pbrMeshes ) {
 
@@ -609,15 +522,7 @@ function animate() {
 
 	requestAnimationFrame( animate );
 
-	pathTracer.renderSample();
-
-	// shows the map as it bakes, until the finished map replaces it
-	if ( ! pathTracer.complete ) {
-
-		pathTracer.renderTo( bakeTarget );
-		setMap( bakeTarget.texture );
-
-	}
+	baker.renderSample();
 
 	if ( params.view === 'texture' ) {
 

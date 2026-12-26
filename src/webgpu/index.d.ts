@@ -125,22 +125,11 @@ export class FSRUpscaler {
 export interface OIDNDenoiserOptions {
 
 	loadDenoiser: Function;
-	auxWeightsUrl: string;
+	auxWeightsUrl?: string;
 	colorWeightsUrl?: string;
 	useAuxiliaryBuffers?: boolean;
-	onBeforeDenoise?: OIDNBeforeDenoiseCallback | null;
 
 }
-
-export interface OIDNDenoiseImages {
-
-	color?: Texture;
-	albedo?: Texture | null;
-	normal?: Texture | null;
-
-}
-
-export type OIDNBeforeDenoiseCallback = ( color: Texture, albedo: Texture | null, normal: Texture | null ) => OIDNDenoiseImages;
 
 export interface OIDNDenoiserEventMap {
 
@@ -157,7 +146,6 @@ export class OIDNDenoiser extends EventDispatcher<OIDNDenoiserEventMap> {
 	auxWeightsUrl: string;
 	colorWeightsUrl: string | undefined;
 	useAuxiliaryBuffers: boolean;
-	onBeforeDenoise: OIDNBeforeDenoiseCallback | null;
 
 	readonly texture: ExternalTexture | null;
 	readonly complete: boolean;
@@ -171,64 +159,25 @@ export class OIDNDenoiser extends EventDispatcher<OIDNDenoiserEventMap> {
 
 }
 
-// shading model
-
-export class ShadingModel {
-
-	structs: object;
-	storage: object;
-	fns: object;
-	textures: Array<Texture>;
-
-	init( renderer: WebGPURenderer ): void;
-	updateFunctions(): void;
-	getTextureDescriptor( material: object, key: string ): number;
-	getField( material: object, key: string, def: any ): any;
-	writeTextureMatrixToArray( material: object, textureKey: string, array: Float32Array, offset: number ): number;
-	writeMaterialsBuffer( materials: Array<object> ): { materialData: Int32Array };
-	dispose(): void;
-
-}
-
-export class GLTFShadingModel extends ShadingModel {
-
-	constructor( options?: object );
-
-}
-
 // baking
 
-export interface AOMapShadingModelOptions {
+declare class MapBaker extends WebGPUPathTracer {
 
-	radius?: number;
-	falloff?: boolean;
-
-}
-
-export class AOMapShadingModel extends ShadingModel {
-
-	constructor( options?: AOMapShadingModelOptions );
-
-	radius: { value: number };
-	falloff: { value: number };
-
-}
-
-export class UVMapCamera extends Camera {
-
-	constructor( root: Object3D );
-
-	root: Object3D;
 	channel: number;
-	readonly surfaceTexture: { readonly positionTexture: Texture, readonly normalTexture: Texture };
+	readonly texture: Texture;
 
-	dispose(): void;
+	setScene( scene: Scene, root: Object3D ): Promise<void>;
 
 }
 
-export class AOMapCamera extends UVMapCamera {}
+export class LightmapBaker extends MapBaker {}
 
-export class LightmapCamera extends UVMapCamera {}
+export class AOMapBaker extends MapBaker {
+
+	radius: number;
+	falloff: boolean;
+
+}
 
 export class VertexLightBakeCamera extends Camera {
 
@@ -323,7 +272,6 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	readonly textureAtlas: AtlasTexture;
 
 	getSampleCountsAsync(): Promise<SampleCounts>;
-	setShadingModel( shadingModel: ShadingModel ): void;
 	setMultipleImportanceSampling( value: boolean ): void;
 	setDenoiser( denoiser: OIDNDenoiser | null ): void;
 	setUpscaler( upscaler: FSRUpscaler | null ): void;

@@ -1388,11 +1388,10 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
-	 * Replaces the shading model and recompiles the kernels. The model evaluates every surface the
-	 * paths hit, so a custom one can bake quantities other than the rendered color, as
-	 * `AOMapShadingModel` does.
+	 * Replaces the shading model and recompiles the kernels.
 	 *
 	 * @param {ShadingModel} shadingModel
+	 * @private
 	 */
 	setShadingModel( shadingModel ) {
 
