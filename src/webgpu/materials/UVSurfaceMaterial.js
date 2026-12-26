@@ -93,12 +93,20 @@ export class UVSurfaceMaterial extends NodeMaterial {
 			}
 		`;
 
+		const getTexelRadius = wgslTagFn/* wgsl */`
+			fn getTexelRadius( position: vec3f ) -> f32 {
+
+				return 0.5 * ( length( dpdx( position ) ) + length( dpdy( position ) ) );
+
+			}
+		`;
+
 		const surface = getSurface(
 			positionLocal, modelWorldMatrix, varying( getTangentPlane( positionLocal, normalLocal ) ), normalWorldGeometry, normalWorld,
 			faceDirection, materialReference( 'surfaceSide', 'float' ), materialReference( 'isFlat', 'float' ),
 		).toVar();
 		this.fragmentNode = mrt( {
-			position: vec4( positionWorld.add( surface.element( 0 ) ), 1 ),
+			position: vec4( positionWorld.add( surface.element( 0 ) ), getTexelRadius( positionWorld ) ),
 			normal: vec4( packNormalToOctahedral( surface.element( 1 ) ), packNormalToOctahedral( surface.element( 2 ) ) ),
 		} );
 		this._shift = shift;

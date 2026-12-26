@@ -372,6 +372,9 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 		const { storage, fns } = this;
 
+		// three-mesh-bvh's raycast, before it's replaced below. It ignores materials, so it hits hidden sides
+		fns.raycastBothSides = fns.raycastFirstHit.proxyNode;
+
 		// the shading model decides how a material's surfaces are hit and its volume traversed
 		// TODO: pass these a ray context, such as whether it's a camera path or a shadow ray (#1128)
 		const getHitOpacity = contextProxyFn( 'shadingModel.fns.getHitOpacity' );

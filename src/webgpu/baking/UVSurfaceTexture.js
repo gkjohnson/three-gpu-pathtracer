@@ -6,6 +6,7 @@ import {
 	Mesh,
 	NearestFilter,
 	OrthographicCamera,
+	QuadMesh,
 	RendererUtils,
 	RenderTarget,
 	Scene,
@@ -15,6 +16,7 @@ import {
 import { uniform } from 'three/tsl';
 import { MaterialInstance } from '../materials/MaterialInstance.js';
 import { UVSurfaceMaterial } from '../materials/UVSurfaceMaterial.js';
+import { UVUncoverMaterial } from '../materials/UVUncoverMaterial.js';
 
 // how many times the meshes are shifted between the center and the edge of a texel
 const SHIFT_STEPS = 2;
@@ -27,8 +29,10 @@ let _rendererState;
 /**
  * Stores the position and normals of the surface at each texel of a uv atlas, by drawing the meshes at their "uv1".
  *
- * - Position texture: the world position. Alpha is 1 where there's a surface.
+ * - Position texture: the world position. Alpha is the radius of the texel in world space, or 0 where there's no surface.
  * - Normal texture: the face normal in rg and the shading normal in ba, octahedral encoded.
+ *
+ * Points inside other objects are moved out by `UVUncoverMaterial`.
  *
  * Instanced and batched meshes aren't supported.
  */
@@ -64,12 +68,12 @@ export class UVSurfaceTexture {
 	 *
 	 * @param {WebGPURenderer} renderer
 	 * @param {Object3D} root - A mesh or hierarchy whose meshes share one "uv1" atlas.
-	 * @param {number} width
-	 * @param {number} height
+	 * @param {Object} context - The path tracer's kernel context.
+	 * @param {Vector2} resolution - The size of the atlas in texels.
 	 */
-	update( renderer, root, width, height ) {
+	update( renderer, root, context, resolution ) {
 
-		this.renderTarget.setSize( width, height );
+		this.renderTarget.setSize( resolution.x, resolution.y );
 		this._clearScene();
 
 		root.updateWorldMatrix( true, true );
@@ -100,10 +104,13 @@ export class UVSurfaceTexture {
 
 		} );
 
+		// holds the points until they're moved out of other objects
+		const tempTarget = this.renderTarget.clone();
+
 		_rendererState = RendererUtils.resetRendererState( renderer, _rendererState );
 		renderer.autoClear = false;
 		renderer.setClearColor( 0, 0 );
-		renderer.setRenderTarget( this.renderTarget );
+		renderer.setRenderTarget( tempTarget );
 		renderer.clear();
 
 		// Draw the meshes shifted by parts of a texel so thin triangles aren't missed. The unshifted draw is last so it wins.
@@ -116,7 +123,7 @@ export class UVSurfaceTexture {
 					if ( Math.max( Math.abs( x ), Math.abs( y ) ) === ring ) {
 
 						// up to half a texel, in clip space
-						this._shift.value.set( x / ( SHIFT_STEPS * width ), y / ( SHIFT_STEPS * height ) );
+						this._shift.value.set( x, y ).divide( resolution ).divideScalar( SHIFT_STEPS );
 						renderer.render( this._scene, this._camera );
 
 					}
@@ -126,6 +133,13 @@ export class UVSurfaceTexture {
 			}
 
 		}
+
+		// move points out of other objects
+		const quad = new QuadMesh( new UVUncoverMaterial( ...tempTarget.textures, context ) );
+		renderer.setRenderTarget( this.renderTarget );
+		quad.render( renderer );
+		quad.material.dispose();
+		tempTarget.dispose();
 
 		RendererUtils.restoreRendererState( renderer, _rendererState );
 
