@@ -1,10 +1,14 @@
 import {
 	ACESFilmicToneMapping,
 	Box3,
+	BoxGeometry,
+	CircleGeometry,
 	Color,
+	CylinderGeometry,
 	DoubleSide,
-	EquirectangularReflectionMapping,
+	Group,
 	HalfFloatType,
+	HemisphereLight,
 	MathUtils,
 	Mesh,
 	MeshBasicMaterial,
@@ -16,13 +20,13 @@ import {
 	RenderTarget,
 	Scene,
 	Sphere,
+	SphereGeometry,
 	Texture,
 	Vector3,
 	WebGPURenderer,
 } from 'three/webgpu';
 import { texture, uv } from 'three/tsl';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GutterFillGenerator } from 'three/examples/jsm/utils/GutterFillGenerator.js';
 import { SeamStitchGenerator } from 'three/examples/jsm/utils/SeamStitchGenerator.js';
@@ -30,6 +34,7 @@ import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { LoaderElement } from './src/LoaderElement.js';
 import { SkyTexture } from './src/SkyTexture.js';
 import { UVUnwrapper } from './src/libs/UVUnwrapper.js';
+import { LightmapStandardMaterial } from './src/materials/LightmapStandardMaterial.js';
 import {
 	WebGPUPathTracer,
 	OIDNDenoiser,
@@ -40,11 +45,38 @@ import {
 } from 'three-gpu-pathtracer/webgpu';
 import { loadDenoiser } from 'oidn-webgpu';
 
-const MODEL_URL = 'https://raw.githubusercontent.com/gkjohnson/3d-demo-data/main/models/kitchen-room/kitchen-room.glb';
-const VIEW_ENV_URL = 'https://raw.githubusercontent.com/gkjohnson/3d-demo-data/master/hdri/chinese_garden_1k.hdr';
+const KITCHEN_URL = 'https://raw.githubusercontent.com/gkjohnson/3d-demo-data/main/models/kitchen-room/kitchen-room.glb';
+const HELMET_URL = 'https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/master/2.0/FlightHelmet/glTF/FlightHelmet.gltf';
 const WEIGHTS_AUX_URL = new URL( './src/denoise/rt_hdr_alb_nrm.tza', import.meta.url ).toString();
 const WEIGHTS_COLOR_URL = new URL( './src/denoise/rt_hdr.tza', import.meta.url ).toString();
-const CREDITS = 'Kitchen model by "leha_pu" on Sketchfab, CC-BY-4.0';
+
+const MODELS = {
+	'Kitchen': {
+		load: loadKitchen,
+
+		// the sky only lights the room through a window
+		environmentIntensity: 5,
+		sunElevation: 0,
+		useInputUVs: true,
+		credits: 'Kitchen model by "leha_pu" on Sketchfab, CC-BY-4.0',
+	},
+	'Flight Helmet': {
+		load: loadHelmet,
+		environmentIntensity: 0.35,
+		sunElevation: 40,
+		reflectSky: true,
+		useInputUVs: true,
+		credits: 'glTF Sample Model.',
+	},
+	'Shapes': {
+		load: createShapes,
+		environmentIntensity: 0.35,
+		sunElevation: 40,
+		useInputUVs: false,
+		credits: '',
+	},
+};
+
 const DESCRIPTIONS = {
 	'lightmap': 'Irradiance baked into a uv atlas and applied as a lightmap.',
 	'ao map': 'Ambient occlusion baked into a uv atlas and applied as an ao map.',
@@ -56,17 +88,18 @@ const MAX_SAMPLES = 16;
 // occluders further than this, in world units, don't count toward the ao
 const AO_RADIUS = 0.5;
 
-// the sky's brightness in the lightmap
-const SKY_INTENSITY = 5;
-
 // the angular radius of the sky's sun disc in degrees
 const SUN_DISC_RADIUS = 0.53;
 
+const modelName = new URLSearchParams( window.location.search ).get( 'model' ) ?? 'Kitchen';
+const { load, environmentIntensity, sunElevation, reflectSky, useInputUVs, credits } = MODELS[ modelName ];
+
 const params = {
+	model: modelName,
 	map: 'lightmap',
 	view: 'pbr',
-	// TODO: start in daylight once a radiance cache makes the sunlit bake converge faster
-	sunElevation: 0,
+	// TODO: start the kitchen in daylight once a radiance cache makes the sunlit bake converge faster
+	sunElevation: sunElevation,
 	ceilingLight: true,
 	cabinetLights: true,
 	resolution: MAP_SIZE,
@@ -74,18 +107,21 @@ const params = {
 };
 
 let renderer, pathTracer, camera, scene, loader;
-let model, gutterFill, seamStitch, stitchedMap, finishedMap, mapNode, textureQuad;
+let gutterFill, seamStitch, stitchedMap, finishedMap, mapNode, textureQuad;
 let filledColor, filledAlbedo, filledNormal;
-let pbrModel, pbrMeshes, mapMaterial, viewEnvironment;
-let bakeScene, bakeModes;
+let mapMaterial, bakeScene, bakeModes;
 
-// the sky lighting the kitchen, for the sun's elevation
+const pbrMeshes = [];
+const roomLights = [];
+
+// the sky lighting the model, for the sun's elevation
 const sky = new SkyTexture();
+
+// lights the view for the ao map to darken
+const ambientLight = new HemisphereLight( 0xffffff, 0x888888, 3 );
 
 // the map as it bakes, faded in over the low res preview
 const bakeTarget = new RenderTarget( 1, 1, { type: HalfFloatType, depthBuffer: false } );
-
-const roomLights = [];
 
 init();
 
@@ -103,94 +139,59 @@ async function init() {
 	await renderer.init();
 	document.body.appendChild( renderer.domElement );
 
-	// the kitchen, lit by the sky for the sun's elevation
-	sky.skyNode.sunPosition.value.copy( getSunDirection( params.sunElevation ) );
-	sky.update( renderer );
-	const [ gltf ] = await Promise.all( [
-		new GLTFLoader().loadAsync( MODEL_URL ),
-		new HDRLoader().loadAsync( VIEW_ENV_URL ).then( texture => {
+	updateSky();
 
-			texture.mapping = EquirectangularReflectionMapping;
-			viewEnvironment = texture;
-
-		} ),
-	] );
-
-	// the kitchen in its room
-	model = gltf.scene;
+	const { model, bounds } = await load();
+	const { center, radius } = bounds.getBoundingSphere( new Sphere() );
 	model.updateMatrixWorld( true );
 
-	const bounds = new Box3().setFromObject( model );
-	const { center, radius } = bounds.getBoundingSphere( new Sphere() );
-
-	// bake every surface double sided so rays can't pass through the back of one, except the room's walls and window
-	// frame, which stay one sided so the views see in
-	model.traverse( c => {
-
-		if ( c.isMesh && c.name !== 'Room' && c.name !== 'WindowFrame' ) {
-
-			c.material.side = DoubleSide;
-
-		}
-
-	} );
-
-	// each light is named by the param that turns it on
-	const ceilingLight = createCeilingLight( bounds );
-	ceilingLight.userData.toggle = 'ceilingLight';
-	const cabinetLights = createCabinetLights( bounds );
-	cabinetLights.forEach( light => light.userData.toggle = 'cabinetLights' );
-	roomLights.push( ceilingLight, ...cabinetLights );
-
-	// unwrap the meshes into one atlas, packing their own uv charts
+	// unwrap the meshes into one atlas
 	const unwrapper = new UVUnwrapper();
 	unwrapper.resolution = MAP_SIZE;
-	unwrapper.useInputUVs = true;
+	unwrapper.useInputUVs = useInputUVs;
 	await unwrapper.generate( model );
 
 	// the view: a copy of the model with its own materials, lit by the lightmap, using the ao map, or shaded by the
 	// map alone
 	mapMaterial = new MeshBasicMaterial();
-	pbrModel = model.clone();
-	pbrMeshes = [];
+	const pbrModel = model.clone();
 	pbrModel.traverse( c => {
 
 		if ( c.isMesh ) {
 
 			pbrMeshes.push( {
 				mesh: c,
-				lightmapMaterial: c.material.clone(),
+				lightmapMaterial: new LightmapStandardMaterial().copy( c.material ),
 				aoMaterial: c.material.clone(),
-				originalMaterial: c.material.clone(),
+				originalMaterial: c.material,
 			} );
 
 		}
 
 	} );
 
+	// TODO: reflections need a probe captured inside the kitchen, and specular occlusion
 	scene = new Scene();
-	// the views have no environment, since the walls hide the sky and the lightmap holds all of the room's light
-	// TODO: reflections need a probe captured inside the room, and specular occlusion
-	scene.add( pbrModel );
+	scene.environmentIntensity = environmentIntensity;
+	scene.add( pbrModel, ambientLight );
 
-	// unlit copies of the room's light panels in the views, which get their light from the lightmap
+	// the bake scene, its background set by the map being baked
+	bakeScene = new Scene();
+	bakeScene.environmentIntensity = environmentIntensity;
+	bakeScene.add( model );
+
+	// the emissive light panels only light the bake, and the view has unlit copies
 	for ( const light of roomLights ) {
 
 		const panel = new Mesh( light.geometry, new MeshBasicMaterial( { color: light.material.emissive } ) );
 		panel.position.copy( light.position );
 		panel.rotation.copy( light.rotation );
 		scene.add( panel );
+		bakeScene.add( light );
 		light.userData.panel = panel;
 		light.userData.intensity = light.material.emissiveIntensity;
 
 	}
-
-	// the bake scene, its background set by the map being baked
-	bakeScene = new Scene();
-	bakeScene.add( model );
-
-	// the room's emissive light panels only light the bake
-	roomLights.forEach( light => bakeScene.add( light ) );
 
 	pathTracer = new WebGPUPathTracer( renderer );
 	pathTracer.synchronizeRenderSize = false;
@@ -210,9 +211,7 @@ async function init() {
 	seamStitch = new SeamStitchGenerator( renderer );
 	seamStitch.setGeometry( model );
 
-	// what each map bakes with: a camera that lands each ray on a texel of the atlas, the shading model at the
-	// texel, the scene's background, the clamps and a denoiser. The finished map, and the lightmap's albedo and
-	// normal guides, get their gutters filled before the denoise so chart edges don't blur into empty texels
+	// what each map bakes with. The gutters get filled before the denoise so chart edges don't blur into empty texels
 	// TODO: try a port of three.js' LightMapDenoiser ( mrdoob/three.js#35302 ) through "setDenoiser"
 	bakeModes = {
 
@@ -223,7 +222,6 @@ async function init() {
 			shadingModel: new GLTFShadingModel(),
 			background: sky.texture,
 			environment: sky.texture,
-			environmentIntensity: SKY_INTENSITY,
 			clamp: 0,
 			denoiser: new OIDNDenoiser( {
 				loadDenoiser,
@@ -243,14 +241,12 @@ async function init() {
 			} ),
 		},
 
-		// a ray that escapes reads the white sky. The rays leave the texel, so the albedo and normal guides
-		// would show the occluders
+		// a ray that escapes reads white. The rays leave the texel, so the albedo and normal guides would show the occluders
 		'ao map': {
 			camera: new AOMapCamera( model ),
 			shadingModel: new AOMapShadingModel( { radius: AO_RADIUS } ),
 			background: new Color( 0xffffff ),
 			environment: null,
-			environmentIntensity: 1,
 			clamp: pathTracer.clampDirect,
 			denoiser: new OIDNDenoiser( {
 				loadDenoiser,
@@ -281,7 +277,6 @@ async function init() {
 	updateRoomLights();
 	onMapChange();
 
-	// camera, centered on the mask
 	camera = new PerspectiveCamera( 50, 1, 0.01, 100 );
 	camera.position.set( center.x + radius * 0.9, center.y + radius * 0.6, center.z + radius * 2.6 );
 
@@ -294,8 +289,14 @@ async function init() {
 	textureQuad = new QuadMesh( new MeshBasicNodeMaterial( { colorNode: mapNode } ) );
 
 	const gui = new GUI();
-	const viewFolder = gui.addFolder( 'View' );
-	viewFolder.add( params, 'view', {
+	gui.add( params, 'model', Object.keys( MODELS ) ).onChange( model => {
+
+		// reload the page with the model
+		window.location.search = new URLSearchParams( { model } );
+
+	} );
+
+	gui.add( params, 'view', {
 		'With Map': 'pbr',
 		'Original': 'original',
 		'Map Only': 'map',
@@ -311,16 +312,83 @@ async function init() {
 
 	const lightingFolder = gui.addFolder( 'Lighting' );
 	lightingFolder.add( params, 'sunElevation', 0, 90 ).onChange( onSunElevationChange );
-	lightingFolder.add( params, 'ceilingLight' ).onChange( updateRoomLights );
-	lightingFolder.add( params, 'cabinetLights' ).onChange( updateRoomLights );
+	if ( roomLights.length > 0 ) {
+
+		lightingFolder.add( params, 'ceilingLight' ).onChange( updateRoomLights );
+		lightingFolder.add( params, 'cabinetLights' ).onChange( updateRoomLights );
+
+	}
 
 	loader.setPercentage( 1 );
-	loader.setCredits( CREDITS );
+	loader.setCredits( credits );
 
 	window.addEventListener( 'resize', onResize );
 
 	onResize();
 	animate();
+
+}
+
+async function loadKitchen() {
+
+	const { scene: model } = await new GLTFLoader().loadAsync( KITCHEN_URL );
+	const bounds = new Box3().setFromObject( model );
+
+	// bake every surface double sided so rays can't pass through the back of one, except the room's walls and window
+	// frame, which stay one sided so the views see in
+	model.traverse( c => {
+
+		if ( c.isMesh && c.name !== 'Room' && c.name !== 'WindowFrame' ) {
+
+			c.material.side = DoubleSide;
+
+		}
+
+	} );
+
+	// each light is named by the param that turns it on
+	const ceilingLight = createCeilingLight( bounds );
+	ceilingLight.userData.toggle = 'ceilingLight';
+	const cabinetLights = createCabinetLights( bounds );
+	cabinetLights.forEach( light => light.userData.toggle = 'cabinetLights' );
+	roomLights.push( ceilingLight, ...cabinetLights );
+	return { model, bounds };
+
+}
+
+async function loadHelmet() {
+
+	const { scene: model } = await new GLTFLoader().loadAsync( HELMET_URL );
+	const bounds = new Box3().setFromObject( model );
+	const center = bounds.getCenter( new Vector3() );
+
+	const floor = new Mesh( new CircleGeometry( 0.75, 100 ), new MeshStandardMaterial( { color: 0x999999, roughness: 0.8 } ) );
+	floor.rotation.x = - Math.PI / 2;
+	floor.position.set( center.x, bounds.min.y, center.z );
+	model.add( floor );
+	return { model, bounds };
+
+}
+
+// shapes that sit exactly on a floor, and a smooth sphere of few triangles
+function createShapes() {
+
+	const model = new Group();
+	const add = ( geometry, x, y, z, angle = 0 ) => {
+
+		const mesh = new Mesh( geometry, new MeshStandardMaterial( { color: 0xb0b0b0, roughness: 1 } ) );
+		mesh.position.set( x, y, z );
+		mesh.rotation.y = angle;
+		model.add( mesh );
+
+	};
+
+	add( new PlaneGeometry( 7, 5 ).rotateX( - Math.PI / 2 ), 0, 0, 0 );
+	add( new BoxGeometry( 1, 1, 1 ), - 2.2, 0.5, 0, 0.35 );
+	add( new CylinderGeometry( 0.5, 0.5, 1, 48 ), - 0.6, 0.5, 0.5 );
+	add( new BoxGeometry( 1.6, 1, 0.04 ), 0.8, 0.5, - 0.6, - 0.2 );
+	add( new SphereGeometry( 0.7, 10, 6 ), 2.4, 0.7, 0.5 );
+	return { model, bounds: new Box3().setFromObject( model ) };
 
 }
 
@@ -330,7 +398,6 @@ function onMapChange() {
 	const mode = bakeModes[ params.map ];
 	bakeScene.background = mode.background;
 	bakeScene.environment = mode.environment;
-	bakeScene.environmentIntensity = mode.environmentIntensity;
 	pathTracer.clampDirect = mode.clamp;
 	pathTracer.clampIndirect = mode.clamp;
 	pathTracer.setShadingModel( mode.shadingModel );
@@ -365,9 +432,10 @@ function updateViewMaterials() {
 
 	}
 
-	// the lightmap holds all of the room's light, while the ao map and the original materials are lit by an hdr,
-	// the ao map darkening it
-	scene.environment = params.view === 'original' || params.map === 'ao map' ? viewEnvironment : null;
+	// the lightmap's original view is lit by the sky it bakes
+	const isLightmap = params.map === 'lightmap';
+	ambientLight.visible = ! isLightmap;
+	scene.environment = isLightmap && ( params.view === 'original' || reflectSky ) ? sky.texture : null;
 
 }
 
@@ -385,11 +453,18 @@ function getSunDirection( degrees ) {
 
 }
 
-// renders the sky for the sun's elevation, baked into the lightmap
-function onSunElevationChange() {
+// renders the sky for the sun's elevation, baked into the lightmap and reflected by the views
+function updateSky() {
 
 	sky.skyNode.sunPosition.value.copy( getSunDirection( params.sunElevation ) );
 	sky.update( renderer );
+	sky.texture.needsPMREMUpdate = true;
+
+}
+
+function onSunElevationChange() {
+
+	updateSky();
 	if ( params.map === 'lightmap' ) {
 
 		pathTracer.updateEnvironment();
