@@ -7,53 +7,17 @@ const _size = new Vector2();
 
 export class MegaKernelPathTracer extends PathTracerBackend {
 
-	constructor( renderer ) {
+	constructor( renderer, context ) {
 
-		super( renderer );
+		super( renderer, context );
 
 		// kernels
 		this.kernel = new PathTracerMegaKernel( ).setWorkgroupSize( 8, 8, 1 );
-		this.kernel.context.clampDirect = this.clampDirect;
-		this.kernel.context.clampIndirect = this.clampIndirect;
+		this.kernel.context = context;
+		this.kernels = [ this.kernel ];
 
 		// whether every tile has rendered at least once
 		this._tilesRendered = false;
-
-	}
-
-	setBVHData( bvhData ) {
-
-		this.kernel.context.bvhData = bvhData;
-		this.rebuild();
-
-	}
-
-	rebuild() {
-
-		super.rebuild();
-		this.kernel.needsUpdate = true;
-		this.reset();
-
-	}
-
-	setRandom( random ) {
-
-		this.kernel.context.random = random;
-		this.rebuild();
-
-	}
-
-	setShadingModel( shadingModel ) {
-
-		this.kernel.context.shadingModel = shadingModel;
-		this.rebuild();
-
-	}
-
-	setCameraUniforms( cameraUniforms ) {
-
-		this.kernel.context.camera = cameraUniforms;
-		this.rebuild();
 
 	}
 
@@ -65,14 +29,6 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 	}
 
-	setLightsInfo( lightsInfo ) {
-
-		this.kernel.lightsInfo = lightsInfo;
-		this.kernel.envInfo = lightsInfo.envInfo;
-		this.rebuild();
-
-	}
-
 	setMultipleImportanceSampling( enabled ) {
 
 		this.kernel.misEnabled = enabled ? 1 : 0;
@@ -80,23 +36,10 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 	}
 
-	setBackgroundInfo( backgroundInfo ) {
-
-		this.kernel.backgroundInfo = backgroundInfo;
-		this.rebuild();
-
-	}
-
 	setTransmissiveBackground( value ) {
 
 		this.kernel.transmissiveBackground = value;
 		this.reset();
-
-	}
-
-	compileKernels() {
-
-		super.compileKernels( [ this.kernel ] );
 
 	}
 
@@ -228,15 +171,6 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 			this._tilesRendered = true;
 
 		}
-
-	}
-
-	dispose() {
-
-		super.dispose();
-
-		// TODO: dispose of all buffers
-		this.kernel.dispose();
 
 	}
 

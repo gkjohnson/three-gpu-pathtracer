@@ -13,4 +13,4 @@ export const ifContext = isUsed => ( tokens, ...args ) => {
 export const ifFeature = feature => ifContext( ( { shadingModel } ) => shadingModel.features.isUsed( feature ) );
 
 // code that's only included for cameras with a "surfaceFn"
-export const ifCameraSurface = ifContext( ( { bvhData } ) => bvhData.fns.getCameraSurface.proxyNode !== null );
+export const ifCameraSurface = ifContext( ( { camera } ) => camera.getCameraSurface !== null );
