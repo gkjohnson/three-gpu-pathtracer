@@ -247,6 +247,7 @@ export class VertexLightCamera extends Camera {
 			// reuse the attribute from the last bake if it fits
 			if ( ! bakedLight || bakedLight.count !== position.count ) {
 
+				bakedLight?.dispose();
 				geometry.setAttribute( 'bakedLight', new StorageBufferAttribute( position.count, 4 ) );
 
 			}
