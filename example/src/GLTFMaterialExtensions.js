@@ -39,6 +39,33 @@ export class GLTFMaterialsScatterExtension {
 
 }
 
+// "KHR_materials_retroreflection"
+export class GLTFMaterialsRetroreflectionExtension {
+
+	constructor( parser ) {
+
+		this.parser = parser;
+		this.name = 'KHR_materials_retroreflection';
+
+	}
+
+	afterRoot( result ) {
+
+		return forEachExtendedMaterial( this.parser, result, this.name, async ( material, extension ) => {
+
+			material.retroreflectivity = extension.retroreflectionFactor ?? 0;
+			if ( extension.retroreflectionTexture ) {
+
+				material.retroreflectivityMap = await getTexture( this.parser, extension.retroreflectionTexture, NoColorSpace );
+
+			}
+
+		} );
+
+	}
+
+}
+
 // "KHR_materials_diffuse_transmission", converted to the "KHR_materials_scatter" that replaces it, following its guideline
 export class GLTFMaterialsDiffuseTransmissionExtension {
 

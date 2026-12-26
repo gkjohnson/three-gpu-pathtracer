@@ -12,9 +12,11 @@ declare module 'three' {
 
 	}
 
-	// scattering in volumes and through thin walled surfaces from "KHR_materials_scatter"
+	// scattering in volumes and through thin walled surfaces from "KHR_materials_scatter", and the texture of
+	// "KHR_materials_retroreflection"
 	export interface MeshPhysicalMaterial {
 
+		retroreflectivityMap?: Texture | null;
 		scatterStrength?: number;
 		scatterStrengthMap?: Texture | null;
 		multiscatterColor?: Color;
