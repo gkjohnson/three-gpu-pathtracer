@@ -1799,24 +1799,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	}
 
-	// Traces unless the gpu is still busy with enough of the calls before
-	_queueUpdate() {
-
-		if ( this._queuedUpdates >= MAX_QUEUED_UPDATES ) {
-
-			return;
-
-		}
-
-		this._pathTracer.update();
-		this._readTiming();
-
-		const onDone = () => this._queuedUpdates --;
-		this._queuedUpdates ++;
-		this._renderer.backend.device.queue.onSubmittedWorkDone().then( onDone, onDone );
-
-	}
-
 	// Adapts the frame budget to the tracer's latest gpu time measurement
 	_readTiming() {
 
@@ -1880,7 +1862,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Accumulates one round of samples and presents the result to the canvas. Call once per frame.
-	 * @note Up to three calls' work is queued on the GPU at a time, and calls past that add no samples.
+	 * @note Up to three calls' work is queued on the GPU at a time, and calls past that do nothing.
 	 */
 	renderSample() {
 
@@ -1898,15 +1880,16 @@ export class WebGPUPathTracer extends EventDispatcher {
 			maxSamples,
 		} = this;
 
-		timer.update();
 		this._renderWatchdog.markCalled();
 
-		// keep the last image after a reset until there's room to trace
-		if ( this._clearPending && this._queuedUpdates >= MAX_QUEUED_UPDATES ) {
+		// keep the last image while the gpu is still busy with the calls before
+		if ( this._queuedUpdates >= MAX_QUEUED_UPDATES ) {
 
 			return;
 
 		}
+
+		timer.update();
 
 		if ( ! this._renderer._initialized ) {
 
@@ -2006,8 +1989,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			pathTracer.lowResMode = lowResMode;
 			pathTracer.stableNoise = this.stableNoise;
-			this._queueUpdate();
+			pathTracer.update();
+			this._readTiming();
 			rendered = true;
+
+			const onDone = () => this._queuedUpdates --;
+			this._queuedUpdates ++;
+			renderer.backend.device.queue.onSubmittedWorkDone().then( onDone, onDone );
 
 		}
 
