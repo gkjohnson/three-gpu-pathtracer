@@ -137,7 +137,7 @@ export class UVSurfaceTexture {
 
 		}
 
-		// move the points that are just inside another object outside of it
+		// move points out of other objects
 		const [ drawnPositions, normalTexture ] = this.renderTarget.textures;
 		this._quad.material = new UVUncoverMaterial( drawnPositions, normalTexture, bvhData );
 		renderer.setRenderTarget( this._uncoveredTarget );

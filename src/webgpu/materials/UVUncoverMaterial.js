@@ -6,6 +6,7 @@ import { rayIntersectionResultStruct, rayStruct, wgslTagFn } from 'three-mesh-bv
 import { LinearDataTexture } from '../LinearDataTexture.js';
 import { getBasisFromNormalFunc, linearTextureLoadFn, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
 
+// the side that isn't rendered, or 0 for none
 const HIDDEN_SIDES = {
 	[ FrontSide ]: - 1,
 	[ BackSide ]: 1,
@@ -13,9 +14,7 @@ const HIDDEN_SIDES = {
 };
 
 /**
- * Moves the points of a `UVSurfaceTexture` that are just inside another object to its outside. Texels at the edge of an object
- * are partly covered by it, and would be black if their point were under it. Objects with double sided materials are skipped,
- * since they can be open and have no inside.
+ * Moves points that are just inside an object out of it, so they don't bake black. Double sided objects are skipped.
  */
 export class UVUncoverMaterial extends NodeMaterial {
 
@@ -32,7 +31,6 @@ export class UVUncoverMaterial extends NodeMaterial {
 		this.depthTest = false;
 		this.depthWrite = false;
 
-		// the side of each material that isn't rendered: 1 for the front, - 1 for the back, or 0 for neither
 		const hiddenSides = Float32Array.from( bvhData.shadingModel.materials, ( { side } ) => HIDDEN_SIDES[ side ] );
 		this._hiddenSides = new LinearDataTexture( hiddenSides, 1, RedFormat, FloatType );
 
@@ -55,7 +53,7 @@ export class UVUncoverMaterial extends NodeMaterial {
 				let normal = ${ unpackOctahedralToNormal( expression( 'encodedNormals.xy', 'vec2' ) ) };
 				let basis = ${ getBasisFromNormalFunc }( normal );
 
-				// look along the surface in four directions for the nearest object the point is inside of
+				// find the nearest way out in four directions along the surface
 				var result = position.xyz;
 				var ray: ${ rayStruct };
 				ray.origin = ${ offsetRayOriginFunc }( position.xyz, normal, normal );
@@ -68,7 +66,7 @@ export class UVUncoverMaterial extends NodeMaterial {
 					let didHit = ${ bvhData.fns.raycastBothSides }( ray, &hit );
 					if ( didHit ) {
 
-						// a side that isn't rendered is only hit from inside of the object
+						// hidden sides are only hit from inside
 						let materialIndex = ${ objects }[ hit.objectIndex ].materialIndex;
 						if ( hit.side == ${ linearTextureLoadFn }( ${ hiddenSidesNode }, materialIndex ).r ) {
 

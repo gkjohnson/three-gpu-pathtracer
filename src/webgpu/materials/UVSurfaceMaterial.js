@@ -9,7 +9,7 @@ import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 // triangles thinner than this have no usable normal
 const DEGENERATE_EPSILON = 1e-5;
 
-// roundings smaller than this, relative to the object's size, are only float error
+// ignores float error, relative to the object's size
 const ROUNDING_EPSILON = 1e-5;
 
 // places a vertex at its uv
@@ -53,8 +53,7 @@ const getShadingNormalFn = wgslTagFn/* wgsl */`
 	}
 `;
 
-// Gets a vertex's tangent plane, which "getRounding" uses blended across the triangle. Positions are relative to the object for
-// precision.
+// gets a vertex's tangent plane, relative to the object for precision
 const getTangentPlaneFn = wgslTagFn/* wgsl */`
 	fn getTangentPlane( localPosition: vec3f, localNormal: vec3f, normalMatrix: mat3x3f, worldMatrix: mat4x4f ) -> vec4f {
 
@@ -65,12 +64,10 @@ const getTangentPlaneFn = wgslTagFn/* wgsl */`
 	}
 `;
 
-// Gets the offset from the flat triangle to the round surface its vertex normals describe, or zero where that's below the
-// triangle. This is exact for spheres and cylinders.
+// gets the offset from the triangle to the curve its normals describe, exact for spheres and cylinders
 const getRoundingFn = wgslTagFn/* wgsl */`
 	fn getRounding( localPosition: vec3f, worldMatrix: mat4x4f, faceNormal: vec3f, plane: vec4f, isFlat: f32 ) -> vec3f {
 
-		// the blended normal gets shorter the more the surface curves
 		let position = ( worldMatrix * vec4f( localPosition, 0.0 ) ).xyz;
 		let normalLength = length( plane.xyz );
 		let height = - dot( plane, vec4f( position, 1.0 ) ) / ( 1.0 + normalLength );
@@ -81,7 +78,7 @@ const getRoundingFn = wgslTagFn/* wgsl */`
 	}
 `;
 
-// gets the normal of the round surface where the point was moved onto it, or the flat triangle's
+// gets the curve's normal, or the triangle's if the point wasn't moved
 const getRoundedNormalFn = wgslTagFn/* wgsl */`
 	fn getRoundedNormal( vertexNormal: vec3f, faceNormal: vec3f, rounding: vec3f, side: f32 ) -> vec3f {
 
@@ -90,7 +87,7 @@ const getRoundedNormalFn = wgslTagFn/* wgsl */`
 	}
 `;
 
-// gets how far a texel reaches from its center in world space
+// gets the texel's radius in world space
 const getTexelRadiusFn = wgslTagFn/* wgsl */`
 	fn getTexelRadius( position: vec3f ) -> f32 {
 
