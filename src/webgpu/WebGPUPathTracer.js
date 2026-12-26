@@ -21,6 +21,7 @@ import { getLights } from '../core/utils/sceneUpdateUtils.js';
 import { GLTFShadingModel } from './shadingModels/GLTFShadingModel.js';
 import { expandByNearPlane } from '../utils/nearPlaneBounds.js';
 import { TRANSMISSIVE_BACKGROUND_OVERLAY, RANDOM_SOBOL } from './constants.js';
+import { FILTER_GLOSSY_DISABLED } from './nodes/material.wgsl.js';
 import { createOutputTarget } from './compute/targets.js';
 /** @import { Camera, Scene, Texture, WebGPURenderer } from 'three/webgpu' */
 /** @import { AtlasTexture } from './AtlasTexture.js' */
@@ -403,13 +404,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxBounces() {
 
-		return this._pathTracer.maxBounces;
+		return this._context.maxBounces.value;
 
 	}
 
 	set maxBounces( v ) {
 
-		this._pathTracer.maxBounces = v;
+		this._context.maxBounces.value = v;
 		this.reset();
 
 	}
@@ -452,13 +453,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxTransparentBounces() {
 
-		return this._pathTracer.maxTransparentBounces;
+		return this._context.maxTransparentBounces.value;
 
 	}
 
 	set maxTransparentBounces( v ) {
 
-		this._pathTracer.maxTransparentBounces = v;
+		this._context.maxTransparentBounces.value = v;
 		this.reset();
 
 	}
@@ -470,13 +471,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxDiffuseBounces() {
 
-		return this._pathTracer.maxDiffuseBounces;
+		return this._context.maxDiffuseBounces.value;
 
 	}
 
 	set maxDiffuseBounces( v ) {
 
-		this._pathTracer.maxDiffuseBounces = v;
+		this._context.maxDiffuseBounces.value = v;
 		this.reset();
 
 	}
@@ -489,13 +490,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxGlossyBounces() {
 
-		return this._pathTracer.maxGlossyBounces;
+		return this._context.maxGlossyBounces.value;
 
 	}
 
 	set maxGlossyBounces( v ) {
 
-		this._pathTracer.maxGlossyBounces = v;
+		this._context.maxGlossyBounces.value = v;
 		this.reset();
 
 	}
@@ -508,13 +509,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxTransmissiveBounces() {
 
-		return this._pathTracer.maxTransmissiveBounces;
+		return this._context.maxTransmissiveBounces.value;
 
 	}
 
 	set maxTransmissiveBounces( v ) {
 
-		this._pathTracer.maxTransmissiveBounces = v;
+		this._context.maxTransmissiveBounces.value = v;
 		this.reset();
 
 	}
@@ -527,13 +528,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxSubsurfaceBounces() {
 
-		return this._pathTracer.maxSubsurfaceBounces;
+		return this._context.maxSubsurfaceBounces.value;
 
 	}
 
 	set maxSubsurfaceBounces( v ) {
 
-		this._pathTracer.maxSubsurfaceBounces = v;
+		this._context.maxSubsurfaceBounces.value = v;
 		this.reset();
 
 	}
@@ -547,13 +548,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxFogBounces() {
 
-		return this._pathTracer.maxFogBounces;
+		return this._context.maxFogBounces.value;
 
 	}
 
 	set maxFogBounces( v ) {
 
-		this._pathTracer.maxFogBounces = v;
+		this._context.maxFogBounces.value = v;
 		this.reset();
 
 	}
@@ -567,13 +568,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxSamples() {
 
-		return this._pathTracer.maxSamples;
+		return this._context.maxSamples.value;
 
 	}
 
 	set maxSamples( v ) {
 
-		this._pathTracer.maxSamples = v;
+		this._context.maxSamples.value = v;
 
 		// the settle point moved, so a finished pass may need to run again against a longer
 		// render. The accumulated samples are still valid, but the pixels finished need measuring again
@@ -590,7 +591,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	get complete() {
 
 		const denoiser = this._denoiser;
-		return this._lastSampleCounts.finished >= 1 && ( ! denoiser || denoiser.complete );
+		return ! this._resetPending && this._lastSampleCounts.finished >= 1 && ( ! denoiser || denoiser.complete );
 
 	}
 
@@ -603,9 +604,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		const pathTracer = this._pathTracer;
 
-		this._flushReset();
-
-		// written in place. reset swaps in a new object so a late measurement can't overwrite it.
+		// written in place. Starting over swaps in a new object so a late measurement can't overwrite it.
 		const counts = this._lastSampleCounts;
 		const measured = await pathTracer.getSampleCountsAsync();
 
@@ -632,16 +631,15 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get transmissiveBackground() {
 
-		return this._transmissiveBackground;
+		return this._context.transmissiveBackground.value;
 
 	}
 
 	set transmissiveBackground( v ) {
 
-		if ( this._transmissiveBackground !== v ) {
+		if ( this.transmissiveBackground !== v ) {
 
-			this._transmissiveBackground = v;
-			this._pathTracer.setTransmissiveBackground( v );
+			this._context.transmissiveBackground.value = v;
 			this.reset();
 
 		}
@@ -666,7 +664,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 		if ( this._filterGlossyFactor !== v ) {
 
 			this._filterGlossyFactor = v;
-			this._pathTracer.setFilterGlossy( v );
+
+			// the kernels take the inverted threshold, mirroring Cycles
+			this._context.filterGlossy.value = v === 0 ? FILTER_GLOSSY_DISABLED : 1 / v;
 			this.reset();
 
 		}
@@ -681,13 +681,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get multipleImportanceSampling() {
 
-		return this._multipleImportanceSampling;
+		return this._context.misEnabled.value === 1;
 
 	}
 
 	set multipleImportanceSampling( v ) {
 
-		if ( this._multipleImportanceSampling !== v ) {
+		if ( this.multipleImportanceSampling !== v ) {
 
 			this.setMultipleImportanceSampling( v );
 
@@ -814,18 +814,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		previous.dispose();
 		this._pathTracer = value ? new MegaKernelPathTracer( this._renderer, this._context ) : new WaveFrontPathTracer( this._renderer, this._context );
-		this._pathTracer.maxSamples = previous.maxSamples;
-		this._pathTracer.maxBounces = previous.maxBounces;
-		this._pathTracer.maxTransparentBounces = previous.maxTransparentBounces;
-		this._pathTracer.maxDiffuseBounces = previous.maxDiffuseBounces;
-		this._pathTracer.maxGlossyBounces = previous.maxGlossyBounces;
-		this._pathTracer.maxTransmissiveBounces = previous.maxTransmissiveBounces;
-		this._pathTracer.maxSubsurfaceBounces = previous.maxSubsurfaceBounces;
-		this._pathTracer.maxFogBounces = previous.maxFogBounces;
 		this._timingCount = 0;
-		this._pathTracer.setMultipleImportanceSampling( this.multipleImportanceSampling );
-		this._pathTracer.setTransmissiveBackground( this._transmissiveBackground );
-		this._pathTracer.setFilterGlossy( this._filterGlossyFactor );
 		this._pathTracer.setAccumulateAux( Boolean( this._denoiser && this._denoiser.useAuxiliaryBuffers ) );
 		this.setCamera( this.camera );
 		this.reset();
@@ -854,7 +843,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._backgroundCache = new TextureCache( renderer, 'background' );
 
 		this._resetTime = - 1;
-		this._clearPending = false;
+		this._resetPending = false;
 		this._fadeState = 0;
 		this._lastSampleCounts = { min: 0, max: 0, avg: 0, finished: 0, samplesPerSecond: 0, renderTime: 0, elapsedTime: 0 };
 		this._size = new Vector2();
@@ -908,6 +897,22 @@ export class WebGPUPathTracer extends EventDispatcher {
 			backgroundInfo: this._backgroundInfo,
 			clampDirect: uniform( 0 ),
 			clampIndirect: uniform( 10 ),
+			misEnabled: uniform( 1, 'uint' ),
+			transmissiveBackground: uniform( TRANSMISSIVE_BACKGROUND_OVERLAY, 'uint' ),
+			filterGlossy: uniform( 1 ),
+			maxBounces: uniform( 12, 'uint' ),
+			maxTransparentBounces: uniform( 15, 'uint' ),
+			maxDiffuseBounces: uniform( 4, 'uint' ),
+			maxGlossyBounces: uniform( 4, 'uint' ),
+			maxTransmissiveBounces: uniform( 12, 'uint' ),
+			maxSubsurfaceBounces: uniform( 256, 'uint' ),
+			maxFogBounces: uniform( 0, 'uint' ),
+
+			// a pixel stops at this many samples, with no limit at zero
+			maxSamples: uniform( 0, 'uint' ),
+
+			// whether camera rays may start inside a volume
+			cameraInVolume: uniform( 1, 'uint' ),
 
 			// the camera's functions, and its uniforms
 			camera: {
@@ -924,6 +929,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 			},
 		};
 
+		this._filterGlossyFactor = 1;
 		this._pathTracer = new WaveFrontPathTracer( renderer, this._context );
 
 		// optional post passes, attached with "setDenoiser" / "setUpscaler"
@@ -1051,10 +1057,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		 */
 		this.pause = false;
 
-		this.filterGlossyFactor = 1;
-		this.multipleImportanceSampling = true;
-		this.transmissiveBackground = TRANSMISSIVE_BACKGROUND_OVERLAY;
-
 		/**
 		 * Shading model the kernels evaluate surfaces with.
 		 * @type {ShadingModel}
@@ -1085,8 +1087,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	setMultipleImportanceSampling( value ) {
 
-		this._multipleImportanceSampling = value;
-		this._pathTracer.setMultipleImportanceSampling( value );
+		this._context.misEnabled.value = value ? 1 : 0;
 		this.reset();
 
 	}
@@ -1581,7 +1582,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	// Sets whether camera rays may start inside a volume, as in Cycles' "is_inside_volume"
 	_updateCameraInVolume() {
 
-		const { _cameraRayFnHandle, _bvhData, _shadingModel, _pathTracer, scene } = this;
+		const { _cameraRayFnHandle, _bvhData, _shadingModel, _context, scene } = this;
 
 		// cameras without origin bounds always count as inside
 		const hasOriginBounds = Boolean( _cameraRayFnHandle.getRayOriginBounds );
@@ -1609,7 +1610,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		} );
 
-		_pathTracer.cameraInVolume = cameraInVolume;
+		_context.cameraInVolume.value = Number( cameraInVolume );
 
 	}
 
@@ -1701,19 +1702,24 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Discards the accumulated image and starts over. The `update*` functions call this for you.
-	 * @note The GPU clears run on the next call that reads the image, so several calls in one frame
-	 *   cost one clear.
+	 * @note The last image and its sample counts stay until {@link WebGPUPathTracer#renderSample} can trace again.
 	 */
 	reset() {
 
-		// the denoiser runs its tiles on its own schedule, so its pass is stopped right away
-		this._denoiser?.reset();
-		this._clearPending = true;
+		this._resetPending = true;
 		this._resetTime = - 1;
+
+	}
+
+	// clears the image and everything that describes it
+	_startOver() {
+
+		this._resetPending = false;
+		this._pathTracer.reset();
+		this._denoiser?.reset();
 		this._renderTime = 0;
 		this._renderedLastCall = false;
 		this._fadeState = 0;
-		this._timer.update();
 
 		// a fresh object rather than a clear, so measurements still in flight detach
 		this._lastSampleCounts = { min: 0, max: 0, avg: 0, finished: 0, samplesPerSecond: 0, renderTime: 0, elapsedTime: 0 };
@@ -1728,18 +1734,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		}
 
 		this._fullFrameBudget = null;
-
-	}
-
-	// runs the clears a "reset" call deferred. Call before anything reads or draws the targets.
-	_flushReset() {
-
-		if ( this._clearPending && this._renderer._initialized ) {
-
-			this._clearPending = false;
-			this._pathTracer.reset();
-
-		}
 
 	}
 
@@ -1812,24 +1806,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	}
 
-	// Traces unless the gpu is still busy with enough of the calls before
-	_queueUpdate() {
-
-		if ( this._queuedUpdates >= MAX_QUEUED_UPDATES ) {
-
-			return;
-
-		}
-
-		this._pathTracer.update();
-		this._readTiming();
-
-		const onDone = () => this._queuedUpdates --;
-		this._queuedUpdates ++;
-		this._renderer.backend.device.queue.onSubmittedWorkDone().then( onDone, onDone );
-
-	}
-
 	// Adapts the frame budget to the tracer's latest gpu time measurement
 	_readTiming() {
 
@@ -1893,7 +1869,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Accumulates one round of samples and presents the result to the canvas. Call once per frame.
-	 * @note Up to three calls' work is queued on the GPU at a time, and calls past that add no samples.
+	 * @note Up to three calls' work is queued on the GPU at a time, and calls past that do nothing.
 	 */
 	renderSample() {
 
@@ -1911,8 +1887,16 @@ export class WebGPUPathTracer extends EventDispatcher {
 			maxSamples,
 		} = this;
 
-		timer.update();
 		this._renderWatchdog.markCalled();
+
+		// keep the last image while the gpu is still busy with the calls before
+		if ( this._queuedUpdates >= MAX_QUEUED_UPDATES ) {
+
+			return;
+
+		}
+
+		timer.update();
 
 		if ( ! this._renderer._initialized ) {
 
@@ -1963,7 +1947,11 @@ export class WebGPUPathTracer extends EventDispatcher {
 		}
 
 		// after the size sync, since a size change resets
-		this._flushReset();
+		if ( this._resetPending ) {
+
+			this._startOver();
+
+		}
 
 		// check if we should be in low res mode and calculate the target size
 		let { width, height } = size;
@@ -2007,8 +1995,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			pathTracer.lowResMode = lowResMode;
 			pathTracer.stableNoise = this.stableNoise;
-			this._queueUpdate();
+			pathTracer.update();
+			this._readTiming();
 			rendered = true;
+
+			const onDone = () => this._queuedUpdates --;
+			this._queuedUpdates ++;
+			renderer.backend.device.queue.onSubmittedWorkDone().then( onDone, onDone );
 
 		}
 
@@ -2129,8 +2122,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const renderer = this._renderer;
 		const originalTarget = renderer.getRenderTarget();
 		const upscaled = output === 'beauty' && this._upscaler;
-
-		this._flushReset();
 
 		if ( target !== null && resize ) {
 
@@ -2360,8 +2351,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 			return;
 
 		}
-
-		this._flushReset();
 
 		if ( ! this._auxDebugQuad ) {
 

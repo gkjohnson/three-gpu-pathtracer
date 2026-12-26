@@ -15,7 +15,6 @@ export class SubsurfaceKernel extends ComputeKernel {
 
 		const params = {
 			globalSeed: uniform( 0, 'uint' ),
-			maxSubsurfaceBounces: uniform( 256, 'uint' ),
 			stepsPerPass: uniform( 16, 'uint' ),
 			rayCount: uniform( 0, 'uint' ),
 
@@ -27,10 +26,11 @@ export class SubsurfaceKernel extends ComputeKernel {
 		};
 
 		const raycastOutput = contextProxy( 'bvhData.fns.raycastFirstHit.outputType' );
+		const maxSubsurfaceBounces = contextProxy( 'maxSubsurfaceBounces' );
 
 		const fn = wgslTagFn/* wgsl */`
 
-			fn compute( globalSeed: u32, maxSubsurfaceBounces: u32, stepsPerPass: u32, rayCount: u32, globalId: vec3u ) -> void {
+			fn compute( globalSeed: u32, stepsPerPass: u32, rayCount: u32, globalId: vec3u ) -> void {
 
 				let rayDataStorage = &${ params.rayDataStorage };
 				let rayIntersectionsStorage = &${ params.rayIntersectionsStorage };
@@ -61,7 +61,7 @@ export class SubsurfaceKernel extends ComputeKernel {
 
 					var stepWeight = vec3f( 0.0 );
 					let walkStep = ${ walkMediumStepFn }(
-						medium, input.throughputColor * weight / input.scatterPdf, maxSubsurfaceBounces,
+						medium, input.throughputColor * weight / input.scatterPdf, ${ maxSubsurfaceBounces },
 						&ray, input.isCameraPath != 0u && ! hasScattered, &hitResult, &stepWeight, &subsurfaceBounces,
 					);
 					weight *= stepWeight;

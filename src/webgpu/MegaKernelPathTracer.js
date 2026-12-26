@@ -1,6 +1,5 @@
 import { Vector2 } from 'three/webgpu';
 import { PathTracerMegaKernel } from './compute/PathTracerMegaKernel.js';
-import { FILTER_GLOSSY_DISABLED } from './nodes/material.wgsl.js';
 import { PathTracerBackend } from './PathTracerBackend.js';
 
 const _size = new Vector2();
@@ -21,28 +20,6 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 	}
 
-	setFilterGlossy( value ) {
-
-		// the kernel takes the inverted threshold, mirroring Cycles
-		this.kernel.filterGlossy = value === 0 ? FILTER_GLOSSY_DISABLED : 1 / value;
-		this.reset();
-
-	}
-
-	setMultipleImportanceSampling( enabled ) {
-
-		this.kernel.misEnabled = enabled ? 1 : 0;
-		this.reset();
-
-	}
-
-	setTransmissiveBackground( value ) {
-
-		this.kernel.transmissiveBackground = value;
-		this.reset();
-
-	}
-
 	async _measureSampleCounts() {
 
 		// the counts only cover the tiles rendered so far, so report none until all of them have
@@ -60,15 +37,7 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 		const {
 			kernel,
-			maxBounces,
-			maxTransparentBounces,
-			maxDiffuseBounces,
-			maxGlossyBounces,
-			maxTransmissiveBounces,
-			maxSubsurfaceBounces,
-			maxFogBounces,
-			cameraInVolume,
-
+			context,
 			outputTarget,
 			sampleCountTarget,
 		} = this;
@@ -78,15 +47,6 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 		// init parameters
 		kernel.outputTarget = outputTarget;
 		kernel.sampleCountTarget = sampleCountTarget;
-
-		kernel.maxBounces = maxBounces;
-		kernel.maxTransparentBounces = maxTransparentBounces;
-		kernel.maxDiffuseBounces = maxDiffuseBounces;
-		kernel.maxGlossyBounces = maxGlossyBounces;
-		kernel.maxTransmissiveBounces = maxTransmissiveBounces;
-		kernel.maxSubsurfaceBounces = maxSubsurfaceBounces;
-		kernel.maxFogBounces = maxFogBounces;
-		kernel.cameraInVolume = Number( cameraInVolume );
 
 		// each render gets its own seed without "stableNoise"
 		kernel.globalSeed = this.stableNoise ? 0 : kernel.globalSeed + 1;
@@ -103,12 +63,13 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 			// a full size preview continues into the render without recreating this task
 			const { lowResMode } = this;
+			const maxSamples = context.maxSamples.value;
 
-			// skip the tile loop entirely once every pixel is finished
-			kernel.maxSamples = this.maxSamples;
 			kernel.auxTarget = this.auxTarget ?? this._auxPlaceholder;
 			kernel.accumulateAux = this.auxTarget ? 1 : 0;
-			if ( this.maxSamples !== 0 && completedSamples >= this.maxSamples ) {
+
+			// skip the tile loop entirely once every pixel is finished
+			if ( maxSamples !== 0 && completedSamples >= maxSamples ) {
 
 				yield updateWork;
 				updateDispatches = 0;

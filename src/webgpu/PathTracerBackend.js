@@ -24,7 +24,6 @@ export class PathTracerBackend {
 	constructor( renderer, context ) {
 
 		this.renderer = renderer;
-		this.maxBounces = 12;
 
 		// the backend's kernels, and what they read with "contextProxy"
 		this.kernels = [];
@@ -34,20 +33,8 @@ export class PathTracerBackend {
 		// responsive on slower hardware; the unit is resolution independent.
 		this.frameBudget = 250000;
 
-		this.maxTransparentBounces = 15;
-		this.maxDiffuseBounces = 4;
-		this.maxGlossyBounces = 4;
-		this.maxTransmissiveBounces = 12;
-		this.maxSubsurfaceBounces = 256;
-		this.maxFogBounces = 0;
 		this.lowResMode = false;
 		this.stableNoise = true;
-
-		// whether camera rays may start inside a volume
-		this.cameraInVolume = true;
-
-		// stop taking samples once a pixel reaches this count. zero means no limit.
-		this.maxSamples = 0;
 
 		// whether the kernels are compiling, during which nothing renders
 		this.compiling = false;
@@ -106,12 +93,6 @@ export class PathTracerBackend {
 
 		}
 
-		this.reset();
-
-	}
-
-	setFilterGlossy( value ) {
-
 	}
 
 	// Compiles the kernels asynchronously, with "compiling" set until they're ready, so the first dispatch
@@ -158,7 +139,6 @@ export class PathTracerBackend {
 
 		this._renderTask = null;
 		this.kernels.forEach( kernel => kernel.needsUpdate = true );
-		this.reset();
 
 	}
 
@@ -320,6 +300,7 @@ export class PathTracerBackend {
 			sampleCountersStorage,
 			primeSampleCountersKernel,
 			tallySampleCountsKernel,
+			context,
 		} = this;
 
 		if ( ! renderer.initialized || this.lowResMode ) {
@@ -333,7 +314,7 @@ export class PathTracerBackend {
 
 		tallySampleCountsKernel.counters = sampleCountersStorage;
 		tallySampleCountsKernel.sampleCountTarget = sampleCountTarget;
-		tallySampleCountsKernel.maxSamples = this.maxSamples;
+		tallySampleCountsKernel.maxSamples = context.maxSamples.value;
 		renderer.compute(
 			tallySampleCountsKernel.kernel,
 			tallySampleCountsKernel.getDispatchSize( sampleCountTarget.width, sampleCountTarget.height ),
