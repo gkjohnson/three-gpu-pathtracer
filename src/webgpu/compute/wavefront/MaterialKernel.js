@@ -1,4 +1,4 @@
-import { StorageBufferAttribute, Vector2 } from 'three/webgpu';
+import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
@@ -28,7 +28,6 @@ export class MaterialKernel extends ComputeKernel {
 
 		const params = {
 			globalSeed: uniform( 0, 'uint' ),
-			targetDimensions: uniform( new Vector2() ),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
 			rayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
@@ -42,7 +41,7 @@ export class MaterialKernel extends ComputeKernel {
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
 		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
-		const getCameraSurfaceFn = contextProxyFn( 'camera.getCameraSurface' );
+		const initSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.initSurfaceRecord' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
 		const getMaterialMediumFn = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
@@ -114,7 +113,6 @@ export class MaterialKernel extends ComputeKernel {
 
 			fn compute(
 				globalSeed: u32,
-				targetDimensions: vec2u,
 
 				globalId: vec3u
 			) -> void {
@@ -141,7 +139,7 @@ export class MaterialKernel extends ComputeKernel {
 				${ params.slotLists }.slots[ ${ TRACED_LIST }u * listStride + tracedIndex ] = index;
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
-				var input = ${ params.rayDataStorage }[ index ];
+				let input = ${ params.rayDataStorage }[ index ];
 				if ( input.walkPending == 0u ) {
 
 					// evaluate the vertex staged by LogicKernel. Paths still walking a medium have none
@@ -200,9 +198,10 @@ export class MaterialKernel extends ComputeKernel {
 						${ ifCameraSurface/* wgsl */`
 							if ( input.hit.bounce == 0u ) {
 
-								${ getCameraSurfaceFn }( indexUV, vec2f( targetDimensions ), &surface );
+								// a white surface. The color cancels the divide by PI in diffuse shading
 								hitPoint = input.origin;
-								input.hit.normal = surface.faceNormal;
+								surface = ${ initSurfaceRecordFn }( view, input.hit.normal );
+								surface.color = vec3f( PI );
 
 							} else
 						` } {

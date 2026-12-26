@@ -1437,7 +1437,10 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 * the function can read the geometry and materials through `contextProxy` and `contextProxyFn`. Its
 	 * `update( pathTracer )` is called when the scene, camera or size changes. Optionally
 	 * `getRayOriginBounds( box, boundsToWorld )` gives the bounds of where their rays start in camera space.
-	 * An optional `surfaceFn` sets the first surface, as in `LightmapCamera`.
+	 *
+	 * A camera can give a `surfaceFn` instead, to start paths on a white surface rather than trace a ray to find one, as
+	 * `LightmapCamera` does. It's a WGSL `getCameraSurface( pixel: vec2u, sample: vec2f, resolution: vec2f, surface ) -> bool`
+	 * that sets the surface's world space `position`, `normal` and `faceNormal`.
 	 *
 	 * @param {Camera} camera
 	 */
@@ -1492,7 +1495,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
-		this._context.camera.getCameraRay = this._cameraRayFnHandle.fn;
+		this._context.camera.getCameraRay = this._cameraRayFnHandle.fn ?? null;
 		this._context.camera.getCameraSurface = this._cameraRayFnHandle.surfaceFn ?? null;
 		this._cameraRayFnHandle.update( this );
 		this._updateCameraUniforms();

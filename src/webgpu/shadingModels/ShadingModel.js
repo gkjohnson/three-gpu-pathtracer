@@ -35,7 +35,6 @@ const materialStruct = new StructTypeNode( {
 // the fields the kernels read
 const surfaceRecordStruct = new StructTypeNode( {
 	normal: 'vec3f',
-	faceNormal: 'vec3f',
 	color: 'vec3f',
 	emission: 'vec3f',
 	opacity: 'f32',
@@ -49,8 +48,7 @@ const surfaceRecordStruct = new StructTypeNode( {
  * struct only needs the fields its functions read.
  *
  * A custom surface record struct must be named "SurfaceRecord" and keep the fields the kernels read: "normal",
- * "color", "emission" and "opacity", along with any its functions read. "faceNormal" is also read when a camera gives
- * the first surface.
+ * "color", "emission" and "opacity", along with any its functions read.
  *
  * The kernels read the "structs", "storage" and "fns" members through the node context as "shadingModel".
  * @private
@@ -180,7 +178,6 @@ export class ShadingModel {
 
 				var surf: ${ structs.surfaceRecord };
 				surf.normal = normal;
-				surf.faceNormal = faceNormal;
 				surf.color = vec3f( 1.0 );
 				surf.opacity = 1.0;
 				return surf;
