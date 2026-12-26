@@ -145,12 +145,13 @@ export class CameraRayKernel extends ComputeKernel {
 
 				}
 
-				// nothing to sample this round, so the slot is idle
+				// nothing to sample this round, so the slot is idle and still free
 				if ( ! hasPixel ) {
 
 					rayDataStorage[ index ].pixelIndex = ${ NO_PIXEL }u;
 					rayDataStorage[ index ].hit.objectIndex = - 1;
 					rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
+					atomicAdd( &${ params.slotLists }.freeCount, 1u );
 					return;
 
 				}
