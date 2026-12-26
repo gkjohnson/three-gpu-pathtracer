@@ -18,7 +18,7 @@ import { texture, uniform } from 'three/tsl';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { LinearDataTexture } from '../LinearDataTexture.js';
-import { VertexLightmapKernel } from '../compute/VertexLightmapKernel.js';
+import { VertexLightBakeKernel } from '../compute/VertexLightBakeKernel.js';
 import { cameraSurfaceStruct } from '../nodes/structs.wgsl.js';
 import { linearTextureLoadFn, linearTextureLoadUintFn } from '../nodes/utils.wgsl.js';
 
@@ -42,7 +42,7 @@ const _triangle = /* @__PURE__ */ new Triangle();
  * Meshes need normals and can't share a geometry. Instanced and batched meshes aren't baked. Double sided meshes only bake
  * their front, so add a flipped copy of the triangles to bake both sides.
  */
-export class VertexLightmapCamera extends Camera {
+export class VertexLightBakeCamera extends Camera {
 
 	/**
 	 * @param {Object3D} root - The meshes to bake.
@@ -66,7 +66,7 @@ export class VertexLightmapCamera extends Camera {
 
 		// the index of each mesh's first vertex
 		this._vertexStarts = new Map();
-		this._kernel = new VertexLightmapKernel();
+		this._kernel = new VertexLightBakeKernel();
 		this._isResizing = false;
 
 	}
