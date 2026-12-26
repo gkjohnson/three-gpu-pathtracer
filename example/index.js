@@ -30,7 +30,7 @@ import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import Stats from 'three/examples/jsm/libs/stats.module.js';
 import { generateRadialFloorTexture } from './src/generateRadialFloorTexture.js';
 import { GradientEquirectTexture, PhysicalCamera } from 'three-gpu-pathtracer';
-import { WebGPUPathTracer, OIDNDenoiser, FSRUpscaler, RANDOM_PCG, RANDOM_SOBOL, RANDOM_BLUE_DITHER } from 'three-gpu-pathtracer/webgpu';
+import { WebGPUPathTracer, SpatialLightCache, OIDNDenoiser, FSRUpscaler, RANDOM_PCG, RANDOM_SOBOL, RANDOM_BLUE_DITHER } from 'three-gpu-pathtracer/webgpu';
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
 import { loadDenoiser } from 'oidn-webgpu';
 import { Upscaler } from '@pmndrs/upscaler';
@@ -152,6 +152,7 @@ const params = {
 	renderScale: 1,
 	interpolateDisplay: true,
 	randomStrategy: 'Sobol',
+	lightCache: false,
 	frameBudget: 250000,
 
 	model: '',
@@ -184,7 +185,7 @@ const params = {
 };
 
 let floorPlane, pedestal, pedestalMaterial, backdrop, lightRigs, gui, stats, denoiser, upscaler;
-let pathTracer, renderer, orthoCamera, perspectiveCamera, activeCamera;
+let pathTracer, lightCache, renderer, orthoCamera, perspectiveCamera, activeCamera;
 let controls, scene, model;
 let gradientMap;
 let loader;
@@ -266,6 +267,9 @@ async function init() {
 	pathTracer.setBVHWorker( GenerateMeshBVHWorker );
 	pathTracer.frameBudget = params.frameBudget;
 	pathTracer.maxSamples = params.maxSamples;
+
+	lightCache = new SpatialLightCache();
+	pathTracer.setLightCache( params.lightCache ? lightCache : null );
 
 	pathTracer.addEventListener( 'progress', ( { stage, progress, samples } ) => {
 
@@ -643,6 +647,11 @@ function buildGui() {
 	pathTracingFolder.add( params, 'randomStrategy', Object.keys( RANDOM_STRATEGIES ) ).onChange( v => {
 
 		pathTracer.setRandom( RANDOM_STRATEGIES[ v ] );
+
+	} );
+	pathTracingFolder.add( params, 'lightCache' ).onChange( v => {
+
+		pathTracer.setLightCache( v ? lightCache : null );
 
 	} );
 	pathTracingFolder.add( params, 'cameraProjection', [ 'Perspective', 'Orthographic' ] ).onChange( v => {

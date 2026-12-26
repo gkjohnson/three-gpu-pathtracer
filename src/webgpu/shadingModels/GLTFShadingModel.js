@@ -799,6 +799,26 @@ export class GLTFShadingModel extends ShadingModel {
 
 		`;
 
+		fns.getReflectance = wgslTagFn/* wgsl */`
+
+			fn getReflectance( surf: ${ surfaceRecordStruct }, view: vec3f ) -> vec3f {
+
+				// the cached light only covers one side of the surface
+				if ( surf.transmission > 0.0 ) {
+
+					return vec3f( 0.0 );
+
+				}
+
+				// the specular layer reflects its share, and the base color the rest. Metals only reflect their color
+				let NdotV = saturate( dot( surf.normal, view ) );
+				let specular = surf.specularIntensity * ${ this.turquinTexture.sampleDielectricFn }( NdotV, surf.roughness, surf.ior );
+				return mix( mix( surf.color, vec3f( 1.0 ), specular ), surf.color, surf.metalness );
+
+			}
+
+		`;
+
 	}
 
 	/**

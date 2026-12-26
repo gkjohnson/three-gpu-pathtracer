@@ -159,6 +159,30 @@ export class OIDNDenoiser extends EventDispatcher<OIDNDenoiserEventMap> {
 
 }
 
+// light caches
+
+export class LightCache {
+
+	reset( backend: object, sceneChanged: boolean ): void;
+	update( backend: object ): void;
+	dispose(): void;
+
+}
+
+export interface SpatialLightCacheOptions {
+
+	capacity?: number;
+	cellSize?: number;
+	refreshChance?: number;
+
+}
+
+export class SpatialLightCache extends LightCache {
+
+	constructor( options?: SpatialLightCacheOptions );
+
+}
+
 // path tracer
 
 export interface SampleCounts {
@@ -244,6 +268,7 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	setMultipleImportanceSampling( value: boolean ): void;
 	setDenoiser( denoiser: OIDNDenoiser | null ): void;
 	setUpscaler( upscaler: FSRUpscaler | null ): void;
+	setLightCache( lightCache: LightCache | null ): void;
 
 	setScene( scene: Scene, camera: Camera ): Promise<void>;
 	setBVHWorker( WorkerConstructor: ( new () => BVHWorker & { dispose(): void } ) | null ): void;
