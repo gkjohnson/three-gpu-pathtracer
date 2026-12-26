@@ -158,7 +158,7 @@ export class VertexLightBakeCamera extends Camera {
 			_kernel.vertexStart = vertexStart;
 			_kernel.vertexCount = bakedLight.count;
 			_kernel.target = bakedLight;
-			pathTracer._renderer.compute( _kernel.kernel, _kernel.getDispatchSize( bakedLight.count ) );
+			pathTracer.renderer.compute( _kernel.kernel, _kernel.getDispatchSize( bakedLight.count ) );
 
 		} );
 
