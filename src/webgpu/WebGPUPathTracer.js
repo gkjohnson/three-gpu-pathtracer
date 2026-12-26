@@ -667,6 +667,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			this._filterGlossyFactor = v;
 			this._pathTracer.setFilterGlossy( v );
+			this.reset();
 
 		}
 
