@@ -1503,10 +1503,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
-		const { fn, surfaceFn = null } = this._cameraRayFnHandle;
-		this._bvhData.fns.getCameraRay = fn;
-		this._bvhData.fns.getCameraSurface = surfaceFn;
-		this._bvhData.hasCameraSurface = surfaceFn !== null;
+		this._bvhData.fns.getCameraRay = this._cameraRayFnHandle.fn;
+		this._bvhData.fns.getCameraSurface = this._cameraRayFnHandle.surfaceFn ?? null;
 		this._cameraRayFnHandle.update( this );
 		this._updateCameraUniforms();
 		this._updateCameraInVolume();
