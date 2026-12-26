@@ -38,8 +38,8 @@ const _triangle = /* @__PURE__ */ new Triangle();
  * Each pixel bakes one corner of a triangle, and the camera sets the path tracer's size to fit them. Turn off the path
  * tracer's `synchronizeRenderSize`, `renderToCanvas` and `dynamicLowRes`.
  *
- * Meshes need normals and can't share a geometry. Double sided meshes only bake their front. Instanced and batched meshes
- * aren't baked.
+ * Meshes need normals and can't share a geometry. Instanced and batched meshes aren't baked. Double sided meshes only bake
+ * their front, so add a flipped copy of the triangles to bake both sides.
  */
 export class VertexLightCamera extends Camera {
 
