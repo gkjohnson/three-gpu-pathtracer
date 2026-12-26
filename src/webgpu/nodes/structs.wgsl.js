@@ -220,6 +220,12 @@ export const hitRecordStruct = new StructTypeNode( {
 	bounce: 'uint',
 }, 'HitRecord' );
 
+// the surfaces a path stores the light it finds at in the light cache, from the camera on
+export const MAX_CACHE_SURFACES = 2;
+
+// the smallest share of the light found past a surface that can reach the camera and still be stored
+export const MIN_CACHE_WEIGHT = 1e-4;
+
 export const surfaceRecordStruct = new StructTypeNode( {
 	// surface type
 	volumeParticle: 'bool',

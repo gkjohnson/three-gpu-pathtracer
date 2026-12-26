@@ -1,5 +1,6 @@
 import { Vector2 } from 'three/webgpu';
 import { LogicKernel } from './compute/wavefront/LogicKernel.js';
+import { LightCacheKernel } from './compute/wavefront/LightCacheKernel.js';
 import { MaterialKernel } from './compute/wavefront/MaterialKernel.js';
 import { SortByMaterialKernel } from './compute/wavefront/SortByMaterialKernel.js';
 import { TraceRayKernel } from './compute/wavefront/TraceRayKernel.js';
@@ -16,11 +17,12 @@ import { CopyBufferKernel } from './compute/CopyBufferKernel.js';
 import { BeginPassKernel } from './compute/wavefront/BeginPassKernel.js';
 import { ListSlotsKernel } from './compute/wavefront/ListSlotsKernel.js';
 import {
-	rayDataStruct, traceQueuedRayStruct, intersectionResultStruct, shadowTraceResultStruct,
+	rayDataStruct, traceQueuedRayStruct, intersectionResultStruct, shadowTraceResultStruct, lightCacheRecordStruct,
 	RAY_QUEUE_HEADER, MEDIUM_QUEUE_HEADER, PIXEL_QUEUE_HEADER, SLOT_LISTS_HEADER, SHADE_LIST_LENGTH, SLOT_LIST_COUNT,
 } from './compute/wavefront/structs.js';
 import { PathTracerBackend } from './PathTracerBackend.js';
 import { GPUStorageBufferAttribute } from './GPUStorageBufferAttribute.js';
+import { MAX_CACHE_SURFACES } from './nodes/structs.wgsl.js';
 
 // set the buffers to the max possible size supported by default (128MB)
 // TODO: this can be increased based on platform.
@@ -72,6 +74,9 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.rayIntersectionsStorage = null;
 		this.shadowRayIntersectionsStorage = null;
 
+		// where each path stores its light in the light cache, if there is one
+		this.lightCacheRecords = null;
+
 		// the slots walking a medium this pass
 		this.mediumQueue = null;
 
@@ -80,6 +85,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		// kernels
 		this.logicKernel = new LogicKernel().setWorkgroupSize( 64, 1, 1 );
+		this.lightCacheKernel = new LightCacheKernel().setWorkgroupSize( 64, 1, 1 );
 		this.materialKernel = new MaterialKernel().setWorkgroupSize( 64, 1, 1 );
 		this.countSortKeysKernel = new SortByMaterialKernel( { pass: 'count' } ).setWorkgroupSize( 64, 1, 1 );
 		this.sortKeyOffsetsKernel = new SortByMaterialKernel( { pass: 'offsets' } ).setWorkgroupSize( 1, 1, 1 );
@@ -111,6 +117,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		this.kernels = [
 			this.logicKernel,
+			this.lightCacheKernel,
 			this.materialKernel,
 			this.countSortKeysKernel,
 			this.sortKeyOffsetsKernel,
@@ -136,6 +143,14 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 	}
 
+	// the light cache's kernel can't compile without one
+	getUsedKernels() {
+
+		const { kernels, context, lightCacheKernel } = this;
+		return context.lightCache ? kernels : kernels.filter( kernel => kernel !== lightCacheKernel );
+
+	}
+
 	dispose() {
 
 		super.dispose();
@@ -148,6 +163,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.materialSortOffsets?.dispose();
 		this.rayIntersectionsStorage?.dispose();
 		this.shadowRayIntersectionsStorage?.dispose();
+		this.lightCacheRecords?.dispose();
 		this.mediumQueue?.dispose();
 		this.pixelQueue?.dispose();
 
@@ -277,6 +293,20 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 	}
 
+	// Sizes the light cache records to the pool. Paths in flight lose theirs, which only skips storing their light
+	_updateLightCacheRecords() {
+
+		const count = this.rayCount * MAX_CACHE_SURFACES;
+		if ( this.lightCacheRecords?.count !== count ) {
+
+			this.lightCacheRecords?.dispose();
+			this.lightCacheRecords = new GPUStorageBufferAttribute( count, lightCacheRecordStruct.getLength() );
+			this.lightCacheRecords.name = 'Light Cache Records';
+
+		}
+
+	}
+
 	// refills the slot lists after a pool resize
 	_listSlots( pixelCount ) {
 
@@ -335,6 +365,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		const {
 			logicKernel,
+			lightCacheKernel,
 			materialKernel,
 			countSortKeysKernel,
 			sortKeyOffsetsKernel,
@@ -389,7 +420,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		subsurfaceKernel.globalSeed = this.globalSeed;
 
 		// only sort with material graphs, with a key per graph plus one for none. Changing the graphs replaces this task
-		const { shadingModel } = this.context;
+		const { shadingModel, lightCache } = this.context;
 		const sortByMaterial = shadingModel.features.isUsed( 'MATERIAL_GRAPHS' );
 		const walksMedia = shadingModel.features.isUsed( 'SUBSURFACE' );
 		const sortKeyCount = sortByMaterial ? shadingModel.materialGraphs.graphs.length + 1 : 0;
@@ -509,6 +540,19 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				beginPassKernel.slotLists = this.slotLists;
 				this.dispatch( beginPassKernel, [ 1, 1, 1 ] );
 				this.dispatch( logicKernel, beginPassKernel.outputDispatch );
+
+				// read the light cached at the new hits, and store what the finished paths found
+				if ( lightCache ) {
+
+					this._updateLightCacheRecords();
+					lightCacheKernel.globalSeed = this.globalSeed;
+					lightCacheKernel.slotLists = this.slotLists;
+					lightCacheKernel.rayDataStorage = this.rayDataStorage;
+					lightCacheKernel.records = this.lightCacheRecords;
+					this.dispatch( lightCacheKernel, beginPassKernel.outputDispatch );
+					lightCache.update( this );
+
+				}
 
 				// the trace results are consumed, so only the slot state has to survive a resize
 				this._applyBudget( pixelCount, unfinishedPixels );

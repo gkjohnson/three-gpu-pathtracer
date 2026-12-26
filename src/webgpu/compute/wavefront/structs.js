@@ -87,6 +87,9 @@ const rayDataMembers = {
 	// the MIS weight of the staged hit's emission against sampling it as a light from the previous vertex
 	emissionWeight: 'float',
 
+	// the reflectance of the vertex's surface for the light cache, as square roots in 8 bits, or zero if it isn't stored
+	cacheReflectance: 'uint',
+
 };
 
 // The path's last surface hit, nested first, and its medium, nested at the end to share the ray data buffer
@@ -99,6 +102,21 @@ export const rayDataStruct = new DependentStructTypeNode( {
 
 const rayDataLength = new StructTypeNode( rayDataMembers ).getLength();
 rayDataStruct.getLength = () => hitRecordStruct.getLength() + rayDataLength + mediumStruct.getLength();
+
+// A surface a path stores its light at in the light cache, with "MAX_CACHE_SURFACES" per path slot. Its light is what's
+// added to the path's color past "startColor", times "scale"
+export const lightCacheRecordStruct = new StructTypeNode( {
+
+	// holds the path's throughput until MaterialKernel evaluates the surface
+	scale: 'vec3f',
+	cell: 'uint',
+
+	startColor: 'vec3f',
+
+	// the number of surfaces recorded, only set on the path's first record
+	surfaceCount: 'uint',
+
+}, 'LightCacheRecord' );
 
 // A ray queued for BVH traversal by the trace kernels. A "maxDist" of zero traces unbounded.
 export const traceQueuedRayStruct = new StructTypeNode( {

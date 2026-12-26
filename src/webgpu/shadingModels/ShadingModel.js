@@ -74,6 +74,7 @@ export class ShadingModel {
 			applyDispersion: null,
 			isAuxSurface: null,
 			isMatte: null,
+			getReflectance: null,
 		}, proxyFn );
 		this.textureAtlas = new AtlasTexture();
 		this.features = new MaterialFeatures();
@@ -138,6 +139,8 @@ export class ShadingModel {
 	 * - "fns.isAuxSurface": ( surface, scatter ) -> bool, whether the denoiser's guides show the surface rather than
 	 *   what it reflects or transmits. Defaults to true.
 	 * - "fns.isMatte": ( surface ) -> bool, whether the surface renders transparent to the camera. Defaults to false.
+	 * - "fns.getReflectance": ( surface, view ) -> vec3f, the share of the light arriving from all around that the surface
+	 *   reflects toward "view", for light caches. Zero for surfaces that can't use one, such as glass.
 	 */
 	updateFunctions() {
 
@@ -279,6 +282,16 @@ export class ShadingModel {
 			fn isMatte( surf: ${ structs.surfaceRecord } ) -> bool {
 
 				return false;
+
+			}
+
+		`;
+
+		fns.getReflectance = wgslTagFn/* wgsl */`
+
+			fn getReflectance( surf: ${ structs.surfaceRecord }, view: vec3f ) -> vec3f {
+
+				return surf.color;
 
 			}
 

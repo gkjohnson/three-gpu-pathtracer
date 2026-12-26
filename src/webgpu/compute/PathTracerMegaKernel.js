@@ -12,9 +12,9 @@ import {
 } from '../nodes/medium.wgsl.js';
 import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
-import { lightRecordStruct, hitRecordStruct, scatterRecordStruct, SCATTER_TRANSMISSION } from '../nodes/structs.wgsl.js';
+import { lightRecordStruct, hitRecordStruct, scatterRecordStruct, SCATTER_TRANSMISSION, MAX_CACHE_SURFACES, MIN_CACHE_WEIGHT } from '../nodes/structs.wgsl.js';
 import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
-import { ifFeature } from '../nodes/features.js';
+import { ifFeature, ifLightCache } from '../nodes/features.js';
 import { LIGHT_FAR_DISTANCE, getShadowRayFn } from '../nodes/lights.wgsl.js';
 import { dispersionColorWeightFunc, sampleDispersionWavelengthFunc } from '../nodes/material.wgsl.js';
 import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_TRANSPARENT, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../constants.js';
@@ -59,6 +59,10 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const applyDispersionFn = contextProxyFn( 'shadingModel.fns.applyDispersion' );
 		const isAuxSurfaceFn = contextProxyFn( 'shadingModel.fns.isAuxSurface' );
 		const isMatteFn = contextProxyFn( 'shadingModel.fns.isMatte' );
+		const getReflectanceFn = contextProxyFn( 'shadingModel.fns.getReflectance' );
+		const getCachedLightFn = contextProxyFn( 'lightCache.fns.getLight' );
+		const getCacheCellFn = contextProxyFn( 'lightCache.fns.getCell' );
+		const addCachedLightFn = contextProxyFn( 'lightCache.fns.addLight' );
 		const objectsStorage = contextProxy( 'bvhData.storage.objects' );
 
 		// environment resources
@@ -238,6 +242,14 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				var auxFound = false;
 				var auxAlbedo = vec3f( 0.0 );
 				var auxNormal = vec3f( 0.0 );
+
+				// the surfaces the path stores its light at in the light cache, as in "LightCacheRecord"
+				${ ifLightCache/* wgsl */`
+					var cacheCells: array<u32, ${ MAX_CACHE_SURFACES }>;
+					var cacheScales: array<vec3f, ${ MAX_CACHE_SURFACES }>;
+					var cacheStartColors: array<vec3f, ${ MAX_CACHE_SURFACES }>;
+					var cacheSurfaceCount = 0u;
+				` }
 
 				for ( var bounce = 0u; bounce < ${ maxBounces }; bounce ++ ) {
 
@@ -559,6 +571,44 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						// emission, gathered below
 						emission = surface.emission * emissionWeight;
 
+						// end the path with the light cached at the surface, or store the light it finds from here on
+						${ ifLightCache/* wgsl */`
+							let reflectance = ${ getReflectanceFn }( surface, view );
+							if ( any( reflectance > vec3f( 0.0 ) ) ) {
+
+								var cachedLight = vec4f( 0.0 );
+								if ( bounce > 0u ) {
+
+									cachedLight = ${ getCachedLightFn }( position, hit, ( rayStart + hit.dist ) / sqrt( scatterPdf ) );
+
+								}
+
+								if ( cachedLight.a > 0.0 ) {
+
+									let light = emission + reflectance * cachedLight.rgb / PI;
+									resultColor += vec4f( ${ clampPathContributionFunc }( throughputColor * light, bounce ), 0.0 );
+									break;
+
+								}
+
+								let weight = throughputColor * reflectance;
+								if ( cacheSurfaceCount < ${ MAX_CACHE_SURFACES }u && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) ) ) {
+
+									let cell = ${ getCacheCellFn }( position, hit );
+									if ( cell != 0u ) {
+
+										cacheCells[ cacheSurfaceCount ] = cell;
+										cacheScales[ cacheSurfaceCount ] = PI / weight;
+										cacheStartColors[ cacheSurfaceCount ] = resultColor.rgb + lightHitColor + ${ clampPathContributionFunc }( throughputColor * emission, bounce );
+										cacheSurfaceCount ++;
+
+									}
+
+								}
+
+							}
+						` }
+
 						// the previous vertex's light sample already passed a surface hidden from shadow rays, so this one
 						// skips lights behind it. Camera rays have no previous light sample
 						let isShadowHidden = isMISWeighted && objectInfo.visibleToShadowRays == 0u;
@@ -705,6 +755,14 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					resultColor.a = 1.0;
 
 				}
+
+				${ ifLightCache/* wgsl */`
+					for ( var i = 0u; i < cacheSurfaceCount; i ++ ) {
+
+						${ addCachedLightFn }( cacheCells[ i ], ( resultColor.rgb - cacheStartColors[ i ] ) * cacheScales[ i ] );
+
+					}
+				` }
 
 				let nextSampleCount = sampleCount + 1;
 				// store the color rows top down to match a rasterized render target
