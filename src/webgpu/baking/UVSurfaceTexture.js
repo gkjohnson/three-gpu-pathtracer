@@ -1,5 +1,4 @@
 /** @import { Object3D, WebGPURenderer } from 'three/webgpu' */
-/** @import { PathtracerBVHComputeData } from '../nodes/PathtracerBVHComputeData.js' */
 import {
 	BackSide,
 	FloatType,
@@ -7,7 +6,6 @@ import {
 	Mesh,
 	NearestFilter,
 	OrthographicCamera,
-	QuadMesh,
 	RendererUtils,
 	RenderTarget,
 	Scene,
@@ -17,7 +15,6 @@ import {
 import { uniform } from 'three/tsl';
 import { MaterialInstance } from '../materials/MaterialInstance.js';
 import { UVSurfaceMaterial } from '../materials/UVSurfaceMaterial.js';
-import { UVUncoverMaterial } from '../materials/UVUncoverMaterial.js';
 
 // how many times the meshes are shifted between the center and the edge of a texel
 const SHIFT_STEPS = 2;
@@ -30,10 +27,8 @@ let _rendererState;
 /**
  * Stores the position and normals of the surface at each texel of a uv atlas, by drawing the meshes at their "uv1".
  *
- * - Position texture: the world position. Alpha is the radius of the texel in world space, or 0 where there's no surface.
+ * - Position texture: the world position. Alpha is 1 where there's a surface.
  * - Normal texture: the face normal in rg and the shading normal in ba, octahedral encoded.
- *
- * Points are rounded by `UVSurfaceMaterial`, and moved out from inside other objects by `UVUncoverMaterial`.
  *
  * Instanced and batched meshes aren't supported.
  */
@@ -41,24 +36,21 @@ export class UVSurfaceTexture {
 
 	constructor() {
 
-		const options = {
+		this.renderTarget = new RenderTarget( 1, 1, {
+			count: 2,
 			type: FloatType,
 			depthBuffer: false,
 			generateMipmaps: false,
 			minFilter: NearestFilter,
 			magFilter: NearestFilter,
-		};
+		} );
 
-		this.renderTarget = new RenderTarget( 1, 1, { ...options, count: 2 } );
-		this._uncoveredTarget = new RenderTarget( 1, 1, options );
-
-		const [ drawnPositions, normalTexture ] = this.renderTarget.textures;
-		drawnPositions.name = 'position';
+		const [ positionTexture, normalTexture ] = this.renderTarget.textures;
+		positionTexture.name = 'position';
 		normalTexture.name = 'normal';
 		normalTexture.type = HalfFloatType;
-		this.positionTexture = this._uncoveredTarget.texture;
+		this.positionTexture = positionTexture;
 		this.normalTexture = normalTexture;
-		this._quad = new QuadMesh();
 
 		this._shift = uniform( new Vector2() );
 		this._material = new UVSurfaceMaterial( this._shift );
@@ -72,14 +64,12 @@ export class UVSurfaceTexture {
 	 *
 	 * @param {WebGPURenderer} renderer
 	 * @param {Object3D} root - A mesh or hierarchy whose meshes share one "uv1" atlas.
-	 * @param {PathtracerBVHComputeData} bvhData - The path traced scene.
 	 * @param {number} width
 	 * @param {number} height
 	 */
-	update( renderer, root, bvhData, width, height ) {
+	update( renderer, root, width, height ) {
 
 		this.renderTarget.setSize( width, height );
-		this._uncoveredTarget.setSize( width, height );
 		this._clearScene();
 
 		root.updateWorldMatrix( true, true );
@@ -137,13 +127,6 @@ export class UVSurfaceTexture {
 
 		}
 
-		// move points out of other objects
-		const [ drawnPositions, normalTexture ] = this.renderTarget.textures;
-		this._quad.material = new UVUncoverMaterial( drawnPositions, normalTexture, bvhData );
-		renderer.setRenderTarget( this._uncoveredTarget );
-		this._quad.render( renderer );
-		this._quad.material.dispose();
-
 		RendererUtils.restoreRendererState( renderer, _rendererState );
 
 	}
@@ -153,7 +136,6 @@ export class UVSurfaceTexture {
 		this._clearScene();
 		this._material.dispose();
 		this.renderTarget.dispose();
-		this._uncoveredTarget.dispose();
 
 	}
 

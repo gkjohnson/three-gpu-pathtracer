@@ -81,15 +81,6 @@ const getRoundedNormalFn = wgslTagFn/* wgsl */`
 	}
 `;
 
-// gets the texel's radius in world space
-const getTexelRadiusFn = wgslTagFn/* wgsl */`
-	fn getTexelRadius( position: vec3f ) -> f32 {
-
-		return 0.5 * ( length( dpdx( position ) ) + length( dpdy( position ) ) );
-
-	}
-`;
-
 /**
  * Draws a mesh at its "uv1" and outputs its world position and normals. Takes a `normalMap` or `normalNode`. Positions are
  * moved onto the round surface the vertex normals describe, so the triangles don't show in the shadows.
@@ -127,7 +118,7 @@ export class UVSurfaceMaterial extends NodeMaterial {
 		const rounding = getRoundingFn( positionLocal, plane, modelWorldMatrix, faceNormal, isFlat );
 		const roundedNormal = getRoundedNormalFn( normalWorldGeometry, faceNormal, rounding, side );
 		this.fragmentNode = mrt( {
-			position: vec4( positionWorld.add( rounding ), getTexelRadiusFn( positionWorld ) ),
+			position: vec4( positionWorld.add( rounding ), 1 ),
 			normal: vec4( packNormalToOctahedral( roundedNormal ), packNormalToOctahedral( normal ) ),
 		} );
 		this._shift = shift;
