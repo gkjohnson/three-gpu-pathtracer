@@ -12,6 +12,5 @@ export const ifContext = isUsed => ( tokens, ...args ) => {
 // e.g. ${ ifFeature( 'FOG' )/* wgsl */`if ( materialMedium.fogVolume ) { ... }` }. The kernel context needs the shading model
 export const ifFeature = feature => ifContext( ( { shadingModel } ) => shadingModel.features.isUsed( feature ) );
 
-// code that's only included for cameras that give the first surface, or for cameras whose rays are traced to it
+// code that's only included for cameras that also give the first surface
 export const ifCameraSurface = ifContext( ( { bvhData } ) => bvhData.hasCameraSurface );
-export const ifCameraRay = ifContext( ( { bvhData } ) => ! bvhData.hasCameraSurface );
