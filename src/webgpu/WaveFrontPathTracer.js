@@ -572,6 +572,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				materialKernel.shadowRayQueue = shadowRayQueue;
 				materialKernel.slotLists = slotLists;
 				materialKernel.materialSortIndices = materialSortIndices;
+				materialKernel.targetDimensions.copy( targetDimensions );
 				this.dispatch( materialKernel, shadeDispatch );
 
 			}

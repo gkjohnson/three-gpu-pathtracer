@@ -76,6 +76,10 @@ export class OIDNDenoiser extends EventDispatcher {
 	 * @param {string} [options.colorWeightsUrl] - Weights for the color only model, needed only
 	 * when `useAuxiliaryBuffers` is `false`.
 	 * @param {boolean} [options.useAuxiliaryBuffers]
+	 * @param {function(Texture,Texture,Texture):Object|null} [options.onBeforeDenoise] - Called by
+	 * `update` with the path traced color and the albedo and normal images, null when unused. Returns
+	 * an object with the `color`, `albedo` or `normal` images to denoise in their place, the others
+	 * are kept. The returned textures are read until the pass completes.
 	 */
 	constructor( options = {} ) {
 
@@ -85,6 +89,7 @@ export class OIDNDenoiser extends EventDispatcher {
 			auxWeightsUrl,
 			colorWeightsUrl,
 			useAuxiliaryBuffers = true,
+			onBeforeDenoise = null,
 		} = options;
 
 		let { loadDenoiser } = options;
@@ -113,6 +118,8 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		// `false` falls back to the color only model, which is blurrier but needs no auxiliary buffers
 		this.useAuxiliaryBuffers = useAuxiliaryBuffers;
+
+		this.onBeforeDenoise = onBeforeDenoise;
 
 		this.renderer = null;
 
@@ -173,8 +180,18 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		}
 
+		let color = target;
+		if ( this.onBeforeDenoise ) {
+
+			const images = this.onBeforeDenoise( color, albedo, normal );
+			color = images.color ?? color;
+			albedo = images.albedo ?? albedo;
+			normal = images.normal ?? normal;
+
+		}
+
 		// a failure, such as the weights failing to download, is reported once rather than every frame
-		this.denoise( target, albedo, normal ).catch( error => {
+		this.denoise( color, albedo, normal ).catch( error => {
 
 			this._failed = true;
 			this.dispatchEvent( { type: 'error', error } );

@@ -914,9 +914,10 @@ export class WebGPUPathTracer extends EventDispatcher {
 			// whether camera rays may start inside a volume
 			cameraInVolume: uniform( 1, 'uint' ),
 
-			// the camera's ray function, and its uniforms
+			// the camera's functions, and its uniforms
 			camera: {
 				getCameraRay: null,
+				getCameraSurface: null,
 				viewMatrix: uniform( new Matrix4() ),
 				worldMatrix: uniform( new Matrix4() ),
 				normalMatrix: uniform( new Matrix3() ),
@@ -1387,10 +1388,11 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
-	 * Replaces the shading model and recompiles the kernels.
+	 * Replaces the shading model and recompiles the kernels. The model evaluates every surface the
+	 * paths hit, so a custom one can bake quantities other than the rendered color, as
+	 * `AOMapShadingModel` does.
 	 *
 	 * @param {ShadingModel} shadingModel
-	 * @private
 	 */
 	setShadingModel( shadingModel ) {
 
@@ -1428,11 +1430,14 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Replaces the camera the rays are generated from. `ArrayCamera` renders each camera in its viewport. Cameras with
-	 * a `getCameraRayFn`, such as `PhysicalCamera` and `EquirectCamera`, provide their own ray generation, and optionally
-	 * `getRayOriginBounds( box, boundsToWorld )`, the bounds of where their rays start in camera space.
-	 * Its WGSL `getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray ) -> bool` receives the
-	 * pixel to render and a `[ 0, 1 )` random sample for the point within it, and returns false to skip
-	 * the pixel.
+	 * a `getCameraRayFn`, such as `PhysicalCamera` and `EquirectCamera`, provide their own ray generation: a WGSL
+	 * `getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray ) -> bool` given the pixel to render,
+	 * where pixel row 0 is v = 0, and a `[ 0, 1 )` random sample for the point within it. Returning `false`
+	 * marks the pixel finished, with no content. The kernel context exposes the scene data as `bvhData`, so
+	 * the function can read the geometry and materials through `contextProxy` and `contextProxyFn`. Its
+	 * `update( pathTracer )` is called when the scene, camera or size changes. Optionally
+	 * `getRayOriginBounds( box, boundsToWorld )` gives the bounds of where their rays start in camera space.
+	 * An optional `surfaceFn` sets the first surface, as in `LightmapCamera`.
 	 *
 	 * @param {Camera} camera
 	 */
@@ -1488,7 +1493,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 		}
 
 		this._context.camera.getCameraRay = this._cameraRayFnHandle.fn;
-		this._cameraRayFnHandle.update();
+		this._context.camera.getCameraSurface = this._cameraRayFnHandle.surfaceFn ?? null;
+		this._cameraRayFnHandle.update( this );
 		this._updateCameraUniforms();
 		this._updateCameraInVolume();
 		this._pathTracer.rebuild();
@@ -1539,7 +1545,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	updateCamera() {
 
 		const { _cameraRayFnHandle, _pathTracer } = this;
-		if ( _cameraRayFnHandle.update() ) {
+		if ( _cameraRayFnHandle.update( this ) ) {
 
 			_pathTracer.rebuild();
 
@@ -1679,7 +1685,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			this._size.set( x, y );
 
-			// cameras can depend on the size
+			// cameras can depend on the size, such as UVMapCamera
 			if ( this._cameraRayFnHandle ) {
 
 				this.updateCamera();

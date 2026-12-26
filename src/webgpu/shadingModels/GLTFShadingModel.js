@@ -28,7 +28,7 @@ import { rand2, RNG_INDEX_SCATTER_DIRECTION, RNG_INDEX_SCATTER_TYPE } from '../n
 import { ifFeature } from '../nodes/features.js';
 import { TurquinTexture } from '../TurquinTexture.js';
 import { MaterialGraphs } from '../materialGraphs/MaterialGraphs.js';
-import { iorToF0Func, schlickFresnelFunc, schlickFresnelVecFunc, dielectricFresnelFunc } from '../nodes/utils.wgsl.js';
+import { iorToF0Func, schlickFresnelFunc, schlickFresnelVecFunc, dielectricFresnelFunc, getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
 
 const _emissive = /* @__PURE__ */ new Vector3();
 const _luminanceCoefficients = /* @__PURE__ */ new Vector3();
@@ -156,6 +156,38 @@ export class GLTFShadingModel extends ShadingModel {
 		} );
 
 		const surfaceRecordStruct = structs.surfaceRecord;
+		fns.initSurfaceRecord = wgslTagFn/* wgsl */`
+
+			fn initSurfaceRecord( normal: vec3f, faceNormal: vec3f ) -> ${ surfaceRecordStruct } {
+
+				var surf: ${ surfaceRecordStruct };
+				surf.frontFace = true;
+				surf.faceNormal = faceNormal;
+				surf.normal = normal;
+				surf.normalBasis = ${ getBasisFromNormalFunc }( normal );
+				surf.normalInvBasis = transpose( surf.normalBasis );
+
+				surf.color = vec3f( 1.0 );
+				surf.opacity = 1.0;
+				surf.roughness = 1.0;
+				surf.specularColor = vec3f( 1.0 );
+
+				// no reflections. Set "ior", "eta", "f0" and "specularIntensity" together to add them
+				surf.ior = 1.0;
+				surf.eta = 1.0;
+
+				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
+					surf.clearcoatNormal = surf.normal;
+					surf.clearcoatBasis = surf.normalBasis;
+					surf.clearcoatInvBasis = surf.normalInvBasis;
+				` }
+
+				return surf;
+
+			}
+
+		`;
+
 		const bsdfEvalFunc = wgslTagFn/* wgsl */`
 
 			// The material is organized as one scoped block per lobe in cascade order - clearcoat,
