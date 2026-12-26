@@ -79,7 +79,7 @@ export class AOMapShadingModel extends ShadingModel {
 		const objects = contextProxy( 'bvhData.storage.objects' );
 
 		// the shading normal for the hemisphere, the opacity for transparent surfaces, and the hit's
-		// occlusion as its emission
+		// openness as its emission
 		fns.getSurfaceRecord = wgslTagFn/* wgsl */`
 
 			fn getSurfaceRecord(
@@ -123,10 +123,10 @@ export class AOMapShadingModel extends ShadingModel {
 				normal = ${ ensureValidReflectionNormal }( normal, faceNormal, view );
 
 				// occluders past the radius count as open
-				var occlusion = step( ${ radius }, hit.dist );
+				var openness = step( ${ radius }, hit.dist );
 				if ( ${ falloff } != 0u ) {
 
-					occlusion = smoothstep( 0.0, ${ radius }, hit.dist );
+					openness = smoothstep( 0.0, ${ radius }, hit.dist );
 
 				}
 
@@ -135,7 +135,7 @@ export class AOMapShadingModel extends ShadingModel {
 				var surf: ${ structs.surfaceRecord };
 				surf.normal = normal;
 				surf.color = vec3f( 1.0 );
-				surf.emission = vec3f( occlusion );
+				surf.emission = vec3f( openness );
 				surf.opacity = ${ fns.getHitOpacity }( materialIndex, objectColor.a, hit.indices, attributesOffset, hit.barycoord, side );
 				return surf;
 
