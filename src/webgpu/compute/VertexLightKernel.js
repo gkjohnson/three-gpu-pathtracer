@@ -1,4 +1,4 @@
-import { FloatType, RedFormat, RedIntegerFormat, RGIntegerFormat, StorageBufferAttribute, UnsignedIntType } from 'three/webgpu';
+import { FloatType, RedFormat, RGIntegerFormat, StorageBufferAttribute, UnsignedIntType } from 'three/webgpu';
 import { globalId, storage, texture, textureStore, uniform } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { ComputeKernel } from './ComputeKernel.js';
@@ -7,28 +7,26 @@ import { LinearDataTexture } from '../LinearDataTexture.js';
 import { SAMPLE_COUNT_MASK } from '../constants.js';
 import { linearTextureLoadFn, linearTextureLoadUintFn } from '../nodes/utils.wgsl.js';
 
-// Writes the light at each vertex of a mesh, by averaging the triangle corners that touch it
+// Averages the pixels baked for each vertex of a mesh, and writes the result to an attribute
 export class VertexLightKernel extends ComputeKernel {
 
 	constructor() {
 
-		// empty until "setCorners" is called
+		// empty until "setPixels" is called
 		const emptyRanges = new LinearDataTexture( new Uint32Array( 0 ), 2, RGIntegerFormat, UnsignedIntType );
-		const emptyPixels = new LinearDataTexture( new Uint32Array( 0 ), 1, RedIntegerFormat, UnsignedIntType );
 		const emptyAreas = new LinearDataTexture( new Float32Array( 0 ), 1, RedFormat, FloatType );
 
 		const params = {
 
-			// the mesh's vertices in "cornerRanges"
+			// the mesh's vertices in "pixelRanges"
 			vertexStart: uniform( 0, 'uint' ),
 			vertexCount: uniform( 0, 'uint' ),
 
-			// where each vertex's corners start and end in the lists below
-			cornerRanges: texture( emptyRanges ),
+			// the start and end of each vertex's pixels
+			pixelRanges: texture( emptyRanges ),
 
-			// the pixel each corner is baked in, and the area of its triangle
-			cornerPixels: texture( emptyPixels ),
-			cornerAreas: texture( emptyAreas ),
+			// the area of the triangle each pixel is on
+			pixelAreas: texture( emptyAreas ),
 
 			outputTarget: textureStore( createOutputTarget() ).toReadOnly(),
 			sampleCountTarget: textureStore( createSampleCountTarget() ).toReadOnly(),
@@ -37,7 +35,7 @@ export class VertexLightKernel extends ComputeKernel {
 			globalId: globalId,
 		};
 
-		const { cornerRanges, cornerPixels, cornerAreas, outputTarget, sampleCountTarget, target } = params;
+		const { pixelRanges, pixelAreas, outputTarget, sampleCountTarget, target } = params;
 		const fn = wgslTagFn/* wgsl */`
 			fn compute( vertexStart: u32, vertexCount: u32, globalId: vec3u ) -> void {
 
@@ -49,17 +47,13 @@ export class VertexLightKernel extends ComputeKernel {
 				}
 
 				let dims = textureDimensions( ${ outputTarget } );
-				let range = ${ linearTextureLoadUintFn }( ${ cornerRanges }, vertexStart + vertex );
+				let range = ${ linearTextureLoadUintFn }( ${ pixelRanges }, vertexStart + vertex );
 				var lightSum = vec3f( 0.0 );
 				var weightSum = 0.0;
 				for ( var i = range.x; i < range.y; i ++ ) {
 
-					let pixelIndex = ${ linearTextureLoadUintFn }( ${ cornerPixels }, i ).r;
-					let area = ${ linearTextureLoadFn }( ${ cornerAreas }, i ).r;
-					let pixel = vec2u( pixelIndex % dims.x, pixelIndex / dims.x );
-					let samples = textureLoad( ${ sampleCountTarget }, pixel ).r & ${ SAMPLE_COUNT_MASK }u;
-
 					// the output's rows are flipped
+					let pixel = vec2u( i % dims.x, i / dims.x );
 					let texel = vec2u( pixel.x, dims.y - 1u - pixel.y );
 					let light = vec3f(
 						textureLoad( ${ outputTarget }, texel, 0 ).r,
@@ -67,6 +61,8 @@ export class VertexLightKernel extends ComputeKernel {
 						textureLoad( ${ outputTarget }, texel, 2 ).r,
 					);
 
+					let area = ${ linearTextureLoadFn }( ${ pixelAreas }, i ).r;
+					let samples = textureLoad( ${ sampleCountTarget }, pixel ).r & ${ SAMPLE_COUNT_MASK }u;
 					let weight = area * f32( samples );
 					lightSum += weight * light;
 					weightSum += weight;
@@ -88,27 +84,25 @@ export class VertexLightKernel extends ComputeKernel {
 
 	}
 
-	setCorners( ranges, pixels, areas ) {
+	setPixels( ranges, areas ) {
 
-		this.disposeCorners();
-		this.cornerRanges = new LinearDataTexture( new Uint32Array( ranges ), 2, RGIntegerFormat, UnsignedIntType );
-		this.cornerPixels = new LinearDataTexture( new Uint32Array( pixels ), 1, RedIntegerFormat, UnsignedIntType );
-		this.cornerAreas = new LinearDataTexture( new Float32Array( areas ), 1, RedFormat, FloatType );
-
-	}
-
-	disposeCorners() {
-
-		this.cornerRanges.dispose();
-		this.cornerPixels.dispose();
-		this.cornerAreas.dispose();
+		this._disposeTextures();
+		this.pixelRanges = new LinearDataTexture( new Uint32Array( ranges ), 2, RGIntegerFormat, UnsignedIntType );
+		this.pixelAreas = new LinearDataTexture( new Float32Array( areas ), 1, RedFormat, FloatType );
 
 	}
 
 	dispose() {
 
 		super.dispose();
-		this.disposeCorners();
+		this._disposeTextures();
+
+	}
+
+	_disposeTextures() {
+
+		this.pixelRanges.dispose();
+		this.pixelAreas.dispose();
 
 	}
 

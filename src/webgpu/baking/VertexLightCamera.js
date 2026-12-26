@@ -36,8 +36,8 @@ const _triangle = /* @__PURE__ */ new Triangle();
  * Camera for baking the light at each vertex of a set of meshes. The light is written to a `bakedLight` attribute, which can
  * be used as a material's `lightMapNode`. The meshes don't have to be in the scene the light comes from.
  *
- * Each pixel bakes one corner of a triangle, and the camera sets the path tracer's size to fit them. Turn off the path
- * tracer's `synchronizeRenderSize`, `renderToCanvas` and `dynamicLowRes`.
+ * Each pixel bakes one corner of a triangle, and each vertex gets the average of the corners that touch it. The camera sets
+ * the path tracer's size to fit them, so turn off its `synchronizeRenderSize`, `renderToCanvas` and `dynamicLowRes`.
  *
  * Meshes need normals and can't share a geometry. Instanced and batched meshes aren't baked. Double sided meshes only bake
  * their front, so add a flipped copy of the triangles to bake both sides.
@@ -59,10 +59,10 @@ export class VertexLightCamera extends Camera {
 		this._positions = texture( emptyPositions );
 		this._normals = texture( emptyNormals );
 
-		// the three vertices of each triangle
-		const emptyTriangles = new LinearDataTexture( new Uint32Array( 0 ), 4, RGBAIntegerFormat, UnsignedIntType );
-		this._triangles = texture( emptyTriangles );
-		this._triangleCount = uniform( 0, 'uint' );
+		// the vertices of each pixel's triangle, starting with the corner it bakes
+		const emptyVertices = new LinearDataTexture( new Uint32Array( 0 ), 4, RGBAIntegerFormat, UnsignedIntType );
+		this._pixelVertices = texture( emptyVertices );
+		this._pixelCount = uniform( 0, 'uint' );
 
 		// the index of each mesh's first vertex
 		this._vertexStarts = new Map();
@@ -73,22 +73,7 @@ export class VertexLightCamera extends Camera {
 
 	getCameraRayFn() {
 
-		const { _positions, _normals, _triangles, _triangleCount } = this;
-
-		// picks a random point on the triangle, favoring points near the corner
-		const getBarycoordFn = wgslTagFn/* wgsl */`
-			fn getCornerBarycoord( corner: u32, sample: vec2f ) -> vec3f {
-
-				// the inverse of smoothstep
-				let weight = 0.5 - sin( asin( 1.0 - 2.0 * sample.x ) / 3.0 );
-				var result: vec3f;
-				result[ corner ] = weight;
-				result[ ( corner + 1u ) % 3u ] = ( 1.0 - weight ) * sample.y;
-				result[ ( corner + 2u ) % 3u ] = ( 1.0 - weight ) * ( 1.0 - sample.y );
-				return result;
-
-			}
-		`;
+		const { _positions, _normals, _pixelVertices, _pixelCount } = this;
 
 		return {
 
@@ -96,17 +81,14 @@ export class VertexLightCamera extends Camera {
 			surfaceFn: wgslTagFn/* wgsl */`
 				fn getCornerSurface( pixel: vec2u, sample: vec2f, resolution: vec2f, surface: ptr<function, ${ cameraSurfaceStruct }> ) -> bool {
 
-					// every three pixels are the corners of a triangle
 					let pixelIndex = pixel.y * u32( resolution.x ) + pixel.x;
-					let triangle = pixelIndex / 3u;
-					let corner = pixelIndex % 3u;
-					if ( triangle >= ${ _triangleCount } ) {
+					if ( pixelIndex >= ${ _pixelCount } ) {
 
 						return false;
 
 					}
 
-					let vertices = ${ linearTextureLoadUintFn }( ${ _triangles }, triangle );
+					let vertices = ${ linearTextureLoadUintFn }( ${ _pixelVertices }, pixelIndex );
 					let positionA = ${ linearTextureLoadFn }( ${ _positions }, vertices.x ).xyz;
 					let positionB = ${ linearTextureLoadFn }( ${ _positions }, vertices.y ).xyz;
 					let positionC = ${ linearTextureLoadFn }( ${ _positions }, vertices.z ).xyz;
@@ -114,10 +96,14 @@ export class VertexLightCamera extends Camera {
 					let normalB = ${ linearTextureLoadFn }( ${ _normals }, vertices.y ).xyz;
 					let normalC = ${ linearTextureLoadFn }( ${ _normals }, vertices.z ).xyz;
 
-					let barycoord = ${ getBarycoordFn }( corner, sample );
-					let position = barycoord.x * positionA + barycoord.y * positionB + barycoord.z * positionC;
+					// pick a random point on the triangle, favoring points near A, with the inverse of smoothstep
+					let a = 0.5 - sin( asin( 1.0 - 2.0 * sample.x ) / 3.0 );
+					let b = ( 1.0 - a ) * sample.y;
+					let c = 1.0 - a - b;
+
+					let position = a * positionA + b * positionB + c * positionC;
 					let faceNormal = normalize( cross( positionB - positionA, positionC - positionA ) );
-					var normal = normalize( barycoord.x * normalA + barycoord.y * normalB + barycoord.z * normalC );
+					var normal = normalize( a * normalA + b * normalB + c * normalC );
 					if ( dot( normal, faceNormal ) < 0.0 ) {
 
 						normal = - normal;
@@ -144,9 +130,8 @@ export class VertexLightCamera extends Camera {
 
 				this._updateGeometry();
 
-				// a square with a pixel for each corner
-				const cornerCount = 3 * _triangleCount.value;
-				const size = Math.max( Math.ceil( Math.sqrt( cornerCount ) ), 1 );
+				// a square that fits all the pixels
+				const size = Math.max( Math.ceil( Math.sqrt( _pixelCount.value ) ), 1 );
 				this._isResizing = true;
 				pathTracer.setSize( size, size );
 				this._isResizing = false;
@@ -190,7 +175,7 @@ export class VertexLightCamera extends Camera {
 
 		this._positions.value.dispose();
 		this._normals.value.dispose();
-		this._triangles.value.dispose();
+		this._pixelVertices.value.dispose();
 
 	}
 
@@ -211,15 +196,16 @@ export class VertexLightCamera extends Camera {
 		} );
 
 		const { positions, normals } = this._readVertices( meshes );
-		const { triangles, corners } = this._readTriangles( meshes, positions );
+		const corners = this._readCorners( meshes, positions );
 		const mergedVertices = this._mergeVertices( positions, normals );
-		this._updateKernel( corners, mergedVertices );
+		const { pixelVertices, pixelAreas, pixelRanges } = this._assignPixels( corners, mergedVertices );
+		this._kernel.setPixels( pixelRanges, pixelAreas );
 
 		this._disposeTextures();
 		this._positions.value = new LinearDataTexture( new Float32Array( positions ), 4, RGBAFormat, FloatType );
 		this._normals.value = new LinearDataTexture( new Float32Array( normals ), 4, RGBAFormat, FloatType );
-		this._triangles.value = new LinearDataTexture( new Uint32Array( triangles ), 4, RGBAIntegerFormat, UnsignedIntType );
-		this._triangleCount.value = triangles.length / 4;
+		this._pixelVertices.value = new LinearDataTexture( new Uint32Array( pixelVertices ), 4, RGBAIntegerFormat, UnsignedIntType );
+		this._pixelCount.value = corners.length;
 
 	}
 
@@ -258,10 +244,9 @@ export class VertexLightCamera extends Camera {
 
 	}
 
-	// lists the vertices of each triangle, and the vertex, pixel and triangle area of each corner
-	_readTriangles( meshes, positions ) {
+	// lists the corners of each triangle: the corner's vertex, then the triangle's other two, and the triangle's area
+	_readCorners( meshes, positions ) {
 
-		const triangles = [];
 		const corners = [];
 		meshes.forEach( mesh => {
 
@@ -302,11 +287,9 @@ export class VertexLightCamera extends Camera {
 
 					}
 
-					const pixel = corners.length;
-					corners.push( { vertex: a, pixel, area } );
-					corners.push( { vertex: b, pixel: pixel + 1, area } );
-					corners.push( { vertex: c, pixel: pixel + 2, area } );
-					triangles.push( a, b, c, 0 );
+					corners.push( { vertices: [ a, b, c ], area } );
+					corners.push( { vertices: [ b, c, a ], area } );
+					corners.push( { vertices: [ c, a, b ], area } );
 
 				}
 
@@ -314,7 +297,7 @@ export class VertexLightCamera extends Camera {
 
 		} );
 
-		return { triangles, corners };
+		return corners;
 
 	}
 
@@ -335,32 +318,33 @@ export class VertexLightCamera extends Camera {
 
 	}
 
-	// lists the corners that touch each merged vertex for the kernel
-	_updateKernel( corners, mergedVertices ) {
+	// gives each corner a pixel, with the corners that touch the same merged vertex next to each other
+	_assignPixels( corners, mergedVertices ) {
 
 		const cornerLists = [];
 		mergedVertices.forEach( mergedVertex => cornerLists[ mergedVertex ] = [] );
-		corners.forEach( corner => cornerLists[ mergedVertices[ corner.vertex ] ].push( corner ) );
+		corners.forEach( corner => cornerLists[ mergedVertices[ corner.vertices[ 0 ] ] ].push( corner ) );
 
-		const pixels = [];
-		const areas = [];
-		const mergedRanges = cornerLists.map( list => {
+		const pixelVertices = [];
+		const pixelAreas = [];
+		const mergedRanges = [];
+		cornerLists.forEach( list => {
 
-			const start = pixels.length;
-			list.forEach( ( { pixel, area } ) => {
+			const start = pixelAreas.length;
+			list.forEach( ( { vertices, area } ) => {
 
-				pixels.push( pixel );
-				areas.push( area );
+				pixelVertices.push( ...vertices, 0 );
+				pixelAreas.push( area );
 
 			} );
 
-			return [ start, pixels.length ];
+			mergedRanges.push( [ start, pixelAreas.length ] );
 
 		} );
 
-		const ranges = [];
-		mergedVertices.forEach( mergedVertex => ranges.push( ...mergedRanges[ mergedVertex ] ) );
-		this._kernel.setCorners( ranges, pixels, areas );
+		const pixelRanges = [];
+		mergedVertices.forEach( mergedVertex => pixelRanges.push( ...mergedRanges[ mergedVertex ] ) );
+		return { pixelVertices, pixelAreas, pixelRanges };
 
 	}
 
