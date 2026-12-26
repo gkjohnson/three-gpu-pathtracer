@@ -34,15 +34,6 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 			// settings
 			globalSeed: uniform( 0, 'uint' ),
-			maxBounces: uniform( 5, 'uint' ),
-			maxTransparentBounces: uniform( 5, 'uint' ),
-			maxDiffuseBounces: uniform( 4, 'uint' ),
-			maxGlossyBounces: uniform( 4, 'uint' ),
-			maxTransmissiveBounces: uniform( 12, 'uint' ),
-			maxSubsurfaceBounces: uniform( 256, 'uint' ),
-			maxFogBounces: uniform( 0, 'uint' ),
-			cameraInVolume: uniform( 1, 'uint' ),
-			maxSamples: uniform( 0, 'uint' ),
 
 			accumulateAux: uniform( 0, 'uint' ),
 
@@ -80,6 +71,15 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const misEnabled = contextProxy( 'misEnabled' );
 		const transmissiveBackground = contextProxy( 'transmissiveBackground' );
 		const filterGlossy = contextProxy( 'filterGlossy' );
+		const maxBounces = contextProxy( 'maxBounces' );
+		const maxTransparentBounces = contextProxy( 'maxTransparentBounces' );
+		const maxDiffuseBounces = contextProxy( 'maxDiffuseBounces' );
+		const maxGlossyBounces = contextProxy( 'maxGlossyBounces' );
+		const maxTransmissiveBounces = contextProxy( 'maxTransmissiveBounces' );
+		const maxSubsurfaceBounces = contextProxy( 'maxSubsurfaceBounces' );
+		const maxFogBounces = contextProxy( 'maxFogBounces' );
+		const maxSamples = contextProxy( 'maxSamples' );
+		const cameraInVolume = contextProxy( 'cameraInVolume' );
 
 		// analytic scene lights pulled off the lightsInfo provider ( LightsInfoNode )
 		const getDirectLightFn = contextProxyFn( 'lightsInfo.getDirectLight' );
@@ -94,7 +94,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const getLightContributionFn = wgslTagFn/* wgsl */`
 			fn getLightContribution(
 				lightRec: ${ lightRecordStruct }, evalColor: vec3f, evalPdf: f32, hitPoint: vec3f, hitNormal: vec3f, stack: ${ mediumStackStruct },
-				throughput: vec3f, bounce: u32, maxBounces: u32,
+				throughput: vec3f, bounce: u32,
 			) -> vec3f {
 
 				if ( evalPdf <= 0.0 ) {
@@ -120,7 +120,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 				return ${ getDirectLightFn }(
 					lightRec.pdf, lightRec.emission, lightRec.lightType, evalColor, evalPdf,
-					transmittance, shadowHit.skippedOcclusion, throughput, bounce + 1u, maxBounces,
+					transmittance, shadowHit.skippedOcclusion, throughput, bounce + 1u, ${ maxBounces },
 				);
 
 			}
@@ -139,15 +139,6 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 				// settings
 				globalSeed: u32,
-				maxBounces: u32,
-				maxTransparentBounces: u32,
-				maxDiffuseBounces: u32,
-				maxGlossyBounces: u32,
-				maxTransmissiveBounces: u32,
-				maxSubsurfaceBounces: u32,
-				maxFogBounces: u32,
-				cameraInVolume: u32,
-				maxSamples: u32,
 
 				accumulateAux: u32,
 
@@ -171,7 +162,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 				// skip the pixel once it has hit the sample limit
 				let sampleCount = textureLoad( ${ params.sampleCountTarget }, indexUV ).r & ${ SAMPLE_COUNT_MASK }u;
-				if ( maxSamples != 0u && sampleCount >= maxSamples ) {
+				if ( ${ maxSamples } != 0u && sampleCount >= ${ maxSamples } ) {
 
 					return;
 
@@ -185,9 +176,9 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				if ( ! ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray ) ) {
 
 					// a declined pixel never takes a sample, so with a cap it counts as finished
-					if ( maxSamples != 0u ) {
+					if ( ${ maxSamples } != 0u ) {
 
-						textureStore( ${ params.sampleCountTarget }, indexUV, vec4( maxSamples ) );
+						textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ${ maxSamples } ) );
 
 					}
 
@@ -231,7 +222,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 				// the medium the camera ray starts in
 				var cameraStack = ${ getEmptyMediumStackFn }();
-				if ( cameraInVolume != 0u ) {
+				if ( ${ cameraInVolume } != 0u ) {
 
 					cameraStack = ${ getMediumStackAtPointFn }( ray.origin );
 
@@ -248,7 +239,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				var auxAlbedo = vec3f( 0.0 );
 				var auxNormal = vec3f( 0.0 );
 
-				for ( var bounce = 0u; bounce < maxBounces; bounce ++ ) {
+				for ( var bounce = 0u; bounce < ${ maxBounces }; bounce ++ ) {
 
 					// TraceRayKernel
 					// trace the queued segment, in fog up to a sampled scatter distance as "queueRay" does
@@ -277,7 +268,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 							var stepWeight = vec3f( 0.0 );
 							let walkStep = ${ walkMediumStepFn }(
-								medium, throughputColor, maxSubsurfaceBounces,
+								medium, throughputColor, ${ maxSubsurfaceBounces },
 								&traceRay, isCameraPath, &hitResult, &stepWeight, &subsurfaceBounces,
 							);
 							throughputColor *= stepWeight;
@@ -473,7 +464,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							scatterRec.direction = ${ sampleHenyeyGreensteinFn }( ray.direction, medium.anisotropy, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DIRECTION } ) );
 							scatterRec.pdf = ${ henyeyGreensteinPdfFn }( dot( ray.direction, scatterRec.direction ), medium.anisotropy );
 							scatterRec.color = vec3f( scatterRec.pdf );
-							isTerminated = fogBounces >= maxFogBounces;
+							isTerminated = fogBounces >= ${ maxFogBounces };
 							isCameraPath = false;
 							fogBounces ++;
 
@@ -518,7 +509,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						if ( passesThrough ) {
 
 							// out of transparent bounces
-							if ( alphaDepth >= maxTransparentBounces ) {
+							if ( alphaDepth >= ${ maxTransparentBounces } ) {
 
 								break;
 
@@ -609,7 +600,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						isCameraPath = isCameraPath && isTransmissive;
 
 						// the bounce also counts toward its kind's limit
-						let maxTypeBounces = vec3u( maxDiffuseBounces, maxGlossyBounces, maxTransmissiveBounces );
+						let maxTypeBounces = vec3u( ${ maxDiffuseBounces }, ${ maxGlossyBounces }, ${ maxTransmissiveBounces } );
 						isTerminated = isTerminated || ${ countBounceFn }( &bounceCounts, scatterRec.scatterType, maxTypeBounces );
 
 						// transmitting through a surface hidden from shadow rays keeps the previous vertex's pdf for MIS, like
@@ -650,7 +641,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 					// finished paths skip the bounce but still gather the vertex's light below
 					let newBounce = hit.bounce + 1u;
-					isTerminated = isTerminated || newBounce >= maxBounces;
+					isTerminated = isTerminated || newBounce >= ${ maxBounces };
 
 					// Russian roulette from the second vertex on, as in Cycles' path_state_continuation_probability
 					if ( ! isTerminated && hit.bounce >= 1u ) {
@@ -671,7 +662,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					// the vertex's light sample and emission, with the pre-scatter throughput, clamped at the segment's depth
 					if ( lightRec.pdf > 0.0 ) {
 
-						let directLight = ${ getLightContributionFn }( lightRec, lightEvalColor, lightEvalPdf, shadowHitPoint, shadowHitNormal, shadowStack, throughputColor, bounce, maxBounces );
+						let directLight = ${ getLightContributionFn }( lightRec, lightEvalColor, lightEvalPdf, shadowHitPoint, shadowHitNormal, shadowStack, throughputColor, bounce );
 						resultColor += vec4f( directLight, 0.0 );
 
 					}

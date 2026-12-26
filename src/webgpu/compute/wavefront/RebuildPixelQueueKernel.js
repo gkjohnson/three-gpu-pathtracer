@@ -3,7 +3,7 @@ import { StorageBufferAttribute } from 'three/webgpu';
 import { uniform, storageStruct, textureStore, globalId } from 'three/tsl';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { createSampleCountTarget } from '../targets.js';
-import { wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { contextProxy, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK } from '../../constants.js';
 import { pixelQueueStruct } from './structs.js';
 
@@ -13,15 +13,16 @@ export class RebuildPixelQueueKernel extends ComputeKernel {
 	constructor() {
 
 		const params = {
-			maxSamples: uniform( 0, 'uint' ),
 			targetDimensions: uniform( new Vector2() ),
 			sampleCountTarget: textureStore( createSampleCountTarget() ).toReadOnly(),
 			pixelQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), pixelQueueStruct ),
 			globalId: globalId,
 		};
 
+		const maxSamples = contextProxy( 'maxSamples' );
+
 		const fn = wgslTagFn/* wgsl */`
-			fn compute( maxSamples: u32, targetDimensions: vec2u, globalId: vec3u ) -> void {
+			fn compute( targetDimensions: vec2u, globalId: vec3u ) -> void {
 
 				let uv = globalId.xy;
 				if ( uv.x >= targetDimensions.x || uv.y >= targetDimensions.y ) {
@@ -33,7 +34,7 @@ export class RebuildPixelQueueKernel extends ComputeKernel {
 				let combinedField = textureLoad( ${ params.sampleCountTarget }, uv ).r;
 				let samples = combinedField & ${ SAMPLE_COUNT_MASK }u;
 				let isActive = ( combinedField & ${ SAMPLE_ACTIVE_FLAG }u ) != 0u;
-				let isFinished = maxSamples != 0u && samples >= maxSamples;
+				let isFinished = ${ maxSamples } != 0u && samples >= ${ maxSamples };
 				if ( isActive || isFinished ) {
 
 					return;

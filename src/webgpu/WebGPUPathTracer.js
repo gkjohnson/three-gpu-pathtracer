@@ -404,13 +404,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxBounces() {
 
-		return this._pathTracer.maxBounces;
+		return this._context.maxBounces.value;
 
 	}
 
 	set maxBounces( v ) {
 
-		this._pathTracer.maxBounces = v;
+		this._context.maxBounces.value = v;
 		this.reset();
 
 	}
@@ -453,13 +453,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxTransparentBounces() {
 
-		return this._pathTracer.maxTransparentBounces;
+		return this._context.maxTransparentBounces.value;
 
 	}
 
 	set maxTransparentBounces( v ) {
 
-		this._pathTracer.maxTransparentBounces = v;
+		this._context.maxTransparentBounces.value = v;
 		this.reset();
 
 	}
@@ -471,13 +471,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxDiffuseBounces() {
 
-		return this._pathTracer.maxDiffuseBounces;
+		return this._context.maxDiffuseBounces.value;
 
 	}
 
 	set maxDiffuseBounces( v ) {
 
-		this._pathTracer.maxDiffuseBounces = v;
+		this._context.maxDiffuseBounces.value = v;
 		this.reset();
 
 	}
@@ -490,13 +490,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxGlossyBounces() {
 
-		return this._pathTracer.maxGlossyBounces;
+		return this._context.maxGlossyBounces.value;
 
 	}
 
 	set maxGlossyBounces( v ) {
 
-		this._pathTracer.maxGlossyBounces = v;
+		this._context.maxGlossyBounces.value = v;
 		this.reset();
 
 	}
@@ -509,13 +509,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxTransmissiveBounces() {
 
-		return this._pathTracer.maxTransmissiveBounces;
+		return this._context.maxTransmissiveBounces.value;
 
 	}
 
 	set maxTransmissiveBounces( v ) {
 
-		this._pathTracer.maxTransmissiveBounces = v;
+		this._context.maxTransmissiveBounces.value = v;
 		this.reset();
 
 	}
@@ -528,13 +528,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxSubsurfaceBounces() {
 
-		return this._pathTracer.maxSubsurfaceBounces;
+		return this._context.maxSubsurfaceBounces.value;
 
 	}
 
 	set maxSubsurfaceBounces( v ) {
 
-		this._pathTracer.maxSubsurfaceBounces = v;
+		this._context.maxSubsurfaceBounces.value = v;
 		this.reset();
 
 	}
@@ -548,13 +548,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxFogBounces() {
 
-		return this._pathTracer.maxFogBounces;
+		return this._context.maxFogBounces.value;
 
 	}
 
 	set maxFogBounces( v ) {
 
-		this._pathTracer.maxFogBounces = v;
+		this._context.maxFogBounces.value = v;
 		this.reset();
 
 	}
@@ -568,13 +568,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxSamples() {
 
-		return this._pathTracer.maxSamples;
+		return this._context.maxSamples.value;
 
 	}
 
 	set maxSamples( v ) {
 
-		this._pathTracer.maxSamples = v;
+		this._context.maxSamples.value = v;
 
 		// the settle point moved, so a finished pass may need to run again against a longer
 		// render. The accumulated samples are still valid, but the pixels finished need measuring again
@@ -814,14 +814,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		previous.dispose();
 		this._pathTracer = value ? new MegaKernelPathTracer( this._renderer, this._context ) : new WaveFrontPathTracer( this._renderer, this._context );
-		this._pathTracer.maxSamples = previous.maxSamples;
-		this._pathTracer.maxBounces = previous.maxBounces;
-		this._pathTracer.maxTransparentBounces = previous.maxTransparentBounces;
-		this._pathTracer.maxDiffuseBounces = previous.maxDiffuseBounces;
-		this._pathTracer.maxGlossyBounces = previous.maxGlossyBounces;
-		this._pathTracer.maxTransmissiveBounces = previous.maxTransmissiveBounces;
-		this._pathTracer.maxSubsurfaceBounces = previous.maxSubsurfaceBounces;
-		this._pathTracer.maxFogBounces = previous.maxFogBounces;
 		this._timingCount = 0;
 		this._pathTracer.setAccumulateAux( Boolean( this._denoiser && this._denoiser.useAuxiliaryBuffers ) );
 		this.setCamera( this.camera );
@@ -908,6 +900,19 @@ export class WebGPUPathTracer extends EventDispatcher {
 			misEnabled: uniform( 1, 'uint' ),
 			transmissiveBackground: uniform( TRANSMISSIVE_BACKGROUND_OVERLAY, 'uint' ),
 			filterGlossy: uniform( 1 ),
+			maxBounces: uniform( 12, 'uint' ),
+			maxTransparentBounces: uniform( 15, 'uint' ),
+			maxDiffuseBounces: uniform( 4, 'uint' ),
+			maxGlossyBounces: uniform( 4, 'uint' ),
+			maxTransmissiveBounces: uniform( 12, 'uint' ),
+			maxSubsurfaceBounces: uniform( 256, 'uint' ),
+			maxFogBounces: uniform( 0, 'uint' ),
+
+			// a pixel stops at this many samples, with no limit at zero
+			maxSamples: uniform( 0, 'uint' ),
+
+			// whether camera rays may start inside a volume
+			cameraInVolume: uniform( 1, 'uint' ),
 
 			// the camera's ray function, and its uniforms
 			camera: {
@@ -1571,7 +1576,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	// Sets whether camera rays may start inside a volume, as in Cycles' "is_inside_volume"
 	_updateCameraInVolume() {
 
-		const { _cameraRayFnHandle, _bvhData, _shadingModel, _pathTracer, scene } = this;
+		const { _cameraRayFnHandle, _bvhData, _shadingModel, _context, scene } = this;
 
 		// cameras without origin bounds always count as inside
 		const hasOriginBounds = Boolean( _cameraRayFnHandle.getRayOriginBounds );
@@ -1599,7 +1604,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		} );
 
-		_pathTracer.cameraInVolume = cameraInVolume;
+		_context.cameraInVolume.value = Number( cameraInVolume );
 
 	}
 

@@ -307,7 +307,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 	// a preview runs at least this many iterations so its samples finish within the frame
 	_getPreviewIterations() {
 
-		return Math.max( 1, Math.min( this.maxBounces, LOW_RES_ITERATIONS ) );
+		return Math.max( 1, Math.min( this.context.maxBounces.value, LOW_RES_ITERATIONS ) );
 
 	}
 
@@ -334,8 +334,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 	*createRenderTask() {
 
 		const {
-			maxTransparentBounces,
-
 			logicKernel,
 			materialKernel,
 			countSortKeysKernel,
@@ -438,7 +436,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 					rebuildPixelQueueKernel.pixelQueue = this.pixelQueue;
 					rebuildPixelQueueKernel.sampleCountTarget = this.sampleCountTarget;
-					rebuildPixelQueueKernel.maxSamples = this.maxSamples;
 					rebuildPixelQueueKernel.targetDimensions.copy( targetDimensions );
 					this.dispatch( rebuildPixelQueueKernel, pixelQueueRebuildDispatchKernel.outputDispatch );
 
@@ -450,9 +447,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				cameraRayKernel.rayQueue = this.rayQueue;
 				cameraRayKernel.slotLists = this.slotLists;
 				cameraRayKernel.sampleCountTarget = this.sampleCountTarget;
-				cameraRayKernel.maxSamples = this.maxSamples;
 				cameraRayKernel.rayCount = spawnCount;
-				cameraRayKernel.cameraInVolume = Number( this.cameraInVolume );
 				cameraRayKernel.firstPass = Number( firstPass );
 				cameraRayKernel.targetDimensions.copy( targetDimensions );
 				this.dispatch( cameraRayKernel, cameraRayKernel.getDispatchSize( spawnCount, 1, 1 ) );
@@ -492,7 +487,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 					subsurfaceKernel.mediumQueue = this.mediumQueue;
 					subsurfaceKernel.rayIntersectionsStorage = this.rayIntersectionsStorage;
 					subsurfaceKernel.rayCount = spawnCount;
-					subsurfaceKernel.maxSubsurfaceBounces = this.maxSubsurfaceBounces;
 					subsurfaceKernel.stepsPerPass = this.mediumStepsPerPass;
 					this.dispatch( subsurfaceKernel, mediumDispatchConverter.outputDispatch );
 
@@ -509,7 +503,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				logicKernel.rayDataStorage = this.rayDataStorage;
 				logicKernel.rayIntersectionsStorage = this.rayIntersectionsStorage;
 				logicKernel.shadowRayIntersectionsStorage = this.shadowRayIntersectionsStorage;
-				logicKernel.maxBounces = this.maxBounces;
 				logicKernel.slotLists = this.slotLists;
 
 				// runs over the traced list and fills the shade list
@@ -579,12 +572,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				materialKernel.shadowRayQueue = shadowRayQueue;
 				materialKernel.slotLists = slotLists;
 				materialKernel.materialSortIndices = materialSortIndices;
-				materialKernel.maxTransparentBounces = maxTransparentBounces;
-				materialKernel.maxDiffuseBounces = this.maxDiffuseBounces;
-				materialKernel.maxGlossyBounces = this.maxGlossyBounces;
-				materialKernel.maxTransmissiveBounces = this.maxTransmissiveBounces;
-				materialKernel.maxBounces = this.maxBounces;
-				materialKernel.maxFogBounces = this.maxFogBounces;
 				this.dispatch( materialKernel, shadeDispatch );
 
 			}

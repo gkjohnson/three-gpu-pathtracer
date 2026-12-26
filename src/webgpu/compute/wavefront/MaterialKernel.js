@@ -28,12 +28,6 @@ export class MaterialKernel extends ComputeKernel {
 
 		const params = {
 			globalSeed: uniform( 0, 'uint' ),
-			maxTransparentBounces: uniform( 5, 'uint' ),
-			maxDiffuseBounces: uniform( 4, 'uint' ),
-			maxGlossyBounces: uniform( 4, 'uint' ),
-			maxTransmissiveBounces: uniform( 12, 'uint' ),
-			maxBounces: uniform( 5, 'uint' ),
-			maxFogBounces: uniform( 0, 'uint' ),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
 			rayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
@@ -53,7 +47,14 @@ export class MaterialKernel extends ComputeKernel {
 		const isAuxSurfaceFn = contextProxyFn( 'shadingModel.fns.isAuxSurface' );
 		const isMatteFn = contextProxyFn( 'shadingModel.fns.isMatte' );
 		const objectsStorage = contextProxy( 'bvhData.storage.objects' );
+
 		const filterGlossy = contextProxy( 'filterGlossy' );
+		const maxBounces = contextProxy( 'maxBounces' );
+		const maxTransparentBounces = contextProxy( 'maxTransparentBounces' );
+		const maxDiffuseBounces = contextProxy( 'maxDiffuseBounces' );
+		const maxGlossyBounces = contextProxy( 'maxGlossyBounces' );
+		const maxTransmissiveBounces = contextProxy( 'maxTransmissiveBounces' );
+		const maxFogBounces = contextProxy( 'maxFogBounces' );
 
 		// Queues the NEE shadow ray toward the light LogicKernel selected, from the hit point and its normal ( zero in
 		// fog ), starting in the given media, and returns its index in the queue. A whole struct is written to the
@@ -110,12 +111,6 @@ export class MaterialKernel extends ComputeKernel {
 
 			fn compute(
 				globalSeed: u32,
-				maxTransparentBounces: u32,
-				maxDiffuseBounces: u32,
-				maxGlossyBounces: u32,
-				maxTransmissiveBounces: u32,
-				maxBounces: u32,
-				maxFogBounces: u32,
 
 				globalId: vec3u
 			) -> void {
@@ -182,7 +177,7 @@ export class MaterialKernel extends ComputeKernel {
 							scatterRec.direction = ${ sampleHenyeyGreensteinFn }( input.direction, medium.anisotropy, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DIRECTION } ) );
 							scatterRec.pdf = ${ henyeyGreensteinPdfFn }( dot( input.direction, scatterRec.direction ), medium.anisotropy );
 							scatterRec.color = vec3f( scatterRec.pdf );
-							isTerminated = fogBounces >= maxFogBounces;
+							isTerminated = fogBounces >= ${ maxFogBounces };
 							fogBounces ++;
 
 						} else
@@ -226,7 +221,7 @@ export class MaterialKernel extends ComputeKernel {
 
 							// out of transparent bounces, so stop rather than shading a surface that
 							// should be invisible. A zeroed throughput terminates in LogicKernel.
-							if ( input.alphaDepth >= maxTransparentBounces ) {
+							if ( input.alphaDepth >= ${ maxTransparentBounces } ) {
 
 								rayDataStorage[ index ].throughputColor = vec3f( 0.0 );
 								rayDataStorage[ index ].emission = vec3f( 0.0 );
@@ -352,7 +347,7 @@ export class MaterialKernel extends ComputeKernel {
 						isCameraPath = input.isCameraPath & select( 0u, 1u, isTransmissive );
 
 						// the bounce also counts toward its kind's limit
-						let maxTypeBounces = vec3u( maxDiffuseBounces, maxGlossyBounces, maxTransmissiveBounces );
+						let maxTypeBounces = vec3u( ${ maxDiffuseBounces }, ${ maxGlossyBounces }, ${ maxTransmissiveBounces } );
 						isTerminated = isTerminated || ${ countBounceFn }( &bounceCounts, scatterRec.scatterType, maxTypeBounces );
 
 						// transmitting through a surface hidden from shadow rays keeps the previous vertex's pdf for MIS, like
@@ -398,7 +393,7 @@ export class MaterialKernel extends ComputeKernel {
 					// zeroed pdf reads as a terminating scatter in LogicKernel, which still resolves
 					// the vertex's emission and NEE before freeing the slot
 					let newBounce = input.hit.bounce + 1u;
-					isTerminated = isTerminated || newBounce >= maxBounces;
+					isTerminated = isTerminated || newBounce >= ${ maxBounces };
 
 					// Russian roulette from the second vertex on, as in Cycles' path_state_continuation_probability
 					if ( ! isTerminated && input.hit.bounce >= 1u ) {

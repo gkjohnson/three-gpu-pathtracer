@@ -39,7 +39,6 @@ export class LogicKernel extends ComputeKernel {
 
 			// settings
 			globalSeed: uniform( 0, 'uint' ),
-			maxBounces: uniform( 5, 'uint' ),
 			accumulateAux: uniform( 0, 'uint' ),
 			lowResMode: uniform( 0, 'uint' ),
 
@@ -62,6 +61,7 @@ export class LogicKernel extends ComputeKernel {
 
 		const misEnabled = contextProxy( 'misEnabled' );
 		const transmissiveBackground = contextProxy( 'transmissiveBackground' );
+		const maxBounces = contextProxy( 'maxBounces' );
 
 		// analytic scene lights pulled off the lightsInfo provider (LightsInfoNode)
 		const getDirectLightFn = contextProxyFn( 'lightsInfo.getDirectLight' );
@@ -75,7 +75,6 @@ export class LogicKernel extends ComputeKernel {
 			fn compute(
 				// settings
 				globalSeed: u32,
-				maxBounces: u32,
 				accumulateAux: u32,
 				lowResMode: u32,
 
@@ -118,7 +117,7 @@ export class LogicKernel extends ComputeKernel {
 
 						let directLight = ${ getDirectLightFn }(
 							input.lightPdf, input.lightEmission, input.lightType, input.lightEvalColor, input.lightEvalPdf,
-							shadowHit.transmittance, shadowHit.skippedOcclusion, throughputColor, input.hit.bounce, maxBounces,
+							shadowHit.transmittance, shadowHit.skippedOcclusion, throughputColor, input.hit.bounce, ${ maxBounces },
 						);
 						resultColor += vec4f( directLight, 0.0 );
 
@@ -138,7 +137,7 @@ export class LogicKernel extends ComputeKernel {
 
 				// the bounce limit, russian roulette, and terminating scatter checks all ran in
 				// MaterialKernel, which stages a zeroed pdf and skips the bounce trace when they fire
-				var isTerminated = all( throughputColor == vec3f( 0.0 ) ) || input.hit.bounce >= maxBounces || ${ isTerminatingScatterFunc }( scatterRec );
+				var isTerminated = all( throughputColor == vec3f( 0.0 ) ) || input.hit.bounce >= ${ maxBounces } || ${ isTerminatingScatterFunc }( scatterRec );
 
 				// apply the scatter across the traced segment, including the weight of a medium walk
 				if ( ! isTerminated ) {
