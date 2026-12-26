@@ -667,6 +667,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			this._filterGlossyFactor = v;
 			this._pathTracer.setFilterGlossy( v );
+			this.reset();
 
 		}
 
@@ -713,6 +714,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			this._clampDirect = v;
 			this._pathTracer.setClamping( v, this._clampIndirect );
+			this.reset();
 
 		}
 
@@ -738,6 +740,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			this._clampIndirect = v;
 			this._pathTracer.setClamping( this._clampDirect, v );
+			this.reset();
 
 		}
 
