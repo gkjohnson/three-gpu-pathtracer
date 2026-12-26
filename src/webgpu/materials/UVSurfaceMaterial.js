@@ -1,66 +1,17 @@
 /** @import { Node } from 'three/webgpu' */
 import { DoubleSide, NoBlending, NodeMaterial, TangentSpaceNormalMap, Vector2 } from 'three/webgpu';
 import {
-	faceDirection, materialReference, modelNormalMatrix, modelWorldMatrix, mrt, normalWorld, packNormalToOctahedral,
-	positionLocal, positionWorld, uv, vec4,
+	faceDirection, materialReference, modelWorldMatrix, mrt, normalLocal, normalWorld, normalWorldGeometry, packNormalToOctahedral,
+	positionLocal, positionWorld, uv, varying, vec4,
 } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 
 // triangles thinner than this have no usable normal
 const DEGENERATE_EPSILON = 1e-5;
 
-// places a vertex at its uv
-const getAtlasPositionFn = wgslTagFn/* wgsl */`
-	fn getAtlasPosition( uv: vec2f, shift: vec2f ) -> vec4f {
-
-		let position = vec2f( uv.x, 1.0 - uv.y ) * 2.0 - 1.0;
-		return vec4f( position + shift, 0.0, 1.0 );
-
-	}
-`;
-
-// gets the normal of the flat triangle in world space
-const getFaceNormalFn = wgslTagFn/* wgsl */`
-	fn getFaceNormal( localPosition: vec3f, normalMatrix: mat3x3f, worldMatrix: mat4x4f, faceDirection: f32, side: f32 ) -> vec3f {
-
-		let dx = dpdx( localPosition );
-		let dy = - dpdy( localPosition );
-		let localNormal = cross( dx, dy );
-
-		// skip triangles with no area
-		if ( length( localNormal ) <= ${ DEGENERATE_EPSILON } * length( dx ) * length( dy ) ) {
-
-			discard;
-
-		}
-
-		// the triangle can be flipped in the atlas or by a mirrored object
-		let winding = faceDirection * sign( determinant( worldMatrix ) );
-		return side * winding * normalize( normalMatrix * normalize( localNormal ) );
-
-	}
-`;
-
-// three.js flips the normal on back faces, so flip it back
-const getShadingNormalFn = wgslTagFn/* wgsl */`
-	fn getShadingNormal( normal: vec3f, faceNormal: vec3f, faceDirection: f32, side: f32, isFlat: f32 ) -> vec3f {
-
-		return select( side * faceDirection * normal, faceNormal, isFlat != 0.0 );
-
-	}
-`;
-
-// gets the texel's radius in world space
-const getTexelRadiusFn = wgslTagFn/* wgsl */`
-	fn getTexelRadius( position: vec3f ) -> f32 {
-
-		return 0.5 * ( length( dpdx( position ) ) + length( dpdy( position ) ) );
-
-	}
-`;
-
 /**
- * Draws a mesh at its "uv1" and outputs its world position and normals. Takes a `normalMap` or `normalNode`.
+ * Draws a mesh at its "uv1" and outputs its world position and normals. Takes a `normalMap` or `normalNode`. Positions are
+ * moved onto the curve the vertex normals describe, so the triangles don't show in the shadows.
  */
 export class UVSurfaceMaterial extends NodeMaterial {
 
@@ -87,13 +38,76 @@ export class UVSurfaceMaterial extends NodeMaterial {
 		this.depthTest = false;
 		this.depthWrite = false;
 
-		const side = materialReference( 'surfaceSide', 'float' );
-		const isFlat = materialReference( 'isFlat', 'float' );
-		const faceNormal = getFaceNormalFn( positionLocal, modelNormalMatrix, modelWorldMatrix, faceDirection, side );
-		const normal = getShadingNormalFn( normalWorld, faceNormal, faceDirection, side, isFlat );
+		// the tangent plane at each vertex, blended across the triangle
+		const getTangentPlane = wgslTagFn/* wgsl */`
+			fn getTangentPlane( position: vec3f, normal: vec3f ) -> vec4f {
+
+				let unitNormal = normalize( normal );
+				return vec4f( unitNormal, - dot( unitNormal, position ) );
+
+			}
+		`;
+
+		// returns the offset onto the curve, the face normal and the shading normal
+		const getSurface = wgslTagFn/* wgsl */`
+			fn getSurface(
+				localPosition: vec3f, worldMatrix: mat4x4f, tangentPlane: vec4f, vertexNormal: vec3f, shadingNormal: vec3f,
+				faceDirection: f32, side: f32, isFlat: f32,
+			) -> mat3x3f {
+
+				// relative to the object for precision
+				let position = ( worldMatrix * vec4f( localPosition, 0.0 ) ).xyz;
+				let dx = dpdx( position );
+				let dy = - dpdy( position );
+				let triangleNormal = cross( dx, dy );
+				if ( length( triangleNormal ) <= ${ DEGENERATE_EPSILON } * length( dx ) * length( dy ) ) {
+
+					discard;
+
+				}
+
+				let faceNormal = side * faceDirection * normalize( triangleNormal );
+				if ( isFlat != 0.0 ) {
+
+					return mat3x3f( vec3f( 0.0 ), faceNormal, faceNormal );
+
+				}
+
+				// three.js flips the normal on back faces, so flip it back
+				let normal = side * faceDirection * shadingNormal;
+
+				// solve for the curve, exact for spheres and cylinders
+				let normalLength = length( tangentPlane.xyz );
+				let height = - dot( tangentPlane, vec4f( localPosition, 1.0 ) ) / ( 1.0 + normalLength );
+				let offset = ( worldMatrix * vec4f( height * tangentPlane.xyz / normalLength, 0.0 ) ).xyz;
+
+				// stay on the triangle if the curve is below it
+				if ( dot( offset, faceNormal ) <= 0.0 ) {
+
+					return mat3x3f( vec3f( 0.0 ), faceNormal, normal );
+
+				}
+
+				return mat3x3f( offset, side * vertexNormal, normal );
+
+			}
+		`;
+
+		const getTexelRadius = wgslTagFn/* wgsl */`
+			fn getTexelRadius( position: vec3f ) -> f32 {
+
+				return 0.5 * ( length( dpdx( position ) ) + length( dpdy( position ) ) );
+
+			}
+		`;
+
+		const surface = getSurface(
+			positionLocal, modelWorldMatrix, varying( getTangentPlane( positionLocal, normalLocal ) ), normalWorldGeometry, normalWorld,
+			faceDirection, materialReference( 'surfaceSide', 'float' ), materialReference( 'isFlat', 'float' ),
+		).toVar();
 		this.fragmentNode = mrt( {
-			position: vec4( positionWorld, getTexelRadiusFn( positionWorld ) ),
-			normal: vec4( packNormalToOctahedral( faceNormal ), packNormalToOctahedral( normal ) ),
+			position: vec4( positionWorld.add( surface.element( 0 ) ), getTexelRadius( positionWorld ) ),
+			normal: vec4( packNormalToOctahedral( surface.element( 1 ) ), packNormalToOctahedral( surface.element( 2 ) ) ),
 		} );
 		this._shift = shift;
 
@@ -102,7 +116,14 @@ export class UVSurfaceMaterial extends NodeMaterial {
 	// Used rather than "vertexNode", which makes three.js lose the surface's position that normal maps need.
 	setupModelViewProjection() {
 
-		return getAtlasPositionFn( uv( 1 ), this._shift );
+		return wgslTagFn/* wgsl */`
+			fn getAtlasPosition( uv: vec2f, shift: vec2f ) -> vec4f {
+
+				let position = vec2f( uv.x, 1.0 - uv.y ) * 2.0 - 1.0;
+				return vec4f( position + shift, 0.0, 1.0 );
+
+			}
+		`( uv( 1 ), this._shift );
 
 	}
 
