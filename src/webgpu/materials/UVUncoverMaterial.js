@@ -1,7 +1,7 @@
 /** @import { Texture } from 'three/webgpu' */
 /** @import { PathtracerBVHComputeData } from '../nodes/PathtracerBVHComputeData.js' */
 import { BackSide, DoubleSide, FloatType, FrontSide, NoBlending, NodeMaterial, RedFormat } from 'three/webgpu';
-import { expression, screenCoordinate, texture, unpackOctahedralToNormal } from 'three/tsl';
+import { expression, ivec2, mrt, screenCoordinate, texture, textureLoad, unpackOctahedralToNormal } from 'three/tsl';
 import { rayIntersectionResultStruct, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { LinearDataTexture } from '../LinearDataTexture.js';
 import { getBasisFromNormalFunc, linearTextureLoadFn, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
@@ -14,7 +14,8 @@ const HIDDEN_SIDES = {
 };
 
 /**
- * Moves points that are just inside an object out of it, so they don't bake black. Double sided objects are skipped.
+ * Moves points that are just inside an object out of it, so they don't bake black, and copies the normals. Double sided
+ * objects are skipped.
  */
 export class UVUncoverMaterial extends NodeMaterial {
 
@@ -85,7 +86,10 @@ export class UVUncoverMaterial extends NodeMaterial {
 			}
 		`;
 
-		this.fragmentNode = uncoverPositionFn( screenCoordinate );
+		this.fragmentNode = mrt( {
+			position: uncoverPositionFn( screenCoordinate ),
+			normal: textureLoad( normalTexture, ivec2( screenCoordinate ) ),
+		} );
 
 	}
 

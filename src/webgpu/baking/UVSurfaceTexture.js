@@ -41,24 +41,21 @@ export class UVSurfaceTexture {
 
 	constructor() {
 
-		const options = {
+		this.renderTarget = new RenderTarget( 1, 1, {
+			count: 2,
 			type: FloatType,
 			depthBuffer: false,
 			generateMipmaps: false,
 			minFilter: NearestFilter,
 			magFilter: NearestFilter,
-		};
+		} );
 
-		this.renderTarget = new RenderTarget( 1, 1, { ...options, count: 2 } );
-		this._uncoveredTarget = new RenderTarget( 1, 1, options );
-
-		const [ drawnPositions, normalTexture ] = this.renderTarget.textures;
-		drawnPositions.name = 'position';
+		const [ positionTexture, normalTexture ] = this.renderTarget.textures;
+		positionTexture.name = 'position';
 		normalTexture.name = 'normal';
 		normalTexture.type = HalfFloatType;
-		this.positionTexture = this._uncoveredTarget.texture;
+		this.positionTexture = positionTexture;
 		this.normalTexture = normalTexture;
-		this._quad = new QuadMesh();
 
 		this._shift = uniform( new Vector2() );
 		this._material = new UVSurfaceMaterial( this._shift );
@@ -79,7 +76,6 @@ export class UVSurfaceTexture {
 	update( renderer, root, bvhData, width, height ) {
 
 		this.renderTarget.setSize( width, height );
-		this._uncoveredTarget.setSize( width, height );
 		this._clearScene();
 
 		root.updateWorldMatrix( true, true );
@@ -110,10 +106,13 @@ export class UVSurfaceTexture {
 
 		} );
 
+		// the points before they're moved out of other objects
+		const drawnTarget = this.renderTarget.clone();
+
 		_rendererState = RendererUtils.resetRendererState( renderer, _rendererState );
 		renderer.autoClear = false;
 		renderer.setClearColor( 0, 0 );
-		renderer.setRenderTarget( this.renderTarget );
+		renderer.setRenderTarget( drawnTarget );
 		renderer.clear();
 
 		// Draw the meshes shifted by parts of a texel so thin triangles aren't missed. The unshifted draw is last so it wins.
@@ -138,11 +137,11 @@ export class UVSurfaceTexture {
 		}
 
 		// move points out of other objects
-		const [ drawnPositions, normalTexture ] = this.renderTarget.textures;
-		this._quad.material = new UVUncoverMaterial( drawnPositions, normalTexture, bvhData );
-		renderer.setRenderTarget( this._uncoveredTarget );
-		this._quad.render( renderer );
-		this._quad.material.dispose();
+		const quad = new QuadMesh( new UVUncoverMaterial( ...drawnTarget.textures, bvhData ) );
+		renderer.setRenderTarget( this.renderTarget );
+		quad.render( renderer );
+		quad.material.dispose();
+		drawnTarget.dispose();
 
 		RendererUtils.restoreRendererState( renderer, _rendererState );
 
@@ -153,7 +152,6 @@ export class UVSurfaceTexture {
 		this._clearScene();
 		this._material.dispose();
 		this.renderTarget.dispose();
-		this._uncoveredTarget.dispose();
 
 	}
 
