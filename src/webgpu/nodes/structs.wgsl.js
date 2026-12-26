@@ -213,6 +213,13 @@ export const hitRecordStruct = new StructTypeNode( {
 	bounce: 'uint',
 }, 'HitRecord' );
 
+// The surface a camera starts a path on, in world space
+export const cameraSurfaceStruct = new StructTypeNode( {
+	position: 'vec3f',
+	normal: 'vec3f',
+	faceNormal: 'vec3f',
+}, 'CameraSurface' );
+
 export const surfaceRecordStruct = new StructTypeNode( {
 	// surface type
 	volumeParticle: 'bool',

@@ -165,6 +165,7 @@ export class LogicKernel extends ComputeKernel {
 
 							// the path starts on a surface
 							hitResult.position = input.origin;
+							hitResult.normal = input.hit.normal;
 							hitResult.side = 1.0;
 
 						} else

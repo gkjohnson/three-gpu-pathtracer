@@ -14,6 +14,7 @@ import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-b
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
 import { lightRecordStruct, hitRecordStruct, materialMediumStruct, scatterRecordStruct, SCATTER_TRANSMISSION } from '../nodes/structs.wgsl.js';
 import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
+import { startCameraPathFn } from '../nodes/camera.wgsl.js';
 import { ifFeature, ifCameraSurface } from '../nodes/features.js';
 import { LIGHT_FAR_DISTANCE, getShadowRayFn } from '../nodes/lights.wgsl.js';
 import { dispersionColorWeightFunc, sampleDispersionWavelengthFunc } from '../nodes/material.wgsl.js';
@@ -53,8 +54,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
 		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
-		const getCameraSurfaceFn = contextProxyFn( 'camera.getCameraSurface' );
-		const getCameraRayFn = contextProxyFn( 'camera.getCameraRay' );
+		const initSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.initSurfaceRecord' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
 		const getMaterialMediumFn = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
@@ -175,7 +175,8 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 				// scene ray
 				var ray: ${ rayStruct };
-				if ( ! ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray ) ) {
+				var faceNormal: vec3f;
+				if ( ! ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &faceNormal ) ) {
 
 					// a declined pixel never takes a sample, so with a cap it counts as finished
 					if ( ${ maxSamples } != 0u ) {
@@ -502,9 +503,11 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						${ ifCameraSurface/* wgsl */`
 							if ( bounce == 0u ) {
 
-								${ getCameraSurfaceFn }( indexUV, vec2f( targetDimensions ), &surface );
+								// a white surface. The color cancels the divide by PI in diffuse shading
 								hitPoint = ray.origin;
-								hit.normal = surface.faceNormal;
+								hit.normal = faceNormal;
+								surface = ${ initSurfaceRecordFn }( view, faceNormal );
+								surface.color = vec3f( PI );
 
 							} else
 						` } {
