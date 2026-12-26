@@ -85,9 +85,6 @@ const DESCRIPTIONS = {
 const MAP_SIZE = 1024;
 const MAX_SAMPLES = 16;
 
-// occluders further than this, in world units, don't count toward the ao
-const AO_RADIUS = 0.5;
-
 // the angular radius of the sky's sun disc in degrees
 const SUN_DISC_RADIUS = 0.53;
 
@@ -102,14 +99,20 @@ const params = {
 	sunElevation: sunElevation,
 	ceilingLight: true,
 	cabinetLights: true,
+
+	// occluders further than the radius, in world units, don't count toward the ao
+	aoRadius: 0.5,
+	aoFalloff: true,
+	aoIntensity: 1,
 	resolution: MAP_SIZE,
+	denoise: true,
 	regenerate: () => pathTracer.reset(),
 };
 
 let renderer, pathTracer, camera, scene, loader;
 let gutterFill, seamStitch, stitchedMap, finishedMap, mapNode, textureQuad;
 let filledColor, filledAlbedo, filledNormal;
-let mapMaterial, bakeScene, bakeModes;
+let mapMaterial, bakeScene, bakeModes, mapSettings;
 
 const pbrMeshes = [];
 const roomLights = [];
@@ -244,7 +247,7 @@ async function init() {
 		// a ray that escapes reads white. The rays leave the texel, so the albedo and normal guides would show the occluders
 		'ao map': {
 			camera: new AOMapCamera( model ),
-			shadingModel: new AOMapShadingModel( { radius: AO_RADIUS } ),
+			shadingModel: new AOMapShadingModel( { radius: params.aoRadius, falloff: params.aoFalloff } ),
 			background: new Color( 0xffffff ),
 			environment: null,
 			clamp: pathTracer.clampDirect,
@@ -263,19 +266,18 @@ async function init() {
 
 	};
 
-	// shows the stitched map once the bake and its denoise finish
+	// shows the stitched map once the bake, and its denoise if it's on, finish
 	pathTracer.addEventListener( 'complete', () => {
 
-		const { denoiser } = bakeModes[ params.map ];
-		stitchedMap = seamStitch.generate( denoiser.texture, stitchedMap );
+		pathTracer.renderTo( bakeTarget );
+		const map = params.denoise ? bakeModes[ params.map ].denoiser.texture : bakeTarget.texture;
+		stitchedMap = seamStitch.generate( map, stitchedMap );
 		finishedMap = gutterFill.generate( stitchedMap.texture, finishedMap );
 		setMap( finishedMap.texture );
 
 	} );
 
 	pathTracer.setSize( params.resolution, params.resolution );
-	updateRoomLights();
-	onMapChange();
 
 	camera = new PerspectiveCamera( 50, 1, 0.01, 100 );
 	camera.position.set( center.x + radius * 0.9, center.y + radius * 0.6, center.z + radius * 2.6 );
@@ -296,6 +298,7 @@ async function init() {
 
 	} );
 
+	gui.add( params, 'map', { 'Lightmap': 'lightmap', 'AO Map': 'ao map' } ).onChange( onMapChange );
 	gui.add( params, 'view', {
 		'With Map': 'pbr',
 		'Original': 'original',
@@ -304,10 +307,15 @@ async function init() {
 	} ).onChange( updateViewMaterials );
 
 	const bakeFolder = gui.addFolder( 'Bake' );
-	bakeFolder.add( params, 'map', { 'Lightmap': 'lightmap', 'AO Map': 'ao map' } ).onChange( onMapChange );
 	bakeFolder.add( params, 'resolution', [ 128, 256, 512, 1024, 2048, 4096 ] ).onChange( size => pathTracer.setSize( size, size ) );
 	bakeFolder.add( pathTracer, 'maxSamples', 1, 100, 1 );
-	bakeFolder.add( pathTracer, 'maxBounces', 1, 20, 1 );
+	const maxBounces = bakeFolder.add( pathTracer, 'maxBounces', 1, 20, 1 );
+	bakeFolder.add( params, 'denoise' ).onChange( () => {
+
+		updateDenoiser();
+		pathTracer.reset();
+
+	} );
 	bakeFolder.add( params, 'regenerate' );
 
 	const lightingFolder = gui.addFolder( 'Lighting' );
@@ -318,6 +326,19 @@ async function init() {
 		lightingFolder.add( params, 'cabinetLights' ).onChange( updateRoomLights );
 
 	}
+
+	const aoFolder = gui.addFolder( 'Ambient Occlusion' );
+	aoFolder.add( params, 'aoRadius', 0.05, 2 ).name( 'radius' ).onChange( updateAO );
+	aoFolder.add( params, 'aoFalloff' ).name( 'falloff' ).onChange( updateAO );
+	aoFolder.add( params, 'aoIntensity', 0, 1 ).name( 'intensity' ).onChange( updateViewMaterials );
+
+	// the settings that only affect one of the maps
+	mapSettings = {
+		'lightmap': [ maxBounces, lightingFolder ],
+		'ao map': [ aoFolder ],
+	};
+
+	onMapChange();
 
 	loader.setPercentage( 1 );
 	loader.setCredits( credits );
@@ -392,8 +413,14 @@ function createShapes() {
 
 }
 
-// bakes the selected map, and shows the view materials that use it
+// bakes the selected map, and shows its settings and the view materials that use it
 function onMapChange() {
+
+	for ( const map in mapSettings ) {
+
+		mapSettings[ map ].forEach( setting => setting.show( map === params.map ) );
+
+	}
 
 	const mode = bakeModes[ params.map ];
 	bakeScene.background = mode.background;
@@ -401,12 +428,28 @@ function onMapChange() {
 	pathTracer.clampDirect = mode.clamp;
 	pathTracer.clampIndirect = mode.clamp;
 	pathTracer.setShadingModel( mode.shadingModel );
-	pathTracer.setDenoiser( mode.denoiser );
+	updateDenoiser();
+	updateRoomLights();
 	pathTracer.setScene( bakeScene, mode.camera );
 
 	updateViewMaterials();
 
 	loader.setDescription( DESCRIPTIONS[ params.map ] );
+
+}
+
+function updateDenoiser() {
+
+	pathTracer.setDenoiser( params.denoise ? bakeModes[ params.map ].denoiser : null );
+
+}
+
+function updateAO() {
+
+	const { shadingModel } = bakeModes[ 'ao map' ];
+	shadingModel.radius.value = params.aoRadius;
+	shadingModel.falloff.value = params.aoFalloff ? 1 : 0;
+	pathTracer.reset();
 
 }
 
@@ -416,6 +459,7 @@ function updateViewMaterials() {
 
 	for ( const { mesh, lightmapMaterial, aoMaterial, originalMaterial } of pbrMeshes ) {
 
+		aoMaterial.aoMapIntensity = params.aoIntensity;
 		if ( params.view === 'map' ) {
 
 			mesh.material = mapMaterial;
@@ -473,12 +517,14 @@ function onSunElevationChange() {
 
 }
 
-// turns the room's lights on or off, and shows their panels while they're on
+// turns the room's lights on or off, and shows their panels while they're on. The ao map leaves them out
 function updateRoomLights() {
 
+	const isLightmap = params.map === 'lightmap';
 	for ( const light of roomLights ) {
 
-		const on = params[ light.userData.toggle ];
+		const on = isLightmap && params[ light.userData.toggle ];
+		light.visible = isLightmap;
 		light.material.emissiveIntensity = on ? light.userData.intensity : 0;
 		light.userData.panel.visible = on;
 
