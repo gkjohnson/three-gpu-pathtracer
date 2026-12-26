@@ -1,16 +1,13 @@
 /** @import { Node } from 'three/webgpu' */
 import { DoubleSide, NoBlending, NodeMaterial, TangentSpaceNormalMap, Vector2 } from 'three/webgpu';
 import {
-	Fn, faceDirection, materialReference, modelNormalMatrix, modelWorldMatrix, mrt, normalLocal, normalWorld, normalWorldGeometry,
-	packNormalToOctahedral, positionLocal, positionWorld, uv, varying, vec3, vec4,
+	faceDirection, materialReference, modelNormalMatrix, modelWorldMatrix, mrt, normalLocal, normalWorld, normalWorldGeometry,
+	packNormalToOctahedral, positionLocal, positionWorld, uv, varying, vec4,
 } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 
 // triangles thinner than this have no usable normal
 const DEGENERATE_EPSILON = 1e-5;
-
-// ignores float error, relative to the object's size
-const ROUNDING_EPSILON = 1e-5;
 
 // places a vertex at its uv
 const getAtlasPositionFn = wgslTagFn/* wgsl */`
@@ -53,27 +50,24 @@ const getShadingNormalFn = wgslTagFn/* wgsl */`
 	}
 `;
 
-// gets a vertex's tangent plane, relative to the object for precision
+// gets a vertex's tangent plane in local space
 const getTangentPlaneFn = wgslTagFn/* wgsl */`
-	fn getTangentPlane( localPosition: vec3f, localNormal: vec3f, normalMatrix: mat3x3f, worldMatrix: mat4x4f ) -> vec4f {
+	fn getTangentPlane( position: vec3f, normal: vec3f ) -> vec4f {
 
-		let normal = normalize( normalMatrix * localNormal );
-		let position = ( worldMatrix * vec4f( localPosition, 0.0 ) ).xyz;
-		return vec4f( normal, - dot( normal, position ) );
+		let unitNormal = normalize( normal );
+		return vec4f( unitNormal, - dot( unitNormal, position ) );
 
 	}
 `;
 
 // gets the offset from the triangle to the curve its normals describe, exact for spheres and cylinders
 const getRoundingFn = wgslTagFn/* wgsl */`
-	fn getRounding( localPosition: vec3f, worldMatrix: mat4x4f, faceNormal: vec3f, plane: vec4f, isFlat: f32 ) -> vec3f {
+	fn getRounding( localPosition: vec3f, plane: vec4f, worldMatrix: mat4x4f, faceNormal: vec3f, isFlat: f32 ) -> vec3f {
 
-		let position = ( worldMatrix * vec4f( localPosition, 0.0 ) ).xyz;
 		let normalLength = length( plane.xyz );
-		let height = - dot( plane, vec4f( position, 1.0 ) ) / ( 1.0 + normalLength );
-		let offset = height * plane.xyz / normalLength;
-		let isAbove = dot( offset, faceNormal ) > ${ ROUNDING_EPSILON } * length( position );
-		return select( vec3f( 0.0 ), offset, isFlat == 0.0 && isAbove );
+		let height = - dot( plane, vec4f( localPosition, 1.0 ) ) / ( 1.0 + normalLength );
+		let offset = ( worldMatrix * vec4f( height * plane.xyz / normalLength, 0.0 ) ).xyz;
+		return select( vec3f( 0.0 ), offset, isFlat == 0.0 && dot( offset, faceNormal ) > 0.0 );
 
 	}
 `;
@@ -82,7 +76,7 @@ const getRoundingFn = wgslTagFn/* wgsl */`
 const getRoundedNormalFn = wgslTagFn/* wgsl */`
 	fn getRoundedNormal( vertexNormal: vec3f, faceNormal: vec3f, rounding: vec3f, side: f32 ) -> vec3f {
 
-		return select( faceNormal, side * normalize( vertexNormal ), any( rounding != vec3f( 0.0 ) ) );
+		return select( faceNormal, side * vertexNormal, any( rounding != vec3f( 0.0 ) ) );
 
 	}
 `;
@@ -129,11 +123,8 @@ export class UVSurfaceMaterial extends NodeMaterial {
 		const isFlat = materialReference( 'isFlat', 'float' );
 		const faceNormal = getFaceNormalFn( positionLocal, modelNormalMatrix, modelWorldMatrix, faceDirection, side );
 		const normal = getShadingNormalFn( normalWorld, faceNormal, faceDirection, side, isFlat );
-
-		// a mesh with no normals is flat, so any normal will do
-		const vertexNormal = Fn( ( { geometry } ) => geometry.hasAttribute( 'normal' ) ? normalLocal : vec3( 0, 1, 0 ) )();
-		const plane = varying( getTangentPlaneFn( positionLocal, vertexNormal, modelNormalMatrix, modelWorldMatrix ) );
-		const rounding = getRoundingFn( positionLocal, modelWorldMatrix, faceNormal, plane, isFlat );
+		const plane = varying( getTangentPlaneFn( positionLocal, normalLocal ) );
+		const rounding = getRoundingFn( positionLocal, plane, modelWorldMatrix, faceNormal, isFlat );
 		const roundedNormal = getRoundedNormalFn( normalWorldGeometry, faceNormal, rounding, side );
 		this.fragmentNode = mrt( {
 			position: vec4( positionWorld.add( rounding ), getTexelRadiusFn( positionWorld ) ),
