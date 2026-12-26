@@ -7,12 +7,13 @@ const _size = new Vector2();
 
 export class MegaKernelPathTracer extends PathTracerBackend {
 
-	constructor( renderer ) {
+	constructor( renderer, context ) {
 
-		super( renderer );
+		super( renderer, context );
 
 		// kernels
 		this.kernel = new PathTracerMegaKernel( ).setWorkgroupSize( 8, 8, 1 );
+		this.kernel.context = context;
 		this.contextKernels = [ this.kernel ];
 
 		// whether every tile has rendered at least once
@@ -28,25 +29,10 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 	}
 
-	setLightsInfo( lightsInfo ) {
-
-		this.kernel.lightsInfo = lightsInfo;
-		this.kernel.envInfo = lightsInfo.envInfo;
-		this.rebuild();
-
-	}
-
 	setMultipleImportanceSampling( enabled ) {
 
 		this.kernel.misEnabled = enabled ? 1 : 0;
 		this.reset();
-
-	}
-
-	setBackgroundInfo( backgroundInfo ) {
-
-		this.kernel.backgroundInfo = backgroundInfo;
-		this.rebuild();
 
 	}
 

@@ -1,5 +1,4 @@
 import { StorageBufferAttribute, GPUTimer } from 'three/webgpu';
-import { uniform } from 'three/tsl';
 import { ZeroOutKernel } from './compute/ZeroOutKernel.js';
 import { createAuxTarget, createOutputTarget, createSampleCountTarget } from './compute/targets.js';
 import { AUX_LAYERS } from './nodes/auxiliary.wgsl.js';
@@ -22,10 +21,14 @@ const COMPILE_COMPLETE = 1;
 
 export class PathTracerBackend {
 
-	constructor( renderer ) {
+	constructor( renderer, context ) {
 
 		this.renderer = renderer;
 		this.maxBounces = 12;
+
+		// what the kernels read with "contextProxy", and the kernels that read it
+		this.context = context;
+		this.contextKernels = [];
 
 		// how much work a single update dispatches, in path slots. Lower values keep frames
 		// responsive on slower hardware; the unit is resolution independent.
@@ -42,21 +45,6 @@ export class PathTracerBackend {
 
 		// whether camera rays may start inside a volume
 		this.cameraInVolume = true;
-
-		// the light clamping values
-		this.clampDirect = uniform( 0 );
-		this.clampIndirect = uniform( 10 );
-
-		// the values and functions the kernels read with "contextProxy", and the kernels that read them
-		this.context = {
-			bvhData: null,
-			shadingModel: null,
-			random: null,
-			camera: null,
-			clampDirect: this.clampDirect,
-			clampIndirect: this.clampIndirect,
-		};
-		this.contextKernels = [];
 
 		// stop taking samples once a pixel reaches this count. zero means no limit.
 		this.maxSamples = 0;
@@ -122,56 +110,7 @@ export class PathTracerBackend {
 
 	}
 
-	setRandom( random ) {
-
-		this.context.random = random;
-		this.rebuild();
-
-	}
-
-	setBVHData( bvhData ) {
-
-		this.context.bvhData = bvhData;
-		this.rebuild();
-
-	}
-
-	setTextures( textures ) {
-
-	}
-
-	setShadingModel( shadingModel ) {
-
-		this.context.shadingModel = shadingModel;
-		this.rebuild();
-
-	}
-
-	// the camera uniforms the material graphs read
-	setCameraUniforms( cameraUniforms ) {
-
-		this.context.camera = cameraUniforms;
-		this.rebuild();
-
-	}
-
 	setFilterGlossy( value ) {
-
-	}
-
-	setClamping( direct, indirect ) {
-
-		this.clampDirect.value = direct;
-		this.clampIndirect.value = indirect;
-		this.reset();
-
-	}
-
-	setLightsInfo( lightsInfo ) {
-
-	}
-
-	setBackgroundInfo( backgroundInfo ) {
 
 	}
 
@@ -214,17 +153,11 @@ export class PathTracerBackend {
 
 	}
 
-	// Rebuild the render task and kernels after a shader-generating function changes.
+	// Rebuild the render task and kernels after the context changes.
 	rebuild() {
 
 		this._renderTask = null;
-		for ( const kernel of this.contextKernels ) {
-
-			kernel.context = this.context;
-			kernel.needsUpdate = true;
-
-		}
-
+		this.contextKernels.forEach( kernel => kernel.needsUpdate = true );
 		this.reset();
 
 	}

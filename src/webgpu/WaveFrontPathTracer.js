@@ -39,9 +39,9 @@ const SAMPLE_COUNT_READBACK_INTERVAL_MS = 250;
 
 export class WaveFrontPathTracer extends PathTracerBackend {
 
-	constructor( renderer ) {
+	constructor( renderer, context ) {
 
-		super( renderer );
+		super( renderer, context );
 
 		// options
 		this.globalSeed = 0;
@@ -120,6 +120,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			this.subsurfaceKernel,
 			this.cameraRayKernel,
 		];
+		this.contextKernels.forEach( kernel => kernel.context = context );
 
 	}
 
@@ -138,25 +139,10 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 	}
 
-	setLightsInfo( lightsInfo ) {
-
-		this.logicKernel.lightsInfo = lightsInfo;
-		this.logicKernel.envInfo = lightsInfo.envInfo;
-		this.rebuild();
-
-	}
-
 	setMultipleImportanceSampling( enabled ) {
 
 		this.logicKernel.misEnabled = enabled ? 1 : 0;
 		this.reset();
-
-	}
-
-	setBackgroundInfo( backgroundInfo ) {
-
-		this.logicKernel.backgroundInfo = backgroundInfo;
-		this.rebuild();
 
 	}
 
