@@ -130,6 +130,7 @@ export interface OIDNDenoiserOptions {
 	auxWeightsUrl: string;
 	colorWeightsUrl?: string;
 	useAuxiliaryBuffers?: boolean;
+	fadeDuration?: number;
 
 }
 
@@ -148,6 +149,7 @@ export class OIDNDenoiser extends EventDispatcher<OIDNDenoiserEventMap> {
 	auxWeightsUrl: string;
 	colorWeightsUrl: string | undefined;
 	useAuxiliaryBuffers: boolean;
+	fadeDuration: number;
 
 	readonly texture: ExternalTexture | null;
 	readonly complete: boolean;
