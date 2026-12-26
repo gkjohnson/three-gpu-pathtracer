@@ -10,10 +10,28 @@ import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 const DEGENERATE_EPSILON = 1e-5;
 
 /**
- * Draws a mesh at its "uv1" and outputs its world position and normals. Takes a `normalMap` or `normalNode`. Positions are
+ * Draws a mesh at its uvs and outputs its world position and normals. Takes a `normalMap` or `normalNode`. Positions are
  * moved onto the curve the vertex normals describe, so the triangles don't show in the shadows.
  */
 export class UVSurfaceMaterial extends NodeMaterial {
+
+	// the uv set to draw with, 1 for "uv1"
+	get uvChannel() {
+
+		return this._uvChannel;
+
+	}
+
+	set uvChannel( v ) {
+
+		if ( this._uvChannel !== v ) {
+
+			this._uvChannel = v;
+			this.needsUpdate = true;
+
+		}
+
+	}
 
 	/**
 	 * @param {Node} shift - How far to shift the mesh in clip space.
@@ -22,6 +40,7 @@ export class UVSurfaceMaterial extends NodeMaterial {
 
 		super();
 
+		this._uvChannel = 1;
 		this.normalMap = null;
 		this.normalMapType = TangentSpaceNormalMap;
 		this.normalScale = new Vector2( 1, 1 );
@@ -123,7 +142,7 @@ export class UVSurfaceMaterial extends NodeMaterial {
 				return vec4f( position + shift, 0.0, 1.0 );
 
 			}
-		`( uv( 1 ), this._shift );
+		`( uv( this.uvChannel ), this._shift );
 
 	}
 

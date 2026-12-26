@@ -27,7 +27,7 @@ const NORMAL_PROPERTIES = [ 'normalMap', 'normalMapType', 'normalScale' ];
 let _rendererState;
 
 /**
- * Stores the position and normals of the surface at each texel of a uv atlas, by drawing the meshes at their "uv1".
+ * Stores the position and normals of the surface at each texel of a uv atlas, by drawing the meshes at their uvs.
  *
  * - Position texture: the world position. Alpha is the radius of the texel in world space, or 0 where there's no surface.
  * - Normal texture: the face normal in rg and the shading normal in ba, octahedral encoded.
@@ -67,13 +67,15 @@ export class UVSurfaceTexture {
 	 * Draws the meshes. Call again when they change.
 	 *
 	 * @param {WebGPURenderer} renderer
-	 * @param {Object3D} root - A mesh or hierarchy whose meshes share one "uv1" atlas.
+	 * @param {Object3D} root - A mesh or hierarchy whose meshes share one uv atlas.
 	 * @param {Object} context - The path tracer's kernel context.
 	 * @param {Vector2} resolution - The size of the atlas in texels.
+	 * @param {number} channel - The uv set of the atlas, 1 for "uv1".
 	 */
-	update( renderer, root, context, resolution ) {
+	update( renderer, root, context, resolution, channel ) {
 
 		this.renderTarget.setSize( resolution.x, resolution.y );
+		this._material.uvChannel = channel;
 		this._clearScene();
 
 		root.updateWorldMatrix( true, true );

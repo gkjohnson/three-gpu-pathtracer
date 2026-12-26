@@ -6,13 +6,13 @@ import { cameraSurfaceStruct } from '../nodes/structs.wgsl.js';
 import { UVSurfaceTexture } from './UVSurfaceTexture.js';
 
 /**
- * Base class for the baking cameras. Each pixel is a texel of the meshes' "uv1" atlas, and its path starts from the surface
+ * Base class for the baking cameras. Each pixel is a texel of the meshes' uv atlas, and its path starts from the surface
  * there. Subclasses provide the "fn" or "surfaceFn" of `getCameraRayFn`.
  */
 export class UVMapCamera extends Camera {
 
 	/**
-	 * @param {Object3D} root - The meshes to bake, sharing one "uv1" atlas.
+	 * @param {Object3D} root - The meshes to bake, sharing one uv atlas.
 	 */
 	constructor( root ) {
 
@@ -20,6 +20,9 @@ export class UVMapCamera extends Camera {
 
 		this.root = root;
 		this.surfaceTexture = new UVSurfaceTexture();
+
+		// the uv set of the atlas, 1 for "uv1"
+		this.channel = 1;
 
 		const { positionTexture, normalTexture } = this.surfaceTexture;
 		const positions = texture( positionTexture ).setSampler( false );
@@ -59,7 +62,7 @@ export class UVMapCamera extends Camera {
 				const { _renderer, _context, _size } = pathTracer;
 				if ( _size.x !== 0 && _size.y !== 0 && _context.bvhData.bvh !== null ) {
 
-					surfaceTexture.update( _renderer, root, _context, _size );
+					surfaceTexture.update( _renderer, root, _context, _size, this.channel );
 
 				}
 

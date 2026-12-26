@@ -37,7 +37,7 @@ export class MaterialInstance extends Material {
 
 	customProgramCacheKey() {
 
-		let result = this.nodeMaterial.uuid;
+		let result = `${ this.nodeMaterial.uuid },${ this.nodeMaterial.version }`;
 		for ( const key of Object.keys( this ) ) {
 
 			if ( this[ key ]?.isNode ) {
