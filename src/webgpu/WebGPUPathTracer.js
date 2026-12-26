@@ -590,7 +590,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	get complete() {
 
 		const denoiser = this._denoiser;
-		return this._lastSampleCounts.finished >= 1 && ( ! denoiser || denoiser.complete );
+		return ! this._resetPending && this._lastSampleCounts.finished >= 1 && ( ! denoiser || denoiser.complete );
 
 	}
 
@@ -603,15 +603,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		const pathTracer = this._pathTracer;
 
-		// written in place. reset swaps in a new object so a late measurement can't overwrite it.
+		// written in place. Starting over swaps in a new object so a late measurement can't overwrite it.
 		const counts = this._lastSampleCounts;
-		if ( this._clearPending ) {
-
-			// nothing has rendered since the reset
-			return { ...counts };
-
-		}
-
 		const measured = await pathTracer.getSampleCountsAsync();
 
 		counts.min = measured.min;
@@ -859,7 +852,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._backgroundCache = new TextureCache( renderer, 'background' );
 
 		this._resetTime = - 1;
-		this._clearPending = false;
+		this._resetPending = false;
 		this._fadeState = 0;
 		this._lastSampleCounts = { min: 0, max: 0, avg: 0, finished: 0, samplesPerSecond: 0, renderTime: 0, elapsedTime: 0 };
 		this._size = new Vector2();
@@ -1700,19 +1693,24 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Discards the accumulated image and starts over. The `update*` functions call this for you.
-	 * @note The image is cleared by the next {@link WebGPUPathTracer#renderSample} that can trace, so the last one
-	 *   stays until then.
+	 * @note The last image and its sample counts stay until {@link WebGPUPathTracer#renderSample} can trace again.
 	 */
 	reset() {
 
-		// the denoiser runs its tiles on its own schedule, so its pass is stopped right away
-		this._denoiser?.reset();
-		this._clearPending = true;
+		this._resetPending = true;
 		this._resetTime = - 1;
+
+	}
+
+	// clears the image and everything that describes it
+	_startOver() {
+
+		this._resetPending = false;
+		this._pathTracer.reset();
+		this._denoiser?.reset();
 		this._renderTime = 0;
 		this._renderedLastCall = false;
 		this._fadeState = 0;
-		this._timer.update();
 
 		// a fresh object rather than a clear, so measurements still in flight detach
 		this._lastSampleCounts = { min: 0, max: 0, avg: 0, finished: 0, samplesPerSecond: 0, renderTime: 0, elapsedTime: 0 };
@@ -1940,10 +1938,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 		}
 
 		// after the size sync, since a size change resets
-		if ( this._clearPending ) {
+		if ( this._resetPending ) {
 
-			this._clearPending = false;
-			pathTracer.reset();
+			this._startOver();
 
 		}
 
@@ -2111,13 +2108,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 * @note "beauty" blends, so it needs a blendable target format such as half float.
 	 */
 	renderTo( target = null, options = {} ) {
-
-		// nothing has rendered since the reset
-		if ( this._clearPending ) {
-
-			return;
-
-		}
 
 		const { output = 'beauty', resize = true } = options;
 		const renderer = this._renderer;
@@ -2308,7 +2298,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		const renderer = this._renderer;
 
-		if ( ! renderer._initialized || this._clearPending ) {
+		if ( ! renderer._initialized ) {
 
 			return;
 
@@ -2347,7 +2337,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const renderer = this._renderer;
 		const pathTracer = this._pathTracer;
 
-		if ( ! renderer._initialized || ! pathTracer.auxTarget || this._clearPending ) {
+		if ( ! renderer._initialized || ! pathTracer.auxTarget ) {
 
 			return;
 

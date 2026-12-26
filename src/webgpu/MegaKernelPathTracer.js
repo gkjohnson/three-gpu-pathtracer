@@ -25,21 +25,18 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 		// the kernel takes the inverted threshold, mirroring Cycles
 		this.kernel.filterGlossy = value === 0 ? FILTER_GLOSSY_DISABLED : 1 / value;
-		this.reset();
 
 	}
 
 	setMultipleImportanceSampling( enabled ) {
 
 		this.kernel.misEnabled = enabled ? 1 : 0;
-		this.reset();
 
 	}
 
 	setTransmissiveBackground( value ) {
 
 		this.kernel.transmissiveBackground = value;
-		this.reset();
 
 	}
 
