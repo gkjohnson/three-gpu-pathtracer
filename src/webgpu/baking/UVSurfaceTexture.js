@@ -69,12 +69,11 @@ export class UVSurfaceTexture {
 	 * @param {WebGPURenderer} renderer
 	 * @param {Object3D} root - A mesh or hierarchy whose meshes share one "uv1" atlas.
 	 * @param {Object} context - The path tracer's kernel context.
-	 * @param {number} width
-	 * @param {number} height
+	 * @param {Vector2} resolution - The size of the atlas in texels.
 	 */
-	update( renderer, root, context, width, height ) {
+	update( renderer, root, context, resolution ) {
 
-		this.renderTarget.setSize( width, height );
+		this.renderTarget.setSize( resolution.x, resolution.y );
 		this._clearScene();
 
 		root.updateWorldMatrix( true, true );
@@ -124,7 +123,7 @@ export class UVSurfaceTexture {
 					if ( Math.max( Math.abs( x ), Math.abs( y ) ) === ring ) {
 
 						// up to half a texel, in clip space
-						this._shift.value.set( x / ( SHIFT_STEPS * width ), y / ( SHIFT_STEPS * height ) );
+						this._shift.value.set( x, y ).divide( resolution ).divideScalar( SHIFT_STEPS );
 						renderer.render( this._scene, this._camera );
 
 					}

@@ -61,10 +61,10 @@ export class UVMapCamera extends Camera {
 			// called when the scene, camera or size changes
 			update: pathTracer => {
 
-				const { x, y } = pathTracer._size;
-				if ( x !== 0 && y !== 0 ) {
+				const { _renderer, _context, _size } = pathTracer;
+				if ( _size.x !== 0 && _size.y !== 0 ) {
 
-					surfaceTexture.update( pathTracer._renderer, root, pathTracer._context, x, y );
+					surfaceTexture.update( _renderer, root, _context, _size );
 
 				}
 
