@@ -26,9 +26,9 @@ export class PathTracerBackend {
 		this.renderer = renderer;
 		this.maxBounces = 12;
 
-		// what the kernels read with "contextProxy", and the kernels that read it
+		// the backend's kernels, and what they read with "contextProxy"
+		this.kernels = [];
 		this.context = context;
-		this.contextKernels = [];
 
 		// how much work a single update dispatches, in path slots. Lower values keep frames
 		// responsive on slower hardware; the unit is resolution independent.
@@ -116,9 +116,9 @@ export class PathTracerBackend {
 
 	// Compiles the kernels asynchronously, with "compiling" set until they're ready, so the first dispatch
 	// doesn't block on a synchronous compile. Called every frame before rendering.
-	compileKernels( kernels ) {
+	compileKernels() {
 
-		const { renderer, _compileState } = this;
+		const { renderer, kernels, _compileState } = this;
 
 		// three.js <= r185 has no async compute compile
 		if ( ! renderer.compileComputeAsync || this._renderTask ) {
@@ -157,7 +157,7 @@ export class PathTracerBackend {
 	rebuild() {
 
 		this._renderTask = null;
-		this.contextKernels.forEach( kernel => kernel.needsUpdate = true );
+		this.kernels.forEach( kernel => kernel.needsUpdate = true );
 		this.reset();
 
 	}
@@ -406,6 +406,7 @@ export class PathTracerBackend {
 
 	dispose() {
 
+		this.kernels.forEach( kernel => kernel.dispose() );
 		this.outputTarget.dispose();
 		this.sampleCountTarget.dispose();
 		this.sampleCountClearKernel.dispose();

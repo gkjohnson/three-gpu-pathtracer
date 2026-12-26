@@ -14,7 +14,7 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 		// kernels
 		this.kernel = new PathTracerMegaKernel( ).setWorkgroupSize( 8, 8, 1 );
 		this.kernel.context = context;
-		this.contextKernels = [ this.kernel ];
+		this.kernels = [ this.kernel ];
 
 		// whether every tile has rendered at least once
 		this._tilesRendered = false;
@@ -40,12 +40,6 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 		this.kernel.transmissiveBackground = value;
 		this.reset();
-
-	}
-
-	compileKernels() {
-
-		super.compileKernels( [ this.kernel ] );
 
 	}
 
@@ -177,15 +171,6 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 			this._tilesRendered = true;
 
 		}
-
-	}
-
-	dispose() {
-
-		super.dispose();
-
-		// TODO: dispose of all buffers
-		this.kernel.dispose();
 
 	}
 

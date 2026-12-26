@@ -110,17 +110,30 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		// clear kernels
 		this.zeroDispatchKernel = new ZeroOutBufferKernel().setWorkgroupSize( 1, 1, 1 );
 
-		this.contextKernels = [
+		this.kernels = [
 			this.logicKernel,
 			this.materialKernel,
 			this.countSortKeysKernel,
+			this.sortKeyOffsetsKernel,
 			this.writeSortedIndicesKernel,
 			this.traceRayKernel,
 			this.traceShadowRayKernel,
 			this.subsurfaceKernel,
+			this.queueMediumWalksKernel,
 			this.cameraRayKernel,
+			this.rayDispatchConverter,
+			this.shadowDispatchConverter,
+			this.mediumDispatchConverter,
+			this.beginPassKernel,
+			this.shadeDispatchConverter,
+			this.listSlotsKernel,
+			this.zeroDispatchKernel,
+			this.resetSlotsKernel,
+			this.copyRayDataKernel,
+			this.pixelQueueRebuildDispatchKernel,
+			this.rebuildPixelQueueKernel,
 		];
-		this.contextKernels.forEach( kernel => kernel.context = context );
+		this.kernels.forEach( kernel => kernel.context = context );
 
 	}
 
@@ -168,28 +181,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.beginPassKernel.outputDispatch.dispose();
 		this.shadeDispatchConverter.outputDispatch.dispose();
 		this.pixelQueueRebuildDispatchKernel.outputDispatch.dispose();
-
-		this.logicKernel.dispose();
-		this.materialKernel.dispose();
-		this.countSortKeysKernel.dispose();
-		this.sortKeyOffsetsKernel.dispose();
-		this.writeSortedIndicesKernel.dispose();
-		this.traceRayKernel.dispose();
-		this.traceShadowRayKernel.dispose();
-		this.subsurfaceKernel.dispose();
-		this.queueMediumWalksKernel.dispose();
-		this.cameraRayKernel.dispose();
-		this.rayDispatchConverter.dispose();
-		this.shadowDispatchConverter.dispose();
-		this.mediumDispatchConverter.dispose();
-		this.beginPassKernel.dispose();
-		this.shadeDispatchConverter.dispose();
-		this.listSlotsKernel.dispose();
-		this.resetSlotsKernel.dispose();
-		this.copyRayDataKernel.dispose();
-		this.zeroDispatchKernel.dispose();
-		this.pixelQueueRebuildDispatchKernel.dispose();
-		this.rebuildPixelQueueKernel.dispose();
 
 	}
 
@@ -360,35 +351,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			this._resizePool( requested, pixelCount );
 
 		}
-
-	}
-
-	compileKernels() {
-
-		// including the pool resize's
-		super.compileKernels( [
-			this.logicKernel,
-			this.materialKernel,
-			this.countSortKeysKernel,
-			this.sortKeyOffsetsKernel,
-			this.writeSortedIndicesKernel,
-			this.traceRayKernel,
-			this.traceShadowRayKernel,
-			this.subsurfaceKernel,
-			this.queueMediumWalksKernel,
-			this.cameraRayKernel,
-			this.rayDispatchConverter,
-			this.shadowDispatchConverter,
-			this.mediumDispatchConverter,
-			this.beginPassKernel,
-			this.shadeDispatchConverter,
-			this.listSlotsKernel,
-			this.zeroDispatchKernel,
-			this.resetSlotsKernel,
-			this.copyRayDataKernel,
-			this.pixelQueueRebuildDispatchKernel,
-			this.rebuildPixelQueueKernel,
-		] );
 
 	}
 
