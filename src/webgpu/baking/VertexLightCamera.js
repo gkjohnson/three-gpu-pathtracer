@@ -2,8 +2,9 @@
 /** @import { WebGPUPathTracer } from '../WebGPUPathTracer.js' */
 import {
 	BackSide,
-	Box3,
+	BufferGeometry,
 	Camera,
+	Float32BufferAttribute,
 	FloatType,
 	Matrix3,
 	RGBAFormat,
@@ -14,6 +15,7 @@ import {
 	Vector3,
 } from 'three/webgpu';
 import { texture, uniform } from 'three/tsl';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { LinearDataTexture } from '../LinearDataTexture.js';
 import { VertexLightKernel } from '../compute/VertexLightKernel.js';
@@ -28,7 +30,6 @@ const _normalMatrix = /* @__PURE__ */ new Matrix3();
 const _position = /* @__PURE__ */ new Vector3();
 const _normal = /* @__PURE__ */ new Vector3();
 const _size = /* @__PURE__ */ new Vector3();
-const _box = /* @__PURE__ */ new Box3();
 const _triangle = /* @__PURE__ */ new Triangle();
 
 /**
@@ -211,9 +212,8 @@ export class VertexLightCamera extends Camera {
 
 		const { positions, normals } = this._readVertices( meshes );
 		const { triangles, corners } = this._readTriangles( meshes, positions );
-		const cornerLists = this._createCornerLists( positions, normals );
-		corners.forEach( corner => cornerLists[ corner.vertex ].push( corner ) );
-		this._updateKernel( cornerLists );
+		const mergedVertices = this._mergeVertices( positions, normals );
+		this._updateKernel( corners, mergedVertices );
 
 		this._disposeTextures();
 		this._positions.value = new LinearDataTexture( new Float32Array( positions ), 4, RGBAFormat, FloatType );
@@ -318,56 +318,49 @@ export class VertexLightCamera extends Camera {
 
 	}
 
-	// creates an empty list of corners for each vertex, where matching vertices share one list
-	_createCornerLists( positions, normals ) {
+	// returns the index of the merged vertex each vertex belongs to
+	_mergeVertices( positions, normals ) {
 
-		_box.setFromObject( this.root );
-		const positionTolerance = POSITION_TOLERANCE * _box.getSize( _size ).length();
+		const geometry = new BufferGeometry();
+		geometry.setAttribute( 'position', new Float32BufferAttribute( positions, 4 ) );
+		geometry.setAttribute( 'normal', new Float32BufferAttribute( normals, 4 ) );
 
-		const sharedLists = new Map();
-		const cornerLists = [];
-		for ( let i = 0; i < positions.length; i += 4 ) {
+		// scale the positions so the same tolerance fits both
+		geometry.computeBoundingBox();
+		const size = geometry.boundingBox.getSize( _size ).length();
+		const scale = NORMAL_TOLERANCE / ( POSITION_TOLERANCE * size );
+		geometry.scale( scale, scale, scale );
 
-			// vertices match if they round to the same position and normal
-			_position.fromArray( positions, i ).divideScalar( positionTolerance ).round();
-			_normal.fromArray( normals, i ).divideScalar( NORMAL_TOLERANCE ).round();
-			const key = [ ..._position, ..._normal ].join();
-			if ( ! sharedLists.has( key ) ) {
-
-				sharedLists.set( key, [] );
-
-			}
-
-			cornerLists.push( sharedLists.get( key ) );
-
-		}
-
-		return cornerLists;
+		return mergeVertices( geometry, NORMAL_TOLERANCE ).index.array;
 
 	}
 
-	// joins the vertices' lists of corners into one for the kernel
-	_updateKernel( cornerLists ) {
+	// lists the corners that touch each merged vertex for the kernel
+	_updateKernel( corners, mergedVertices ) {
+
+		const cornerLists = [];
+		mergedVertices.forEach( mergedVertex => cornerLists[ mergedVertex ] = [] );
+		corners.forEach( corner => cornerLists[ mergedVertices[ corner.vertex ] ].push( corner ) );
 
 		const pixels = [];
 		const areas = [];
-		const listRanges = new Map();
-		new Set( cornerLists ).forEach( corners => {
+		const mergedRanges = cornerLists.map( list => {
 
 			const start = pixels.length;
-			corners.forEach( ( { pixel, area } ) => {
+			list.forEach( ( { pixel, area } ) => {
 
 				pixels.push( pixel );
 				areas.push( area );
 
 			} );
 
-			listRanges.set( corners, [ start, pixels.length ] );
+			return [ start, pixels.length ];
 
 		} );
 
-		const vertexRanges = cornerLists.flatMap( corners => listRanges.get( corners ) );
-		this._kernel.setCorners( vertexRanges, pixels, areas );
+		const ranges = [];
+		mergedVertices.forEach( mergedVertex => ranges.push( ...mergedRanges[ mergedVertex ] ) );
+		this._kernel.setCorners( ranges, pixels, areas );
 
 	}
 
