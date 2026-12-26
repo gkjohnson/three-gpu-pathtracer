@@ -57,7 +57,7 @@ export class UVSurfaceTexture {
 		this.normalTexture = normalTexture;
 
 		this._shift = uniform( new Vector2() );
-		this._material = null;
+		this._material = new UVSurfaceMaterial( this._shift );
 		this._scene = new Scene();
 		this._camera = new OrthographicCamera();
 
@@ -75,14 +75,8 @@ export class UVSurfaceTexture {
 	update( renderer, root, context, resolution, channel ) {
 
 		this.renderTarget.setSize( resolution.x, resolution.y );
+		this._material.uvChannel = channel;
 		this._clearScene();
-
-		if ( this._material?.uvChannel !== channel ) {
-
-			this._material?.dispose();
-			this._material = new UVSurfaceMaterial( this._shift, channel );
-
-		}
 
 		root.updateWorldMatrix( true, true );
 		root.traverse( mesh => {
@@ -156,7 +150,7 @@ export class UVSurfaceTexture {
 	dispose() {
 
 		this._clearScene();
-		this._material?.dispose();
+		this._material.dispose();
 		this.renderTarget.dispose();
 
 	}

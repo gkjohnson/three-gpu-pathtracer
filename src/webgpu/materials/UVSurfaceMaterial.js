@@ -15,15 +15,32 @@ const DEGENERATE_EPSILON = 1e-5;
  */
 export class UVSurfaceMaterial extends NodeMaterial {
 
+	// the uv set to draw with, 1 for "uv1"
+	get uvChannel() {
+
+		return this._uvChannel;
+
+	}
+
+	set uvChannel( v ) {
+
+		if ( this._uvChannel !== v ) {
+
+			this._uvChannel = v;
+			this.needsUpdate = true;
+
+		}
+
+	}
+
 	/**
 	 * @param {Node} shift - How far to shift the mesh in clip space.
-	 * @param {number} uvChannel - The uv set to draw with, 1 for "uv1".
 	 */
-	constructor( shift, uvChannel ) {
+	constructor( shift ) {
 
 		super();
 
-		this.uvChannel = uvChannel;
+		this._uvChannel = 1;
 		this.normalMap = null;
 		this.normalMapType = TangentSpaceNormalMap;
 		this.normalScale = new Vector2( 1, 1 );
