@@ -1725,13 +1725,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	}
 
-	// whether a reset is waiting for room to trace
-	_isResetWaiting() {
-
-		return this._clearPending && this._queuedUpdates >= MAX_QUEUED_UPDATES;
-
-	}
-
 	// runs the clears a "reset" call deferred. Call before anything reads or draws the targets.
 	_flushReset() {
 
@@ -1915,6 +1908,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 		timer.update();
 		this._renderWatchdog.markCalled();
 
+		// keep the last image after a reset until there's room to trace
+		if ( this._clearPending && this._queuedUpdates >= MAX_QUEUED_UPDATES ) {
+
+			return;
+
+		}
+
 		if ( ! this._renderer._initialized ) {
 
 			return;
@@ -1960,14 +1960,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 			const w = Math.floor( renderScale * _resolution.x );
 			const h = Math.floor( renderScale * _resolution.y );
 			this.setSize( w, h );
-
-		}
-
-		// keep the last image while waiting
-		if ( this._isResetWaiting() ) {
-
-			this._resetTime = - 1;
-			return;
 
 		}
 
@@ -2134,7 +2126,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	renderTo( target = null, options = {} ) {
 
-		if ( this._isResetWaiting() ) {
+		// nothing has rendered since the reset
+		if ( this._clearPending ) {
 
 			return;
 
@@ -2144,8 +2137,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const renderer = this._renderer;
 		const originalTarget = renderer.getRenderTarget();
 		const upscaled = output === 'beauty' && this._upscaler;
-
-		this._flushReset();
 
 		if ( target !== null && resize ) {
 
