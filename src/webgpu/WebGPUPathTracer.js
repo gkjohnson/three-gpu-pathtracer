@@ -603,10 +603,15 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		const pathTracer = this._pathTracer;
 
-		this._flushReset();
-
 		// written in place. reset swaps in a new object so a late measurement can't overwrite it.
 		const counts = this._lastSampleCounts;
+		if ( this._clearPending ) {
+
+			// nothing has rendered since the reset
+			return { ...counts };
+
+		}
+
 		const measured = await pathTracer.getSampleCountsAsync();
 
 		counts.min = measured.min;
@@ -1695,8 +1700,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Discards the accumulated image and starts over. The `update*` functions call this for you.
-	 * @note The GPU clears run on the next call that reads the image, so several calls in one frame
-	 *   cost one clear.
+	 * @note The image is cleared by the next {@link WebGPUPathTracer#renderSample} that can trace, so the last one
+	 *   stays until then.
 	 */
 	reset() {
 
@@ -1722,18 +1727,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		}
 
 		this._fullFrameBudget = null;
-
-	}
-
-	// runs the clears a "reset" call deferred. Call before anything reads or draws the targets.
-	_flushReset() {
-
-		if ( this._clearPending && this._renderer._initialized ) {
-
-			this._clearPending = false;
-			this._pathTracer.reset();
-
-		}
 
 	}
 
@@ -1964,7 +1957,12 @@ export class WebGPUPathTracer extends EventDispatcher {
 		}
 
 		// after the size sync, since a size change resets
-		this._flushReset();
+		if ( this._clearPending ) {
+
+			this._clearPending = false;
+			pathTracer.reset();
+
+		}
 
 		// check if we should be in low res mode and calculate the target size
 		let { width, height } = size;
@@ -2322,7 +2320,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		const renderer = this._renderer;
 
-		if ( ! renderer._initialized ) {
+		if ( ! renderer._initialized || this._clearPending ) {
 
 			return;
 
@@ -2361,13 +2359,11 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const renderer = this._renderer;
 		const pathTracer = this._pathTracer;
 
-		if ( ! renderer._initialized || ! pathTracer.auxTarget ) {
+		if ( ! renderer._initialized || ! pathTracer.auxTarget || this._clearPending ) {
 
 			return;
 
 		}
-
-		this._flushReset();
 
 		if ( ! this._auxDebugQuad ) {
 
