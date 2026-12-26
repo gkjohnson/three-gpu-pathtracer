@@ -21,7 +21,6 @@ import {
 } from './compute/wavefront/structs.js';
 import { PathTracerBackend } from './PathTracerBackend.js';
 import { GPUStorageBufferAttribute } from './GPUStorageBufferAttribute.js';
-import { FILTER_GLOSSY_DISABLED } from './nodes/material.wgsl.js';
 
 // set the buffers to the max possible size supported by default (128MB)
 // TODO: this can be increased based on platform.
@@ -134,25 +133,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			this.rebuildPixelQueueKernel,
 		];
 		this.kernels.forEach( kernel => kernel.context = context );
-
-	}
-
-	setFilterGlossy( value ) {
-
-		// the kernel takes the inverted threshold, mirroring Cycles
-		this.materialKernel.filterGlossy = value === 0 ? FILTER_GLOSSY_DISABLED : 1 / value;
-
-	}
-
-	setTransmissiveBackground( value ) {
-
-		this.logicKernel.transmissiveBackground = value;
-
-	}
-
-	setMultipleImportanceSampling( enabled ) {
-
-		this.logicKernel.misEnabled = enabled ? 1 : 0;
 
 	}
 

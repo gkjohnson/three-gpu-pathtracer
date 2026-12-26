@@ -28,7 +28,6 @@ export class MaterialKernel extends ComputeKernel {
 
 		const params = {
 			globalSeed: uniform( 0, 'uint' ),
-			filterGlossy: uniform( 1 ),
 			maxTransparentBounces: uniform( 5, 'uint' ),
 			maxDiffuseBounces: uniform( 4, 'uint' ),
 			maxGlossyBounces: uniform( 4, 'uint' ),
@@ -54,6 +53,7 @@ export class MaterialKernel extends ComputeKernel {
 		const isAuxSurfaceFn = contextProxyFn( 'shadingModel.fns.isAuxSurface' );
 		const isMatteFn = contextProxyFn( 'shadingModel.fns.isMatte' );
 		const objectsStorage = contextProxy( 'bvhData.storage.objects' );
+		const filterGlossy = contextProxy( 'filterGlossy' );
 
 		// Queues the NEE shadow ray toward the light LogicKernel selected, from the hit point and its normal ( zero in
 		// fog ), starting in the given media, and returns its index in the queue. A whole struct is written to the
@@ -110,7 +110,6 @@ export class MaterialKernel extends ComputeKernel {
 
 			fn compute(
 				globalSeed: u32,
-				filterGlossy: f32,
 				maxTransparentBounces: u32,
 				maxDiffuseBounces: u32,
 				maxGlossyBounces: u32,
@@ -200,7 +199,7 @@ export class MaterialKernel extends ComputeKernel {
 
 						// blur glossy surfaces after low-probability bounces to suppress fireflies,
 						// from the Cycles "filter glossy" approach in integrator/surface_shader.h
-						let blurRoughness = sqrt( clamp( 1.0 - filterGlossy * input.minPdf, 0.0, 1.0 ) ) * 0.5;
+						let blurRoughness = sqrt( clamp( 1.0 - ${ filterGlossy } * input.minPdf, 0.0, 1.0 ) ) * 0.5;
 
 						var surface = ${ getSurfaceRecordFn }( objectInfo.materialIndex, objectInfo.color, vertexData, input.hit, view, blurRoughness );
 						let materialMedium = ${ getMaterialMediumFn }( objectInfo.materialIndex );

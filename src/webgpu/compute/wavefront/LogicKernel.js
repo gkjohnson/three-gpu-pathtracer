@@ -6,7 +6,7 @@ import { uniform, storage, storageStruct, textureStore, globalId } from 'three/t
 import { contextProxy, contextProxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { misHeuristicFn, weightedAlphaBlendFn } from '../../nodes/sampling.wgsl.js';
 import { clampPathContributionFunc, isTerminatingScatterFunc } from '../../nodes/utils.wgsl.js';
-import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_OVERLAY, TRANSMISSIVE_BACKGROUND_TRANSPARENT } from '../../constants.js';
+import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_TRANSPARENT } from '../../constants.js';
 import {
 	rngInit, rand2, rand4,
 	RNG_INDEX_BACKGROUND_SAMPLE,
@@ -39,9 +39,7 @@ export class LogicKernel extends ComputeKernel {
 
 			// settings
 			globalSeed: uniform( 0, 'uint' ),
-			misEnabled: uniform( 1, 'uint' ),
 			maxBounces: uniform( 5, 'uint' ),
-			transmissiveBackground: uniform( TRANSMISSIVE_BACKGROUND_OVERLAY ),
 			accumulateAux: uniform( 0, 'uint' ),
 			lowResMode: uniform( 0, 'uint' ),
 
@@ -62,6 +60,9 @@ export class LogicKernel extends ComputeKernel {
 		const getEnvDirPdf = contextProxy( 'lightsInfo.envInfo.getDirPdf' );
 		const sampleBackground = contextProxy( 'backgroundInfo.sampleColor' );
 
+		const misEnabled = contextProxy( 'misEnabled' );
+		const transmissiveBackground = contextProxy( 'transmissiveBackground' );
+
 		// analytic scene lights pulled off the lightsInfo provider (LightsInfoNode)
 		const getDirectLightFn = contextProxyFn( 'lightsInfo.getDirectLight' );
 		const getLightHitsFn = contextProxyFn( 'lightsInfo.getLightHits' );
@@ -74,9 +75,7 @@ export class LogicKernel extends ComputeKernel {
 			fn compute(
 				// settings
 				globalSeed: u32,
-				misEnabled: u32,
 				maxBounces: u32,
-				transmissiveBackground: u32,
 				accumulateAux: u32,
 				lowResMode: u32,
 
@@ -178,7 +177,7 @@ export class LogicKernel extends ComputeKernel {
 
 					// MIS weights against the light sampling at the vertex this segment left. Camera segments have none,
 					// and neither do scatter events in a subsurface walk
-					let isMISWeighted = misEnabled != 0u && input.hit.bounce > 0u && input.mediumScattered == 0u;
+					let isMISWeighted = ${ misEnabled } != 0u && input.hit.bounce > 0u && input.mediumScattered == 0u;
 
 					// forward hits on area lights along the traced segment, which starts "rayStart" along the ray
 					let segmentLightHits = ${ getLightHitsFn }( input.origin, input.direction, input.rayStart, input.rayStart + segmentDist, throughputColor, input.misPdf, isMISWeighted, input.hit.bounce, input.misOrigin );
@@ -224,7 +223,7 @@ export class LogicKernel extends ComputeKernel {
 						// contribution. MaterialKernel evaluates the bsdf, or the phase function at a scatter
 						// event in fog, and enqueues the shadow ray
 						var lightPdf = 0.0;
-						if ( misEnabled != 0u ) {
+						if ( ${ misEnabled } != 0u ) {
 
 							let lightRec = ${ sampleLightFn }( position, ${ rand4 }( ${ RNG_INDEX_DIRECT_LIGHT_SAMPLE } ) );
 							if ( lightRec.pdf > 0.0 ) {
@@ -280,14 +279,14 @@ export class LogicKernel extends ComputeKernel {
 								let transparency = ( 1.0 - bg.a ) * avg;
 
 								var misWeight = 1.0;
-								if ( misEnabled != 0u && ${ getEnvTotalSum }() > 0.0 && ${ envIntensityNode } > 0.0 ) {
+								if ( ${ misEnabled } != 0u && ${ getEnvTotalSum }() > 0.0 && ${ envIntensityNode } > 0.0 ) {
 
 									let envPdf = ${ getEnvDirPdf }( input.direction );
 									misWeight = ${ misHeuristicFn }( input.misPdf, envPdf );
 
 								}
 
-								if ( transmissiveBackground == ${ TRANSMISSIVE_BACKGROUND_ENVIRONMENT }u ) {
+								if ( ${ transmissiveBackground } == ${ TRANSMISSIVE_BACKGROUND_ENVIRONMENT }u ) {
 
 									// display the env map through transmissive surfaces
 									let background = ${ clampPathContributionFunc }( env.rgb * throughputColor * misWeight, input.hit.bounce );
@@ -296,7 +295,7 @@ export class LogicKernel extends ComputeKernel {
 										1.0,
 									);
 
-								} else if ( transmissiveBackground == ${ TRANSMISSIVE_BACKGROUND_TRANSPARENT }u ) {
+								} else if ( ${ transmissiveBackground } == ${ TRANSMISSIVE_BACKGROUND_TRANSPARENT }u ) {
 
 									// fade the background by the throughput color average
 									let background = ${ clampPathContributionFunc }( bg.a * bg.rgb * throughputColor * misWeight, input.hit.bounce );

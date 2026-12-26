@@ -17,7 +17,7 @@ import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
 import { ifFeature } from '../nodes/features.js';
 import { LIGHT_FAR_DISTANCE, getShadowRayFn } from '../nodes/lights.wgsl.js';
 import { dispersionColorWeightFunc, sampleDispersionWavelengthFunc } from '../nodes/material.wgsl.js';
-import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_OVERLAY, TRANSMISSIVE_BACKGROUND_TRANSPARENT, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../constants.js';
+import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_TRANSPARENT, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../constants.js';
 
 export class PathTracerMegaKernel extends ComputeKernel {
 
@@ -42,11 +42,8 @@ export class PathTracerMegaKernel extends ComputeKernel {
 			maxSubsurfaceBounces: uniform( 256, 'uint' ),
 			maxFogBounces: uniform( 0, 'uint' ),
 			cameraInVolume: uniform( 1, 'uint' ),
-			misEnabled: uniform( 1, 'uint' ),
 			maxSamples: uniform( 0, 'uint' ),
-			filterGlossy: uniform( 1 ),
 
-			transmissiveBackground: uniform( TRANSMISSIVE_BACKGROUND_OVERLAY ),
 			accumulateAux: uniform( 0, 'uint' ),
 
 			// the per pixel first hit albedo and normal, as running means like the color
@@ -79,6 +76,10 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const sampleEnvColor = contextProxy( 'lightsInfo.envInfo.sampleColor' );
 		const getEnvDirPdf = contextProxy( 'lightsInfo.envInfo.getDirPdf' );
 		const sampleBackground = contextProxy( 'backgroundInfo.sampleColor' );
+
+		const misEnabled = contextProxy( 'misEnabled' );
+		const transmissiveBackground = contextProxy( 'transmissiveBackground' );
+		const filterGlossy = contextProxy( 'filterGlossy' );
 
 		// analytic scene lights pulled off the lightsInfo provider ( LightsInfoNode )
 		const getDirectLightFn = contextProxyFn( 'lightsInfo.getDirectLight' );
@@ -146,11 +147,8 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				maxSubsurfaceBounces: u32,
 				maxFogBounces: u32,
 				cameraInVolume: u32,
-				misEnabled: u32,
 				maxSamples: u32,
-				filterGlossy: f32,
 
-				transmissiveBackground: u32,
 				accumulateAux: u32,
 
 			) -> void {
@@ -330,7 +328,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					` }
 
 					// MIS against the light sampling at the previous vertex. None for camera segments or subsurface scatters
-					let isMISWeighted = misEnabled != 0u && bounce > 0u && ! mediumScattered;
+					let isMISWeighted = ${ misEnabled } != 0u && bounce > 0u && ! mediumScattered;
 
 					// area lights crossed along the segment
 					let segmentLightHits = ${ getLightHitsFn }( ray.origin, ray.direction, rayStart, rayStart + segmentDist, throughputColor, scatterPdf, isMISWeighted, bounce, misOrigin );
@@ -359,7 +357,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					var lightRec = ${ lightRecordStruct }();
 					if ( didHit ) {
 
-						if ( misEnabled != 0u ) {
+						if ( ${ misEnabled } != 0u ) {
 
 							lightRec = ${ sampleLightFn }( position, ${ rand4 }( ${ RNG_INDEX_DIRECT_LIGHT_SAMPLE } ) );
 
@@ -402,14 +400,14 @@ export class PathTracerMegaKernel extends ComputeKernel {
 								let transparency = ( 1.0 - bg.a ) * avg;
 
 								var misWeight = 1.0;
-								if ( misEnabled != 0u && ${ getEnvTotalSum }() > 0.0 && ${ envIntensityNode } > 0.0 ) {
+								if ( ${ misEnabled } != 0u && ${ getEnvTotalSum }() > 0.0 && ${ envIntensityNode } > 0.0 ) {
 
 									let envPdf = ${ getEnvDirPdf }( ray.direction );
 									misWeight = ${ misHeuristicFn }( scatterPdf, envPdf );
 
 								}
 
-								if ( transmissiveBackground == ${ TRANSMISSIVE_BACKGROUND_ENVIRONMENT }u ) {
+								if ( ${ transmissiveBackground } == ${ TRANSMISSIVE_BACKGROUND_ENVIRONMENT }u ) {
 
 									// display the env map through transmissive surfaces
 									let background = ${ clampPathContributionFunc }( env.rgb * throughputColor * misWeight, bounce );
@@ -418,7 +416,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 										1.0,
 									);
 
-								} else if ( transmissiveBackground == ${ TRANSMISSIVE_BACKGROUND_TRANSPARENT }u ) {
+								} else if ( ${ transmissiveBackground } == ${ TRANSMISSIVE_BACKGROUND_TRANSPARENT }u ) {
 
 									// fade the background by the throughput color average
 									let background = ${ clampPathContributionFunc }( bg.a * bg.rgb * throughputColor * misWeight, bounce );
@@ -500,7 +498,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						let view = - ray.direction;
 
 						// blur glossy surfaces after low pdf bounces, Cycles' filter glossy
-						let blurRoughness = sqrt( clamp( 1.0 - filterGlossy * minPdf, 0.0, 1.0 ) ) * 0.5;
+						let blurRoughness = sqrt( clamp( 1.0 - ${ filterGlossy } * minPdf, 0.0, 1.0 ) ) * 0.5;
 
 						var surface = ${ getSurfaceRecordFn }( objectInfo.materialIndex, objectInfo.color, vertexData, hit, view, blurRoughness );
 						let materialMedium = ${ getMaterialMediumFn }( objectInfo.materialIndex );

@@ -1,6 +1,5 @@
 import { Vector2 } from 'three/webgpu';
 import { PathTracerMegaKernel } from './compute/PathTracerMegaKernel.js';
-import { FILTER_GLOSSY_DISABLED } from './nodes/material.wgsl.js';
 import { PathTracerBackend } from './PathTracerBackend.js';
 
 const _size = new Vector2();
@@ -18,25 +17,6 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 		// whether every tile has rendered at least once
 		this._tilesRendered = false;
-
-	}
-
-	setFilterGlossy( value ) {
-
-		// the kernel takes the inverted threshold, mirroring Cycles
-		this.kernel.filterGlossy = value === 0 ? FILTER_GLOSSY_DISABLED : 1 / value;
-
-	}
-
-	setMultipleImportanceSampling( enabled ) {
-
-		this.kernel.misEnabled = enabled ? 1 : 0;
-
-	}
-
-	setTransmissiveBackground( value ) {
-
-		this.kernel.transmissiveBackground = value;
 
 	}
 

@@ -21,6 +21,7 @@ import { getLights } from '../core/utils/sceneUpdateUtils.js';
 import { GLTFShadingModel } from './shadingModels/GLTFShadingModel.js';
 import { expandByNearPlane } from '../utils/nearPlaneBounds.js';
 import { TRANSMISSIVE_BACKGROUND_OVERLAY, RANDOM_SOBOL } from './constants.js';
+import { FILTER_GLOSSY_DISABLED } from './nodes/material.wgsl.js';
 import { createOutputTarget } from './compute/targets.js';
 /** @import { Camera, Scene, Texture, WebGPURenderer } from 'three/webgpu' */
 /** @import { AtlasTexture } from './AtlasTexture.js' */
@@ -630,16 +631,15 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get transmissiveBackground() {
 
-		return this._transmissiveBackground;
+		return this._context.transmissiveBackground.value;
 
 	}
 
 	set transmissiveBackground( v ) {
 
-		if ( this._transmissiveBackground !== v ) {
+		if ( this.transmissiveBackground !== v ) {
 
-			this._transmissiveBackground = v;
-			this._pathTracer.setTransmissiveBackground( v );
+			this._context.transmissiveBackground.value = v;
 			this.reset();
 
 		}
@@ -664,7 +664,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 		if ( this._filterGlossyFactor !== v ) {
 
 			this._filterGlossyFactor = v;
-			this._pathTracer.setFilterGlossy( v );
+
+			// the kernels take the inverted threshold, mirroring Cycles
+			this._context.filterGlossy.value = v === 0 ? FILTER_GLOSSY_DISABLED : 1 / v;
 			this.reset();
 
 		}
@@ -679,13 +681,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get multipleImportanceSampling() {
 
-		return this._multipleImportanceSampling;
+		return this._context.misEnabled.value === 1;
 
 	}
 
 	set multipleImportanceSampling( v ) {
 
-		if ( this._multipleImportanceSampling !== v ) {
+		if ( this.multipleImportanceSampling !== v ) {
 
 			this.setMultipleImportanceSampling( v );
 
@@ -821,9 +823,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._pathTracer.maxSubsurfaceBounces = previous.maxSubsurfaceBounces;
 		this._pathTracer.maxFogBounces = previous.maxFogBounces;
 		this._timingCount = 0;
-		this._pathTracer.setMultipleImportanceSampling( this.multipleImportanceSampling );
-		this._pathTracer.setTransmissiveBackground( this._transmissiveBackground );
-		this._pathTracer.setFilterGlossy( this._filterGlossyFactor );
 		this._pathTracer.setAccumulateAux( Boolean( this._denoiser && this._denoiser.useAuxiliaryBuffers ) );
 		this.setCamera( this.camera );
 		this.reset();
@@ -906,6 +905,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 			backgroundInfo: this._backgroundInfo,
 			clampDirect: uniform( 0 ),
 			clampIndirect: uniform( 10 ),
+			misEnabled: uniform( 1, 'uint' ),
+			transmissiveBackground: uniform( TRANSMISSIVE_BACKGROUND_OVERLAY, 'uint' ),
+			filterGlossy: uniform( 1 ),
 
 			// the camera's ray function, and its uniforms
 			camera: {
@@ -921,6 +923,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 			},
 		};
 
+		this._filterGlossyFactor = 1;
 		this._pathTracer = new WaveFrontPathTracer( renderer, this._context );
 
 		// optional post passes, attached with "setDenoiser" / "setUpscaler"
@@ -1048,10 +1051,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		 */
 		this.pause = false;
 
-		this.filterGlossyFactor = 1;
-		this.multipleImportanceSampling = true;
-		this.transmissiveBackground = TRANSMISSIVE_BACKGROUND_OVERLAY;
-
 		/**
 		 * Shading model the kernels evaluate surfaces with.
 		 * @type {ShadingModel}
@@ -1082,8 +1081,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	setMultipleImportanceSampling( value ) {
 
-		this._multipleImportanceSampling = value;
-		this._pathTracer.setMultipleImportanceSampling( value );
+		this._context.misEnabled.value = value ? 1 : 0;
 		this.reset();
 
 	}

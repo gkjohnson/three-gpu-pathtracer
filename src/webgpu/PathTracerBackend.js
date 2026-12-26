@@ -108,10 +108,6 @@ export class PathTracerBackend {
 
 	}
 
-	setFilterGlossy( value ) {
-
-	}
-
 	// Compiles the kernels asynchronously, with "compiling" set until they're ready, so the first dispatch
 	// doesn't block on a synchronous compile. Called every frame before rendering.
 	compileKernels() {
