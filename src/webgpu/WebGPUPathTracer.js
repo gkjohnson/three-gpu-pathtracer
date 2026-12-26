@@ -2270,7 +2270,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const debugBounds = getDebugBoundsFunction( bvhData, shadingModel );
 
 		const material = new MeshBasicNodeMaterial();
-		material.colorNode = debugBounds( varying( uv() ) ).context( { bvhData, shadingModel } );
+		material.colorNode = debugBounds( varying( uv() ) ).context( this._pathTracer.context );
 
 		if ( this._debugBoundsQuad === undefined ) {
 

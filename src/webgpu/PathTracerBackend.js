@@ -43,9 +43,20 @@ export class PathTracerBackend {
 		// whether camera rays may start inside a volume
 		this.cameraInVolume = true;
 
-		// the light clamping values, shared with the kernels through their context
+		// the light clamping values
 		this.clampDirect = uniform( 0 );
 		this.clampIndirect = uniform( 10 );
+
+		// the values and functions the kernels read with "contextProxy", and the kernels that read them
+		this.context = {
+			bvhData: null,
+			shadingModel: null,
+			random: null,
+			camera: null,
+			clampDirect: this.clampDirect,
+			clampIndirect: this.clampIndirect,
+		};
+		this.contextKernels = [];
 
 		// stop taking samples once a pixel reaches this count. zero means no limit.
 		this.maxSamples = 0;
@@ -113,9 +124,15 @@ export class PathTracerBackend {
 
 	setRandom( random ) {
 
+		this.context.random = random;
+		this.rebuild();
+
 	}
 
-	setBVHData( data ) {
+	setBVHData( bvhData ) {
+
+		this.context.bvhData = bvhData;
+		this.rebuild();
 
 	}
 
@@ -125,10 +142,16 @@ export class PathTracerBackend {
 
 	setShadingModel( shadingModel ) {
 
+		this.context.shadingModel = shadingModel;
+		this.rebuild();
+
 	}
 
 	// the camera uniforms the material graphs read
 	setCameraUniforms( cameraUniforms ) {
+
+		this.context.camera = cameraUniforms;
+		this.rebuild();
 
 	}
 
@@ -191,10 +214,18 @@ export class PathTracerBackend {
 
 	}
 
-	// Rebuild the render task after a shader-generating function changes.
+	// Rebuild the render task and kernels after a shader-generating function changes.
 	rebuild() {
 
 		this._renderTask = null;
+		for ( const kernel of this.contextKernels ) {
+
+			kernel.context = this.context;
+			kernel.needsUpdate = true;
+
+		}
+
+		this.reset();
 
 	}
 

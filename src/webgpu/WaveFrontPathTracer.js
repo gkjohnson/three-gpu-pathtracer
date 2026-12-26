@@ -107,83 +107,19 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.pixelQueueRebuildDispatchKernel = new PixelQueueRebuildDispatchKernel( 8 ).setWorkgroupSize( 1, 1, 1 );
 		this.rebuildPixelQueueKernel = new RebuildPixelQueueKernel().setWorkgroupSize( 8, 8, 1 );
 
-		// the logic kernel clamps the light it gathers
-		this.logicKernel.context.clampDirect = this.clampDirect;
-		this.logicKernel.context.clampIndirect = this.clampIndirect;
-
 		// clear kernels
 		this.zeroDispatchKernel = new ZeroOutBufferKernel().setWorkgroupSize( 1, 1, 1 );
 
-	}
-
-	setBVHData( bvhData ) {
-
-		this.materialKernel.context.bvhData = bvhData;
-		this.countSortKeysKernel.context.bvhData = bvhData;
-		this.writeSortedIndicesKernel.context.bvhData = bvhData;
-		this.traceRayKernel.context.bvhData = bvhData;
-		this.traceShadowRayKernel.context.bvhData = bvhData;
-		this.subsurfaceKernel.context.bvhData = bvhData;
-		this.cameraRayKernel.context.bvhData = bvhData;
-		this.logicKernel.context.bvhData = bvhData;
-		this.rebuild();
-
-	}
-
-	rebuild() {
-
-		super.rebuild();
-
-		// recompile the kernels that bake in the scene, camera, random and shading model functions
-		this.logicKernel.needsUpdate = true;
-		this.materialKernel.needsUpdate = true;
-		this.countSortKeysKernel.needsUpdate = true;
-		this.writeSortedIndicesKernel.needsUpdate = true;
-		this.traceRayKernel.needsUpdate = true;
-		this.traceShadowRayKernel.needsUpdate = true;
-		this.subsurfaceKernel.needsUpdate = true;
-		this.cameraRayKernel.needsUpdate = true;
-		this.reset();
-
-	}
-
-	setRandom( random ) {
-
-		this.logicKernel.context.random = random;
-		this.materialKernel.context.random = random;
-		this.cameraRayKernel.context.random = random;
-		this.traceRayKernel.context.random = random;
-		this.traceShadowRayKernel.context.random = random;
-		this.subsurfaceKernel.context.random = random;
-		this.rebuild();
-
-	}
-
-	setShadingModel( shadingModel ) {
-
-		// the ray traversal reads the shading model's materials, and the kernels its features
-		this.logicKernel.context.shadingModel = shadingModel;
-		this.materialKernel.context.shadingModel = shadingModel;
-		this.countSortKeysKernel.context.shadingModel = shadingModel;
-		this.writeSortedIndicesKernel.context.shadingModel = shadingModel;
-		this.traceRayKernel.context.shadingModel = shadingModel;
-		this.traceShadowRayKernel.context.shadingModel = shadingModel;
-		this.subsurfaceKernel.context.shadingModel = shadingModel;
-		this.cameraRayKernel.context.shadingModel = shadingModel;
-		this.logicKernel.context.shadingModel = shadingModel;
-		this.rebuild();
-
-	}
-
-	setCameraUniforms( cameraUniforms ) {
-
-		this.logicKernel.context.camera = cameraUniforms;
-		this.materialKernel.context.camera = cameraUniforms;
-		this.traceRayKernel.context.camera = cameraUniforms;
-		this.traceShadowRayKernel.context.camera = cameraUniforms;
-		this.subsurfaceKernel.context.camera = cameraUniforms;
-		this.cameraRayKernel.context.camera = cameraUniforms;
-		this.rebuild();
+		this.contextKernels = [
+			this.logicKernel,
+			this.materialKernel,
+			this.countSortKeysKernel,
+			this.writeSortedIndicesKernel,
+			this.traceRayKernel,
+			this.traceShadowRayKernel,
+			this.subsurfaceKernel,
+			this.cameraRayKernel,
+		];
 
 	}
 
@@ -530,7 +466,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		subsurfaceKernel.globalSeed = this.globalSeed;
 
 		// only sort with material graphs, with a key per graph plus one for none. Changing the graphs replaces this task
-		const { shadingModel } = materialKernel.context;
+		const { shadingModel } = this.context;
 		const sortByMaterial = shadingModel.features.isUsed( 'MATERIAL_GRAPHS' );
 		const walksMedia = shadingModel.features.isUsed( 'SUBSURFACE' );
 		const sortKeyCount = sortByMaterial ? shadingModel.materialGraphs.graphs.length + 1 : 0;

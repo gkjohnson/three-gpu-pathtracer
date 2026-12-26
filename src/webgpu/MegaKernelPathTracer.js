@@ -13,47 +13,10 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 
 		// kernels
 		this.kernel = new PathTracerMegaKernel( ).setWorkgroupSize( 8, 8, 1 );
-		this.kernel.context.clampDirect = this.clampDirect;
-		this.kernel.context.clampIndirect = this.clampIndirect;
+		this.contextKernels = [ this.kernel ];
 
 		// whether every tile has rendered at least once
 		this._tilesRendered = false;
-
-	}
-
-	setBVHData( bvhData ) {
-
-		this.kernel.context.bvhData = bvhData;
-		this.rebuild();
-
-	}
-
-	rebuild() {
-
-		super.rebuild();
-		this.kernel.needsUpdate = true;
-		this.reset();
-
-	}
-
-	setRandom( random ) {
-
-		this.kernel.context.random = random;
-		this.rebuild();
-
-	}
-
-	setShadingModel( shadingModel ) {
-
-		this.kernel.context.shadingModel = shadingModel;
-		this.rebuild();
-
-	}
-
-	setCameraUniforms( cameraUniforms ) {
-
-		this.kernel.context.camera = cameraUniforms;
-		this.rebuild();
 
 	}
 
