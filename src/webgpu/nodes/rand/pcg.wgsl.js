@@ -22,20 +22,22 @@ const pcgInitFunc = wgslFn( /* wgsl */`
 	}
 `, [ pcgStateStruct ] );
 
-const pcg4d = wgslFn( /* wgsl */ `
-	fn pcg4d( v: ptr<private, vec4u> ) -> void {
+export const pcg4d = wgslFn( /* wgsl */ `
+	fn pcg4d( value: vec4u ) -> vec4u {
 
-		*v = *v * 1664525u + 1013904223u;
-		*v = *v + v.yzxy * v.wxyz;
-		*v = *v ^ ( *v >> vec4u( 16u ) );
-		*v = *v + v.yzxy * v.wxyz;
+		var v = value * 1664525u + 1013904223u;
+		v = v + v.yzxy * v.wxyz;
+		v = v ^ ( v >> vec4u( 16u ) );
+		v = v + v.yzxy * v.wxyz;
+		return v;
+
 	}
 ` );
 
 const pcgRandFunc = wgslFn( /*wgsl*/`
 	fn pcgRand( _id: u32 ) -> f32 {
 
-		pcg4d( &g_state.s0 );
+		g_state.s0 = pcg4d( g_state.s0 );
 		return abs( f32( g_state.s0.x ) / f32( 0xffffffffu ) );
 
 	}
@@ -44,7 +46,7 @@ const pcgRandFunc = wgslFn( /*wgsl*/`
 const pcgRand2Func = wgslFn( /*wgsl*/`
 	fn pcgRand2( _id: u32 ) -> vec2f {
 
-		pcg4d( &g_state.s0 );
+		g_state.s0 = pcg4d( g_state.s0 );
 		return abs( vec2f( g_state.s0.xy ) / f32( 0xffffffffu ) );
 
 	}
@@ -53,7 +55,7 @@ const pcgRand2Func = wgslFn( /*wgsl*/`
 const pcgRand3Func = wgslFn( /*wgsl*/`
 	fn pcgRand3( _id: u32 ) -> vec3f {
 
-		pcg4d( &g_state.s0 );
+		g_state.s0 = pcg4d( g_state.s0 );
 		return abs( vec3f( g_state.s0.xyz ) / f32( 0xffffffffu ) );
 
 	}
@@ -62,7 +64,7 @@ const pcgRand3Func = wgslFn( /*wgsl*/`
 const pcgRand4Func = wgslFn( /*wgsl*/`
 	fn pcgRand4( _id: u32 ) -> vec4f {
 
-		pcg4d( &g_state.s0 );
+		g_state.s0 = pcg4d( g_state.s0 );
 		return abs( vec4f( g_state.s0 ) / f32( 0xffffffffu ) );
 
 	}

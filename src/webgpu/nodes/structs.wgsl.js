@@ -213,6 +213,35 @@ export const hitRecordStruct = new StructTypeNode( {
 	bounce: 'uint',
 }, 'HitRecord' );
 
+// the surfaces a path stores the light it finds at in the light cache, from the camera on
+export const MAX_CACHE_SURFACES = 2;
+
+// the smallest share of the light found past a surface that can reach the camera and still be stored
+export const MIN_CACHE_WEIGHT = 1e-4;
+
+// A cell of "SpatialLightCache". The samples added since its last update are summed as integers, with their light
+// limited so the sums fit in 32 bits
+export const LIGHT_CELL_SCALE = 4096;
+export const LIGHT_CELL_MAX_LIGHT = 1023;
+export const LIGHT_CELL_MAX_SAMPLES = 1024;
+export const lightCellStruct = new StructTypeNode( {
+	light: 'vec3f',
+
+	// the number of samples averaged into "light"
+	history: 'float',
+
+	// identifies the cell's place in the world, or 0 if it's empty
+	key: { type: 'uint', atomic: true },
+
+	// the updates since the last sample
+	age: 'uint',
+
+	samples: { type: 'uint', atomic: true },
+	red: { type: 'uint', atomic: true },
+	green: { type: 'uint', atomic: true },
+	blue: { type: 'uint', atomic: true },
+}, 'LightCell' );
+
 export const surfaceRecordStruct = new StructTypeNode( {
 	// surface type
 	volumeParticle: 'bool',

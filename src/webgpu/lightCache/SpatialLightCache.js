@@ -1,0 +1,206 @@
+import { storage, uniform } from 'three/tsl';
+import { contextProxy, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { LightCache } from './LightCache.js';
+import { UpdateLightCellsKernel } from '../compute/UpdateLightCellsKernel.js';
+import { GPUStorageBufferAttribute } from '../GPUStorageBufferAttribute.js';
+import { hitRecordStruct, lightCellStruct, LIGHT_CELL_SCALE, LIGHT_CELL_MAX_LIGHT, LIGHT_CELL_MAX_SAMPLES } from '../nodes/structs.wgsl.js';
+import { rand1, RNG_INDEX_LIGHT_CACHE } from '../nodes/random.wgsl.js';
+import { pcg4d } from '../nodes/rand/pcg.wgsl.js';
+
+const MIN_CELL_SIZE = 1e-4;
+
+// how far a cell is looked up off its surface, in cells, so flat surfaces don't flicker between two layers of cells
+const CELL_NORMAL_OFFSET = 0.25;
+
+// the cells checked for a match before giving up
+const MAX_PROBES = 8;
+
+// the samples a cell needs before it's used
+const MIN_CELL_SAMPLES = 16;
+
+/**
+ * Light cache storing the light found by earlier paths in a grid of world space cells. It needs no uvs or baking, and keeps
+ * updating while rendering. The light is kept when the camera moves, and starts over when the scene changes.
+ *
+ * @param {Object} [options]
+ * @param {number} [options.capacity=262144] - The most cells stored, at 48 bytes each.
+ * @param {number} [options.cellSize=0.04] - The largest size of a cell, as a fraction of its distance to the camera.
+ * @param {number} [options.refreshChance=0.125] - The share of paths that trace on past cached light to keep it up to date.
+ */
+export class SpatialLightCache extends LightCache {
+
+	constructor( options = {} ) {
+
+		super();
+
+		const {
+			capacity = 2 ** 18,
+			cellSize = 0.04,
+			refreshChance = 0.125,
+		} = options;
+
+		this.cells = new GPUStorageBufferAttribute( capacity, lightCellStruct.getLength() );
+		this.cells.name = 'Light Cells';
+
+		this.updateKernel = new UpdateLightCellsKernel().setWorkgroupSize( 64, 1, 1 );
+		this.updateKernel.cells = this.cells;
+
+		this.cellSizeNode = uniform( cellSize );
+		this.refreshChanceNode = uniform( refreshChance );
+
+		const cells = storage( this.cells, lightCellStruct ).setName( 'light_cells' );
+		const cameraPosition = contextProxy( 'camera.position' );
+
+		// the size of the cells at a point, as a power of two so neighboring sizes line up
+		const getCellLevelFn = wgslTagFn/* wgsl */`
+			fn getLightCellLevel( position: vec3f ) -> i32 {
+
+				let size = distance( position, ${ cameraPosition } ) * ${ this.cellSizeNode };
+				return i32( floor( log2( max( size, ${ MIN_CELL_SIZE } ) ) ) );
+
+			}
+		`;
+
+		// Returns the index of the cell at a surface plus one, or 0 if there's none. "canAdd" claims an empty one for it
+		const findCellFn = wgslTagFn/* wgsl */`
+			fn findLightCell( position: vec3f, normal: vec3f, level: i32, canAdd: bool ) -> u32 {
+
+				let size = exp2( f32( level ) );
+				let coord = vec3i( floor( position / size + normal * ${ CELL_NORMAL_OFFSET } ) );
+
+				// surfaces facing different ways get their own cells, by which of 27 ways the normal rounds to
+				let facing = dot( vec3i( round( normal ) ), vec3i( 1, 3, 9 ) );
+
+				// where to start looking, and what identifies the cell there
+				let hash = ${ pcg4d }( bitcast<vec4u>( vec4i( coord, level * 27 + facing ) ) );
+				let key = max( hash.y, 1u );
+				let capacity = arrayLength( &${ cells } );
+				for ( var i = 0u; i < ${ MAX_PROBES }u; i ++ ) {
+
+					let index = ( hash.x + i ) % capacity;
+					var cellKey = atomicLoad( &${ cells }[ index ].key );
+					if ( cellKey == 0u ) {
+
+						if ( ! canAdd ) {
+
+							return 0u;
+
+						}
+
+						// another path may claim the cell first
+						let result = atomicCompareExchangeWeak( &${ cells }[ index ].key, 0u, key );
+						cellKey = select( result.old_value, key, result.exchanged );
+
+					}
+
+					if ( cellKey == key ) {
+
+						return index + 1u;
+
+					}
+
+				}
+
+				return 0u;
+
+			}
+		`;
+
+		this.fns.getLight = wgslTagFn/* wgsl */`
+			fn getLight( position: vec3f, hit: ${ hitRecordStruct }, spread: f32 ) -> vec4f {
+
+				// trace on where rays land closer together than the cells, as in corners and reflections
+				let level = ${ getCellLevelFn }( position );
+				if ( spread < exp2( f32( level ) ) ) {
+
+					return vec4f( 0.0 );
+
+				}
+
+				// some paths trace on to keep the cells up to date
+				if ( ${ rand1 }( ${ RNG_INDEX_LIGHT_CACHE } ) < ${ this.refreshChanceNode } ) {
+
+					return vec4f( 0.0 );
+
+				}
+
+				// the next larger and smaller cells stand in until the surface's own has enough samples, as when the camera moves
+				let levelOffsets = vec3i( 0, 1, - 1 );
+				for ( var i = 0u; i < 3u; i ++ ) {
+
+					let cell = ${ findCellFn }( position, hit.normal, level + levelOffsets[ i ], false );
+					if ( cell != 0u && ${ cells }[ cell - 1u ].history >= ${ MIN_CELL_SAMPLES } ) {
+
+						return vec4f( ${ cells }[ cell - 1u ].light, 1.0 );
+
+					}
+
+				}
+
+				return vec4f( 0.0 );
+
+			}
+		`;
+
+		this.fns.getCell = wgslTagFn/* wgsl */`
+			fn getCell( position: vec3f, hit: ${ hitRecordStruct } ) -> u32 {
+
+				return ${ findCellFn }( position, hit.normal, ${ getCellLevelFn }( position ), true );
+
+			}
+		`;
+
+		this.fns.addLight = wgslTagFn/* wgsl */`
+			fn addLight( cell: u32, light: vec3f ) -> void {
+
+				// the most samples the sums below have room for
+				if ( atomicAdd( &${ cells }[ cell - 1u ].samples, 1u ) >= ${ LIGHT_CELL_MAX_SAMPLES }u ) {
+
+					return;
+
+				}
+
+				let value = vec3u( clamp( light, vec3f( 0.0 ), vec3f( ${ LIGHT_CELL_MAX_LIGHT } ) ) * ${ LIGHT_CELL_SCALE } + 0.5 );
+				atomicAdd( &${ cells }[ cell - 1u ].red, value.r );
+				atomicAdd( &${ cells }[ cell - 1u ].green, value.g );
+				atomicAdd( &${ cells }[ cell - 1u ].blue, value.b );
+
+			}
+		`;
+
+	}
+
+	// averages the new samples into the cells
+	update( backend ) {
+
+		this._dispatch( backend, 0 );
+
+	}
+
+	// Cells are filled from each other, which would keep the light from before a scene change going, so it's cleared
+	reset( backend, sceneChanged ) {
+
+		if ( sceneChanged ) {
+
+			this._dispatch( backend, 1 );
+
+		}
+
+	}
+
+	dispose() {
+
+		this.updateKernel.dispose();
+		this.cells.dispose();
+
+	}
+
+	_dispatch( backend, clear ) {
+
+		const { updateKernel, cells } = this;
+		updateKernel.clear = clear;
+		backend.dispatch( updateKernel, updateKernel.getDispatchSize( cells.count, 1, 1 ) );
+
+	}
+
+}

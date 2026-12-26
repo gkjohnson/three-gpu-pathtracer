@@ -17,7 +17,7 @@ import { scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.w
 import { countBounceFn } from '../../nodes/bounceCounts.wgsl.js';
 import { isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
-import { ifFeature } from '../../nodes/features.js';
+import { ifFeature, ifLightCache } from '../../nodes/features.js';
 
 // Pure material evaluation: live slots evaluate the vertex staged by LogicKernel, a surface or a scatter event in
 // fog, sample the next direction, and enqueue the next bounce ray plus the NEE shadow ray toward the light
@@ -46,6 +46,7 @@ export class MaterialKernel extends ComputeKernel {
 		const applyDispersionFn = contextProxyFn( 'shadingModel.fns.applyDispersion' );
 		const isAuxSurfaceFn = contextProxyFn( 'shadingModel.fns.isAuxSurface' );
 		const isMatteFn = contextProxyFn( 'shadingModel.fns.isMatte' );
+		const getReflectanceFn = contextProxyFn( 'shadingModel.fns.getReflectance' );
 		const objectsStorage = contextProxy( 'bvhData.storage.objects' );
 
 		const filterGlossy = contextProxy( 'filterGlossy' );
@@ -303,6 +304,30 @@ export class MaterialKernel extends ComputeKernel {
 
 						// emission, resolved by LogicKernel
 						emission = surface.emission * input.emissionWeight;
+
+						// end the path with the light cached at the surface, or let LightCacheKernel store the light it finds from here on
+						${ ifLightCache/* wgsl */`
+							let reflectance = ${ getReflectanceFn }( surface, view );
+							if ( any( reflectance > vec3f( 0.0 ) ) ) {
+
+								// LightCacheKernel passes the cached light in these fields, with an alpha of 0 for none
+								let cachedLight = vec4f( input.lightEvalColor, input.lightEvalPdf );
+								if ( cachedLight.a > 0.0 ) {
+
+									// a zeroed pdf terminates the path
+									rayDataStorage[ index ].emission = emission + reflectance * cachedLight.rgb / PI;
+									rayDataStorage[ index ].scatterPdf = 0.0;
+									rayDataStorage[ index ].hit.bounce = input.hit.bounce + 1u;
+									rayDataStorage[ index ].lightPdf = 0.0;
+									rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
+									return;
+
+								}
+
+								rayDataStorage[ index ].cacheReflectance = pack4x8unorm( vec4f( sqrt( reflectance ), 1.0 ) );
+
+							}
+						` }
 
 						// the previous vertex's light sample already passed a surface hidden from shadow rays, so this one
 						// skips lights behind it. Camera rays have no previous light sample
