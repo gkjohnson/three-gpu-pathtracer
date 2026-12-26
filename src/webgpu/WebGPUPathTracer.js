@@ -1737,6 +1737,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	}
 
+	// whether a reset is waiting for room to trace
+	_isResetWaiting() {
+
+		return this._clearPending && this._queuedUpdates >= MAX_QUEUED_UPDATES;
+
+	}
+
 	// runs the clears a "reset" call deferred. Call before anything reads or draws the targets.
 	_flushReset() {
 
@@ -1968,6 +1975,14 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
+		// keep the last image while waiting
+		if ( this._isResetWaiting() ) {
+
+			this._resetTime = - 1;
+			return;
+
+		}
+
 		// after the size sync, since a size change resets
 		this._flushReset();
 
@@ -2130,6 +2145,12 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 * @note "beauty" blends, so it needs a blendable target format such as half float.
 	 */
 	renderTo( target = null, options = {} ) {
+
+		if ( this._isResetWaiting() ) {
+
+			return;
+
+		}
 
 		const { output = 'beauty', resize = true } = options;
 		const renderer = this._renderer;
