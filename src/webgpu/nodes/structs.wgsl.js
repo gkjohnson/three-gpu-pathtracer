@@ -272,7 +272,7 @@ export const surfaceRecordStruct = new StructTypeNode( {
 	// specular
 	specularColor: 'vec3f',
 	specularIntensity: 'f32',
-	retroreflectivity: 'f32',
+	isRetroreflective: 'bool',
 
 	// thin walled scattering: its share of the dielectric base, the share of that scattered forward, and its color
 	scatter: 'f32',
@@ -350,6 +350,8 @@ export const bxdfContextStruct = new StructTypeNode( {
 	L: 'vec3f', // light dir
 	H: 'vec3f', // half dir
 
+	// the half dir of the specular and glass reflections, which differs when they're retroreflective
+	specularH: 'vec3f',
 	VdotH: 'float',
 
 }, 'BxDFContext' );

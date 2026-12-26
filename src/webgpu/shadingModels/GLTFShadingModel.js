@@ -156,50 +156,6 @@ export class GLTFShadingModel extends ShadingModel {
 		} );
 
 		const surfaceRecordStruct = structs.surfaceRecord;
-
-		// The light the specular lobe reflects, metallic + dielectric + iridescence, for a "specular" term evaluated at the
-		// half vector of "VdotH". The alpha is the film's strongest reflectance, which the layers below lose
-		const getSpecularReflectionFn = wgslTagFn/* wgsl */`
-			fn getSpecularReflection(
-				surf: ${ surfaceRecordStruct },
-				specular: vec3f,
-				VdotH: f32,
-				dielectricF0: vec3f,
-				metallicBoost: vec3f,
-				dielectricBoost: f32,
-			) -> vec4f {
-
-				var metallicReflectance = ${ this.conductorFresnel }( VdotH, surf.color, vec3f( 1.0 ) );
-				let dielectricFr = ${ schlickFresnelVecFunc }( VdotH, dielectricF0, vec3f( 1.0 ) );
-				var dielectricReflectance = surf.specularIntensity * dielectricFr;
-
-				// iridescence
-				var filmFresnelMax = 0.0;
-				${ ifFeature( 'IRIDESCENCE' )/* wgsl */`
-					if ( surf.iridescence > 0.0 ) {
-
-						// the media on either side of the film - air outside and the volume interior
-						// as the base on front faces, swapped on back faces so TIR can take effect
-						let outsideIor = select( surf.ior, 1.0, surf.frontFace );
-						let filmBaseIor = select( 1.0, surf.ior, surf.frontFace );
-
-						let metallicFilmFresnel = ${ this.iridescentFresnel }( VdotH, surf.color, surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
-						metallicReflectance = mix( metallicReflectance, metallicFilmFresnel, surf.iridescence );
-
-						let dielectricFilmFresnel = ${ this.iridescentFresnel }( VdotH, vec3f( ${ iorToF0Func }( filmBaseIor ) ), surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
-						dielectricReflectance = mix( dielectricReflectance, dielectricFilmFresnel, surf.iridescence );
-						filmFresnelMax = max( max( dielectricFilmFresnel.r, dielectricFilmFresnel.g ), dielectricFilmFresnel.b );
-
-					}
-				` }
-
-				let metallic = specular * metallicBoost * metallicReflectance;
-				let dielectric = specular * dielectricBoost * dielectricReflectance;
-				return vec4f( mix( ( 1.0 - surf.transmission ) * dielectric, metallic, surf.metalness ), filmFresnelMax );
-
-			}
-		`;
-
 		const bsdfEvalFunc = wgslTagFn/* wgsl */`
 
 			// The material is organized as one scoped block per lobe in cascade order - clearcoat,
@@ -343,24 +299,14 @@ export class GLTFShadingModel extends ShadingModel {
 
 						} else {
 
-							var reflection = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.H, alpha ) * fresnel.reflectance;
-							${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
-								// the reflection with the light mirrored about the normal, as in the specular lobe below
-								if ( surf.retroreflectivity > 0.0 ) {
-
-									let mirroredL = vec3f( - ctx.L.xy, ctx.L.z );
-									let mirroredH = normalize( ctx.V + mirroredL );
-									let mirroredCosine = select( saturate( dot( ctx.V, mirroredH ) ), NdotV, surf.thinWall );
-									let mirroredFresnel = ${ this.transmissionFresnel }( mirroredCosine, surf );
-									let retroreflection = ${ this.specularBrdf }( ctx.V, mirroredL, mirroredH, alpha ) * mirroredFresnel.reflectance;
-									reflection = mix( reflection, retroreflection, surf.retroreflectivity );
-
-								}
-							` }
-
 							// the raw single scatter lobe scaled by the glass compensation boost rather
 							// than the opaque dielectric boost
-							result += attenuation * ( 1.0 - surf.metalness ) * surf.transmission * glassBoost * reflection;
+							let specular = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.specularH, alpha );
+							let dielectricSpecular = specular * glassBoost;
+
+							let reflection = dielectricSpecular * fresnel.reflectance;
+
+							result += attenuation * ( 1.0 - surf.metalness ) * surf.transmission * reflection;
 
 						}
 
@@ -380,48 +326,46 @@ export class GLTFShadingModel extends ShadingModel {
 					// of their projected alpha over the view azimuth, which is the base roughness when isotropic
 					let compensationRoughness = sqrt( sqrt( 0.5 * dot( alpha, alpha ) ) );
 					let energySS = max( ${ this.turquinTexture.sampleConductorFn }( NdotV, compensationRoughness ), 1e-5 );
-					let specular = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.H, alpha );
+					let specular = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.specularH, alpha );
 
 					// metallic with the multiscatter comp
 					let metallicBoost = 1.0 + surf.color * ( 1.0 - energySS ) / energySS;
+					let metallicSpecular = specular * metallicBoost;
+					var metallicReflectance = ${ this.conductorFresnel }( ctx.VdotH, surf.color, vec3f( 1.0 ) );
 
 					// dielectric with the multiscatter comp
 					let dielectricBoost = 1.0 + surf.f0 * ( 1.0 - energySS ) / energySS;
+					let dielectricSpecular = specular * dielectricBoost;
 
 					// KHR_materials_specular: fold the specular color and intensity into the dielectric f0.
 					// Schlick is used on both hit sides, matching Cycles - the opaque specular carries no
 					// TIR so the energy removed from the base always matches the energy paid back
 					let dielectricF0 = min( surf.f0 * surf.specularColor, vec3f( 1.0 ) );
+					let dielectricFr = ${ schlickFresnelVecFunc }( ctx.VdotH, dielectricF0, vec3f( 1.0 ) );
+					var dielectricReflectance = surf.specularIntensity * dielectricFr;
 
-					var reflection = ${ getSpecularReflectionFn }(
-						surf,
-						specular,
-						ctx.VdotH,
-						dielectricF0,
-						metallicBoost,
-						dielectricBoost,
-					);
-					${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
-						// KHR_materials_retroreflection: the same lobe with the light mirrored about the normal, so it peaks
-						// toward the light rather than away from it
-						if ( surf.retroreflectivity > 0.0 ) {
+					// iridescence
+					var filmFresnelMax = 0.0;
+					${ ifFeature( 'IRIDESCENCE' )/* wgsl */`
+						if ( surf.iridescence > 0.0 ) {
 
-							let mirroredL = vec3f( - ctx.L.xy, ctx.L.z );
-							let mirroredH = normalize( ctx.V + mirroredL );
-							let mirroredSpecular = ${ this.specularBrdf }( ctx.V, mirroredL, mirroredH, alpha );
-							let mirroredVdotH = saturate( dot( ctx.V, mirroredH ) );
-							let retroreflection = ${ getSpecularReflectionFn }(
-								surf,
-								mirroredSpecular,
-								mirroredVdotH,
-								dielectricF0,
-								metallicBoost,
-								dielectricBoost,
-							);
-							reflection = mix( reflection, retroreflection, surf.retroreflectivity );
+							// the media on either side of the film - air outside and the volume interior
+							// as the base on front faces, swapped on back faces so TIR can take effect
+							let outsideIor = select( surf.ior, 1.0, surf.frontFace );
+							let filmBaseIor = select( 1.0, surf.ior, surf.frontFace );
+
+							let metallicFilmFresnel = ${ this.iridescentFresnel }( ctx.VdotH, surf.color, surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
+							metallicReflectance = mix( metallicReflectance, metallicFilmFresnel, surf.iridescence );
+
+							let dielectricFilmFresnel = ${ this.iridescentFresnel }( ctx.VdotH, vec3f( ${ iorToF0Func }( filmBaseIor ) ), surf.iridescenceIor, outsideIor, surf.iridescenceThickness );
+							dielectricReflectance = mix( dielectricReflectance, dielectricFilmFresnel, surf.iridescence );
+							filmFresnelMax = max( max( dielectricFilmFresnel.r, dielectricFilmFresnel.g ), dielectricFilmFresnel.b );
 
 						}
 					` }
+
+					let metallic = metallicSpecular * metallicReflectance;
+					let dielectric = dielectricSpecular * dielectricReflectance;
 
 					// The energy the specular interface takes from the layers below, at the lobe's specular color
 					// and intensity. The table holds the albedo at the ior's f0, and the Schlick albedo is linear
@@ -432,11 +376,11 @@ export class GLTFShadingModel extends ShadingModel {
 
 					if ( NdotL > 0.0 ) {
 
-						result += attenuation * reflection.rgb;
+						result += attenuation * mix( ( 1.0 - surf.transmission ) * dielectric, metallic, surf.metalness );
 
 					}
 
-					attenuation *= ( 1.0 - surf.metalness ) * mix( 1.0 - fresnelEnergySS, vec3f( 1.0 - reflection.a ), surf.iridescence );
+					attenuation *= ( 1.0 - surf.metalness ) * mix( 1.0 - fresnelEnergySS, vec3f( 1.0 - filmFresnelMax ), surf.iridescence );
 
 				}
 
@@ -498,8 +442,7 @@ export class GLTFShadingModel extends ShadingModel {
 				let cdfScatter = cdfTransmission + weights.scatter;
 				let cdfTotal = cdfScatter + weights.diffuse;
 
-				// random samples for the lobe, the side of the surface a glass or scatter ray leaves from or whether a specular
-				// ray is retroreflected, and the direction
+				// random samples for the lobe, the side of the surface a glass or scatter ray leaves from, and the direction
 				let typeUV = ${ rand2 }( ${ RNG_INDEX_SCATTER_TYPE } );
 				let lobeSample = typeUV.x * cdfTotal;
 				let sideSample = typeUV.y;
@@ -535,11 +478,7 @@ export class GLTFShadingModel extends ShadingModel {
 					wh = ${ ggxDirectionFunc }( wo, alpha, directionUV );
 					wi = - normalize( reflect( wo, wh ) );
 					${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
-						if ( sideSample < surf.retroreflectivity ) {
-
-							wi = vec3f( - wi.xy, wi.z );
-
-						}
+						wi = select( wi, vec3f( - wi.xy, wi.z ), surf.isRetroreflective );
 					` }
 
 				} else
@@ -567,11 +506,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 							wi = - normalize( reflect( wo, wh ) );
 							${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
-								if ( sideSample < fresnel.reflectProbability * surf.retroreflectivity ) {
-
-									wi = vec3f( - wi.xy, wi.z );
-
-								}
+								wi = select( wi, vec3f( - wi.xy, wi.z ), surf.isRetroreflective );
 							` }
 
 						} else if ( ${ isMatchedIorFunc }( surf.eta ) ) {
@@ -711,6 +646,17 @@ export class GLTFShadingModel extends ShadingModel {
 
 				}
 
+				// A retroreflective surface reflects as if the light were turned halfway around the normal, so the highlight
+				// is on the light's own side. Only the specular and glass reflections use this half vector.
+				var specularWh = wh;
+				${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
+					if ( surf.isRetroreflective && ! isTransmission ) {
+
+						specularWh = normalize( wo + vec3f( - wi.xy, wi.z ) );
+
+					}
+				` }
+
 				// the view direction in the clearcoat's frame, or the base frame's without clearcoat
 				var woClearcoat = wo;
 				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
@@ -750,13 +696,7 @@ export class GLTFShadingModel extends ShadingModel {
 					let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
 					let alpha = vec2( alphaT, alphaB );
 
-					var specularPdf = ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
-					${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
-						let mirroredWh = normalize( wo + vec3f( - wi.xy, wi.z ) );
-						specularPdf = mix( specularPdf, ${ ggxReflectionAdjustedPDFFunc }( wo, mirroredWh, alpha ), surf.retroreflectivity );
-					` }
-
-					result.pdf += weights.specular * specularPdf;
+					result.pdf += weights.specular * ${ ggxReflectionAdjustedPDFFunc }( wo, specularWh, alpha );
 
 				}
 
@@ -771,21 +711,12 @@ export class GLTFShadingModel extends ShadingModel {
 
 						// the glass lobe selects reflection or refraction by the facet fresnel so
 						// each side carries the corresponding share of the transmission pdf
-						let fresnelCosine = select( dot( wo, wh ), wo.z, surf.thinWall );
+						let fresnelCosine = select( dot( wo, specularWh ), wo.z, surf.thinWall );
 						let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
 
 						if ( wi.z > 0.0 ) {
 
-							var reflectionPdf = fresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
-							${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
-								let mirroredWh = normalize( wo + vec3f( - wi.xy, wi.z ) );
-								let mirroredCosine = select( dot( wo, mirroredWh ), wo.z, surf.thinWall );
-								let mirroredFresnel = ${ this.transmissionFresnel }( mirroredCosine, surf );
-								let mirroredPdf = mirroredFresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, mirroredWh, alpha );
-								reflectionPdf = mix( reflectionPdf, mirroredPdf, surf.retroreflectivity );
-							` }
-
-							result.pdf += weights.transmission * reflectionPdf;
+							result.pdf += weights.transmission * fresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, specularWh, alpha );
 
 						} else if ( matchedIor ) {
 
@@ -837,7 +768,8 @@ export class GLTFShadingModel extends ShadingModel {
 				ctx.V = wo;
 				ctx.L = wi;
 				ctx.H = wh;
-				ctx.VdotH = saturate( dot( wo, wh ) );
+				ctx.specularH = specularWh;
+				ctx.VdotH = saturate( dot( wo, specularWh ) );
 
 				// evaluate the bsdf for the direction
 				result.color = ${ bsdfEvalFunc }( ctx, surf ) * abs( wi.z );
