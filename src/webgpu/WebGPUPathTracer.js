@@ -1121,6 +1121,19 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
+	 * Returns the image to denoise. Path tracers that extend this one can override it to change the image first.
+	 *
+	 * @param {Texture} image - The path traced image.
+	 * @returns {Texture}
+	 * @private
+	 */
+	prepareDenoiserInput( image ) {
+
+		return image;
+
+	}
+
+	/**
 	 * Attaches an upscaler, run before the image is presented so the render can happen below the
 	 * canvas resolution. Settings live on the instance. Pass null to remove it.
 	 *
@@ -2067,7 +2080,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			if ( awaitingDenoise && samplesComplete ) {
 
-				denoiser.update( this._renderInput(), pathTracer.auxTarget );
+				denoiser.update( this.prepareDenoiserInput( this._renderInput() ), pathTracer.auxTarget );
 
 			}
 

@@ -95,6 +95,7 @@ export class MapBaker extends WebGPUPathTracer {
 
 		} else if ( ! this._isMapFinished ) {
 
+			// the denoiser can finish between calls, so "complete" waits for this
 			this._finishMap();
 			this._isMapFinished = true;
 
@@ -115,20 +116,23 @@ export class MapBaker extends WebGPUPathTracer {
 
 	}
 
-	_finishMap() {
+	// fills the gutters, so the edges of the charts don't blur into them
+	prepareDenoiserInput( image ) {
 
-		const { _denoiser, _gutterFill, _seamStitch, _mapTarget } = this;
-		this.renderTo( _mapTarget );
-		this._stitchedTarget = _seamStitch.generate( _denoiser?.texture ?? _mapTarget.texture, this._stitchedTarget );
-		_gutterFill.generate( this._stitchedTarget.texture, _mapTarget );
+		this._filledTarget = this._gutterFill.generate( image, this._filledTarget );
+		return this._filledTarget.texture;
 
 	}
 
-	// fills the gutters before denoising, so the edges of the charts don't blur into them
-	_renderInput() {
+	_finishMap() {
 
-		this._filledTarget = this._gutterFill.generate( super._renderInput(), this._filledTarget );
-		return this._filledTarget.texture;
+		const { _gutterFill, _seamStitch, _mapTarget } = this;
+		this.renderTo( _mapTarget );
+
+		// the seam stitch reads past the edges of the charts, so the gutters are filled before it too
+		this._filledTarget = _gutterFill.generate( _mapTarget.texture, this._filledTarget );
+		this._stitchedTarget = _seamStitch.generate( this._filledTarget.texture, this._stitchedTarget );
+		_gutterFill.generate( this._stitchedTarget.texture, _mapTarget );
 
 	}
 

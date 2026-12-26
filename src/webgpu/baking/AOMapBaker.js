@@ -15,13 +15,13 @@ export class AOMapBaker extends MapBaker {
 	 */
 	get radius() {
 
-		return this._shadingModel.radius.value;
+		return this.getShadingModel().radius.value;
 
 	}
 
 	set radius( v ) {
 
-		this._shadingModel.radius.value = v;
+		this.getShadingModel().radius.value = v;
 		this.reset();
 
 	}
@@ -32,13 +32,13 @@ export class AOMapBaker extends MapBaker {
 	 */
 	get falloff() {
 
-		return this._shadingModel.falloff.value === 1;
+		return this.getShadingModel().falloff.value === 1;
 
 	}
 
 	set falloff( v ) {
 
-		this._shadingModel.falloff.value = v ? 1 : 0;
+		this.getShadingModel().falloff.value = v ? 1 : 0;
 		this.reset();
 
 	}
