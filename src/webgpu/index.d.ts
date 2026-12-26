@@ -263,6 +263,7 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	stableNoise: boolean;
 	pause: boolean;
 
+	readonly renderer: WebGPURenderer;
 	readonly frameTime: number;
 	readonly complete: boolean;
 	readonly fadeState: number;

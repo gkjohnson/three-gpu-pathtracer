@@ -59,10 +59,10 @@ export class UVMapCamera extends Camera {
 			update: pathTracer => {
 
 				// the BVH isn't built yet when this is set before a scene
-				const { _renderer, _context, _size } = pathTracer;
+				const { renderer, _context, _size } = pathTracer;
 				if ( _size.x !== 0 && _size.y !== 0 && _context.bvhData.bvh !== null ) {
 
-					surfaceTexture.update( _renderer, root, _context, _size, this.channel );
+					surfaceTexture.update( renderer, root, _context, _size, this.channel );
 
 				}
 
