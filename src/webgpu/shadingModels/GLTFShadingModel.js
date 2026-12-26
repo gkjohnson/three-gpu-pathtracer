@@ -161,7 +161,12 @@ export class GLTFShadingModel extends ShadingModel {
 		// half vector of "VdotH". The alpha is the film's strongest reflectance, which the layers below lose
 		const getSpecularReflectionFn = wgslTagFn/* wgsl */`
 			fn getSpecularReflection(
-				surf: ${ surfaceRecordStruct }, specular: vec3f, VdotH: f32, dielectricF0: vec3f, metallicBoost: vec3f, dielectricBoost: f32,
+				surf: ${ surfaceRecordStruct },
+				specular: vec3f,
+				VdotH: f32,
+				dielectricF0: vec3f,
+				metallicBoost: vec3f,
+				dielectricBoost: f32,
 			) -> vec4f {
 
 				var metallicReflectance = ${ this.conductorFresnel }( VdotH, surf.color, vec3f( 1.0 ) );
@@ -388,7 +393,14 @@ export class GLTFShadingModel extends ShadingModel {
 					// TIR so the energy removed from the base always matches the energy paid back
 					let dielectricF0 = min( surf.f0 * surf.specularColor, vec3f( 1.0 ) );
 
-					var reflection = ${ getSpecularReflectionFn }( surf, specular, ctx.VdotH, dielectricF0, metallicBoost, dielectricBoost );
+					var reflection = ${ getSpecularReflectionFn }(
+						surf,
+						specular,
+						ctx.VdotH,
+						dielectricF0,
+						metallicBoost,
+						dielectricBoost,
+					);
 					${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
 						// KHR_materials_retroreflection: the same lobe with the light mirrored about the normal, so it peaks
 						// toward the light rather than away from it
@@ -398,7 +410,14 @@ export class GLTFShadingModel extends ShadingModel {
 							let mirroredH = normalize( ctx.V + mirroredL );
 							let mirroredSpecular = ${ this.specularBrdf }( ctx.V, mirroredL, mirroredH, alpha );
 							let mirroredVdotH = saturate( dot( ctx.V, mirroredH ) );
-							let retroreflection = ${ getSpecularReflectionFn }( surf, mirroredSpecular, mirroredVdotH, dielectricF0, metallicBoost, dielectricBoost );
+							let retroreflection = ${ getSpecularReflectionFn }(
+								surf,
+								mirroredSpecular,
+								mirroredVdotH,
+								dielectricF0,
+								metallicBoost,
+								dielectricBoost,
+							);
 							reflection = mix( reflection, retroreflection, surf.retroreflectivity );
 
 						}
