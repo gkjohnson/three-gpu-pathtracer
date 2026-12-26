@@ -219,6 +219,7 @@ export class UVMapCamera extends Camera {
 	constructor( root: Object3D );
 
 	root: Object3D;
+	channel: number;
 	readonly surfaceTexture: { readonly positionTexture: Texture, readonly normalTexture: Texture };
 
 	dispose(): void;
