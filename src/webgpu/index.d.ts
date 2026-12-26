@@ -231,6 +231,10 @@ export class LightmapCamera extends UVMapCamera {}
 
 export class VertexLightCamera extends Camera {
 
+	constructor( root: Object3D );
+
+	root: Object3D;
+
 	updateAttributes( pathTracer: WebGPUPathTracer ): void;
 	dispose(): void;
 

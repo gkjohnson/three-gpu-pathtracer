@@ -1,56 +1,78 @@
+/** @import { Object3D } from 'three/webgpu' */
 /** @import { WebGPUPathTracer } from '../WebGPUPathTracer.js' */
-import { Box3, Camera, Matrix3, RGIntegerFormat, StorageBufferAttribute, Triangle, UnsignedIntType, Vector3 } from 'three/webgpu';
+import {
+	BackSide,
+	Box3,
+	Camera,
+	FloatType,
+	Matrix3,
+	RGBAFormat,
+	RGBAIntegerFormat,
+	StorageBufferAttribute,
+	Triangle,
+	UnsignedIntType,
+	Vector3,
+} from 'three/webgpu';
 import { texture, uniform } from 'three/tsl';
-import { contextProxy, contextProxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { LinearDataTexture } from '../LinearDataTexture.js';
 import { VertexLightKernel } from '../compute/VertexLightKernel.js';
 import { cameraSurfaceStruct } from '../nodes/structs.wgsl.js';
-import { linearTextureLoadUintFn } from '../nodes/utils.wgsl.js';
+import { linearTextureLoadFn, linearTextureLoadUintFn } from '../nodes/utils.wgsl.js';
 
-// how closely vertices must match to share their light, with the position relative to the scene's size
+// how closely vertices must match to share their light, with the position relative to the size of the baked meshes
 const POSITION_TOLERANCE = 1e-5;
 const NORMAL_TOLERANCE = 1e-2;
 
 const _normalMatrix = /* @__PURE__ */ new Matrix3();
 const _position = /* @__PURE__ */ new Vector3();
 const _normal = /* @__PURE__ */ new Vector3();
+const _size = /* @__PURE__ */ new Vector3();
 const _box = /* @__PURE__ */ new Box3();
 const _triangle = /* @__PURE__ */ new Triangle();
 
 /**
- * Camera for baking the light at each vertex of a scene's meshes. The light is written to a `bakedLight` attribute, which can
- * be used as a material's `lightMapNode`.
+ * Camera for baking the light at each vertex of a set of meshes. The light is written to a `bakedLight` attribute, which can
+ * be used as a material's `lightMapNode`. The meshes don't have to be in the scene the light comes from.
  *
  * Each pixel bakes one corner of a triangle. The camera sets the path tracer's size, so turn off its `synchronizeRenderSize`
  * and `renderToCanvas`.
  *
- * Meshes can't share a geometry, and double sided meshes only bake their front. Instanced and batched meshes aren't baked.
+ * Meshes need normals and can't share a geometry. Double sided meshes only bake their front. Instanced and batched meshes
+ * aren't baked.
  */
 export class VertexLightCamera extends Camera {
 
-	constructor() {
+	/**
+	 * @param {Object3D} root - The meshes to bake.
+	 */
+	constructor( root ) {
 
 		super();
 
-		// the object index and triangle index of each baked triangle
-		const emptyTriangles = new LinearDataTexture( new Uint32Array( 0 ), 2, RGIntegerFormat, UnsignedIntType );
+		this.root = root;
+
+		// the world position and normal of each vertex
+		const emptyPositions = new LinearDataTexture( new Float32Array( 0 ), 4, RGBAFormat, FloatType );
+		const emptyNormals = new LinearDataTexture( new Float32Array( 0 ), 4, RGBAFormat, FloatType );
+		this._positions = texture( emptyPositions );
+		this._normals = texture( emptyNormals );
+
+		// the three vertices of each triangle
+		const emptyTriangles = new LinearDataTexture( new Uint32Array( 0 ), 4, RGBAIntegerFormat, UnsignedIntType );
 		this._triangles = texture( emptyTriangles );
 		this._triangleCount = uniform( 0, 'uint' );
 
-		// the index of each mesh's first vertex in the list of all vertices
+		// the index of each mesh's first vertex
 		this._vertexStarts = new Map();
 		this._kernel = new VertexLightKernel();
-		this._bvhData = null;
+		this._isResizing = false;
 
 	}
 
 	getCameraRayFn() {
 
-		const objectsStorage = contextProxy( 'bvhData.storage.objects' );
-		const materialsStorage = contextProxy( 'shadingModel.storage.materials' );
-		const getTriangleIndicesFn = contextProxyFn( 'bvhData.fns.getTriangleIndices' );
-		const getVertexPositionFn = contextProxyFn( 'bvhData.fns.getVertexPosition' );
-		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
+		const { _positions, _normals, _triangles, _triangleCount } = this;
 
 		// picks a random point on the triangle, favoring points near the corner
 		const getBarycoordFn = wgslTagFn/* wgsl */`
@@ -77,44 +99,31 @@ export class VertexLightCamera extends Camera {
 					let pixelIndex = pixel.y * u32( resolution.x ) + pixel.x;
 					let triangle = pixelIndex / 3u;
 					let corner = pixelIndex % 3u;
-					if ( triangle >= ${ this._triangleCount } ) {
+					if ( triangle >= ${ _triangleCount } ) {
 
 						return false;
 
 					}
 
-					let ids = ${ linearTextureLoadUintFn }( ${ this._triangles }, triangle );
-					let objectIndex = ids.x;
-					let triangleIndex = ids.y;
+					let vertices = ${ linearTextureLoadUintFn }( ${ _triangles }, triangle );
+					let positionA = ${ linearTextureLoadFn }( ${ _positions }, vertices.x ).xyz;
+					let positionB = ${ linearTextureLoadFn }( ${ _positions }, vertices.y ).xyz;
+					let positionC = ${ linearTextureLoadFn }( ${ _positions }, vertices.z ).xyz;
+					let normalA = ${ linearTextureLoadFn }( ${ _normals }, vertices.x ).xyz;
+					let normalB = ${ linearTextureLoadFn }( ${ _normals }, vertices.y ).xyz;
+					let normalC = ${ linearTextureLoadFn }( ${ _normals }, vertices.z ).xyz;
 
-					let objectInfo = ${ objectsStorage }[ objectIndex ];
-					let offset = objectInfo.attributesOffset;
-					let indices = ${ getTriangleIndicesFn }( triangleIndex, objectInfo.indexOffset );
 					let barycoord = ${ getBarycoordFn }( corner, sample );
-					let vertexData = ${ sampleTrianglePointFn }( barycoord, indices, offset );
-
-					let a = ${ getVertexPositionFn }( indices.x, offset );
-					let b = ${ getVertexPositionFn }( indices.y, offset );
-					let c = ${ getVertexPositionFn }( indices.z, offset );
-					let normalMatrix = transpose( objectInfo.inverseMatrixWorld );
-					var faceNormal = normalize( ( normalMatrix * vec4f( cross( b - a, c - a ), 0.0 ) ).xyz );
-					var normal = normalize( ( normalMatrix * vec4f( vertexData.normal.xyz, 0.0 ) ).xyz );
-
-					// back sided materials are baked from behind
-					let isBackSided = ${ materialsStorage }[ objectInfo.materialIndex ].side < 0.0;
-					if ( isBackSided ) {
-
-						faceNormal = - faceNormal;
-
-					}
-
+					let position = barycoord.x * positionA + barycoord.y * positionB + barycoord.z * positionC;
+					let faceNormal = normalize( cross( positionB - positionA, positionC - positionA ) );
+					var normal = normalize( barycoord.x * normalA + barycoord.y * normalB + barycoord.z * normalC );
 					if ( dot( normal, faceNormal ) < 0.0 ) {
 
 						normal = - normal;
 
 					}
 
-					surface.position = ( objectInfo.matrixWorld * vec4f( vertexData.position.xyz, 1.0 ) ).xyz;
+					surface.position = position;
 					surface.normal = normal;
 					surface.faceNormal = faceNormal;
 					return true;
@@ -125,18 +134,21 @@ export class VertexLightCamera extends Camera {
 			// called when the scene, camera or size changes
 			update: pathTracer => {
 
-				const { bvhData } = pathTracer._context;
-				if ( bvhData.bvh !== null && bvhData !== this._bvhData ) {
+				// resizing the path tracer calls this again
+				if ( this._isResizing ) {
 
-					this._bvhData = bvhData;
-					this._updateVertices( pathTracer.scene );
+					return false;
 
 				}
 
+				this._updateGeometry();
+
 				// a square with a pixel for each corner
-				const cornerCount = 3 * this._triangleCount.value;
+				const cornerCount = 3 * _triangleCount.value;
 				const size = Math.max( Math.ceil( Math.sqrt( cornerCount ) ), 1 );
+				this._isResizing = true;
 				pathTracer.setSize( size, size );
+				this._isResizing = false;
 				return false;
 
 			},
@@ -176,120 +188,177 @@ export class VertexLightCamera extends Camera {
 	dispose() {
 
 		this._kernel.dispose();
+		this._disposeTextures();
+
+	}
+
+	_disposeTextures() {
+
+		this._positions.value.dispose();
+		this._normals.value.dispose();
 		this._triangles.value.dispose();
 
 	}
 
-	_updateVertices( scene ) {
+	// reads the meshes to bake
+	_updateGeometry() {
 
-		const objects = this._bvhData.getAllObjectInfo().filter( ( { object } ) => {
+		const { root } = this;
+		const meshes = [];
+		root.updateWorldMatrix( true, true );
+		root.traverse( object => {
 
-			return ! object.isInstancedMesh && ! object.isBatchedMesh;
+			if ( object.isMesh && ! object.isInstancedMesh && ! object.isBatchedMesh ) {
+
+				meshes.push( object );
+
+			}
 
 		} );
 
-		// a mesh with several materials has several objects
-		const meshes = new Set( objects.map( ( { object } ) => object ) );
+		const { positions, normals } = this._readVertices( meshes );
+		const { triangles, corners } = this._readTriangles( meshes, positions );
+		const cornerLists = this._createCornerLists( positions, normals );
+		corners.forEach( corner => cornerLists[ corner.vertex ].push( corner ) );
+		this._updateKernel( cornerLists );
 
-		const vertexCorners = this._createCornerLists( scene, meshes );
-		this._addTriangles( objects, vertexCorners );
-		this._updateKernel( vertexCorners );
+		this._disposeTextures();
+		this._positions.value = new LinearDataTexture( new Float32Array( positions ), 4, RGBAFormat, FloatType );
+		this._normals.value = new LinearDataTexture( new Float32Array( normals ), 4, RGBAFormat, FloatType );
+		this._triangles.value = new LinearDataTexture( new Uint32Array( triangles ), 4, RGBAIntegerFormat, UnsignedIntType );
+		this._triangleCount.value = triangles.length / 4;
 
 	}
 
-	// creates an empty list of corners for each vertex, where matching vertices share one list
-	_createCornerLists( scene, meshes ) {
+	// lists the world position and normal of each vertex, and adds the attributes their light is written to
+	_readVertices( meshes ) {
 
-		_box.setFromObject( scene );
-		const positionTolerance = POSITION_TOLERANCE * _box.getSize( _position ).length();
-
-		const sharedLists = new Map();
-		const vertexCorners = [];
+		const positions = [];
+		const normals = [];
 		this._vertexStarts.clear();
 		meshes.forEach( mesh => {
 
 			const { geometry, matrixWorld } = mesh;
-			const { normal, bakedLight } = geometry.attributes;
+			const { position, bakedLight } = geometry.attributes;
+			this._vertexStarts.set( mesh, positions.length / 4 );
 			_normalMatrix.getNormalMatrix( matrixWorld );
-			this._vertexStarts.set( mesh, vertexCorners.length );
-			for ( let i = 0; i < normal.count; i ++ ) {
+			for ( let i = 0; i < position.count; i ++ ) {
 
-				mesh.getVertexPosition( i, _position ).applyMatrix4( matrixWorld );
-				_normal.fromBufferAttribute( normal, i ).applyNormalMatrix( _normalMatrix );
-
-				// vertices match if they round to the same position and normal
-				_position.divideScalar( positionTolerance ).round();
-				_normal.divideScalar( NORMAL_TOLERANCE ).round();
-				const key = [ ..._position, ..._normal ].join();
-				if ( ! sharedLists.has( key ) ) {
-
-					sharedLists.set( key, [] );
-
-				}
-
-				vertexCorners.push( sharedLists.get( key ) );
+				mesh.getVertexAttribute( 'position', i, _position ).applyMatrix4( matrixWorld );
+				mesh.getVertexAttribute( 'normal', i, _normal ).applyNormalMatrix( _normalMatrix );
+				positions.push( _position.x, _position.y, _position.z, 0 );
+				normals.push( _normal.x, _normal.y, _normal.z, 0 );
 
 			}
 
 			// reuse the attribute from the last bake if it fits
-			if ( ! bakedLight || bakedLight.count !== normal.count ) {
+			if ( ! bakedLight || bakedLight.count !== position.count ) {
 
-				geometry.setAttribute( 'bakedLight', new StorageBufferAttribute( normal.count, 4 ) );
+				geometry.setAttribute( 'bakedLight', new StorageBufferAttribute( position.count, 4 ) );
 
 			}
 
 		} );
 
-		return vertexCorners;
+		return { positions, normals };
 
 	}
 
-	// lists the triangles to bake, and adds their corners to the vertices they touch
-	_addTriangles( objects, vertexCorners ) {
+	// lists the vertices of each triangle, and the vertex, pixel and triangle area of each corner
+	_readTriangles( meshes, positions ) {
 
-		const indexData = this._bvhData.storage.geometry.proxyNode.value.array;
 		const triangles = [];
-		let pixel = 0;
-		objects.forEach( ( { object, objectIndex, indexOffset, primitiveOffset, primitiveCount } ) => {
+		const corners = [];
+		meshes.forEach( mesh => {
 
-			const vertexStart = this._vertexStarts.get( object );
-			for ( let i = 0; i < primitiveCount; i ++ ) {
+			const { geometry, material, matrixWorld } = mesh;
+			const { index, attributes } = geometry;
+			const vertexStart = this._vertexStarts.get( mesh );
+			const indexCount = index ? index.count : attributes.position.count;
+			const isMirrored = matrixWorld.determinant() < 0;
 
-				const triangleIndex = primitiveOffset + i;
-				const indexStart = indexOffset + 3 * triangleIndex;
-				const a = indexData[ indexStart ];
-				const b = indexData[ indexStart + 1 ];
-				const c = indexData[ indexStart + 2 ];
+			const materials = Array.isArray( material ) ? material : [ material ];
+			const groups = Array.isArray( material ) ? geometry.groups : [ { start: 0, count: indexCount, materialIndex: 0 } ];
+			groups.forEach( ( { start, count, materialIndex } ) => {
 
-				object.getVertexPosition( a, _triangle.a ).applyMatrix4( object.matrixWorld );
-				object.getVertexPosition( b, _triangle.b ).applyMatrix4( object.matrixWorld );
-				object.getVertexPosition( c, _triangle.c ).applyMatrix4( object.matrixWorld );
-				const area = _triangle.getArea();
+				const isBackSided = materials[ materialIndex ].side === BackSide;
+				const end = Math.min( start + count, indexCount );
+				for ( let i = start; i < end; i += 3 ) {
 
-				vertexCorners[ vertexStart + a ].push( { pixel, area } );
-				vertexCorners[ vertexStart + b ].push( { pixel: pixel + 1, area } );
-				vertexCorners[ vertexStart + c ].push( { pixel: pixel + 2, area } );
-				pixel += 3;
+					const a = vertexStart + ( index ? index.getX( i ) : i );
+					let b = vertexStart + ( index ? index.getX( i + 1 ) : i + 1 );
+					let c = vertexStart + ( index ? index.getX( i + 2 ) : i + 2 );
 
-				triangles.push( objectIndex, triangleIndex );
+					// order the vertices so the triangle faces the side that's baked
+					if ( isBackSided !== isMirrored ) {
 
-			}
+						[ b, c ] = [ c, b ];
+
+					}
+
+					_triangle.a.fromArray( positions, 4 * a );
+					_triangle.b.fromArray( positions, 4 * b );
+					_triangle.c.fromArray( positions, 4 * c );
+					const area = _triangle.getArea();
+
+					// a triangle without area has no normal
+					if ( area === 0 ) {
+
+						continue;
+
+					}
+
+					const pixel = corners.length;
+					corners.push( { vertex: a, pixel, area } );
+					corners.push( { vertex: b, pixel: pixel + 1, area } );
+					corners.push( { vertex: c, pixel: pixel + 2, area } );
+					triangles.push( a, b, c, 0 );
+
+				}
+
+			} );
 
 		} );
 
-		this._triangles.value.dispose();
-		this._triangles.value = new LinearDataTexture( new Uint32Array( triangles ), 2, RGIntegerFormat, UnsignedIntType );
-		this._triangleCount.value = triangles.length / 2;
+		return { triangles, corners };
+
+	}
+
+	// creates an empty list of corners for each vertex, where matching vertices share one list
+	_createCornerLists( positions, normals ) {
+
+		_box.setFromObject( this.root );
+		const positionTolerance = POSITION_TOLERANCE * _box.getSize( _size ).length();
+
+		const sharedLists = new Map();
+		const cornerLists = [];
+		for ( let i = 0; i < positions.length; i += 4 ) {
+
+			// vertices match if they round to the same position and normal
+			_position.fromArray( positions, i ).divideScalar( positionTolerance ).round();
+			_normal.fromArray( normals, i ).divideScalar( NORMAL_TOLERANCE ).round();
+			const key = [ ..._position, ..._normal ].join();
+			if ( ! sharedLists.has( key ) ) {
+
+				sharedLists.set( key, [] );
+
+			}
+
+			cornerLists.push( sharedLists.get( key ) );
+
+		}
+
+		return cornerLists;
 
 	}
 
 	// joins the vertices' lists of corners into one for the kernel
-	_updateKernel( vertexCorners ) {
+	_updateKernel( cornerLists ) {
 
 		const pixels = [];
 		const areas = [];
 		const listRanges = new Map();
-		new Set( vertexCorners ).forEach( corners => {
+		new Set( cornerLists ).forEach( corners => {
 
 			const start = pixels.length;
 			corners.forEach( ( { pixel, area } ) => {
@@ -303,7 +372,7 @@ export class VertexLightCamera extends Camera {
 
 		} );
 
-		const vertexRanges = vertexCorners.flatMap( corners => listRanges.get( corners ) );
+		const vertexRanges = cornerLists.flatMap( corners => listRanges.get( corners ) );
 		this._kernel.setCorners( vertexRanges, pixels, areas );
 
 	}
