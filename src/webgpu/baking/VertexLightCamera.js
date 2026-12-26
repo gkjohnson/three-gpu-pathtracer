@@ -35,8 +35,8 @@ const _triangle = /* @__PURE__ */ new Triangle();
  * Camera for baking the light at each vertex of a set of meshes. The light is written to a `bakedLight` attribute, which can
  * be used as a material's `lightMapNode`. The meshes don't have to be in the scene the light comes from.
  *
- * Each pixel bakes one corner of a triangle. The camera sets the path tracer's size, so turn off its `synchronizeRenderSize`
- * and `renderToCanvas`.
+ * Each pixel bakes one corner of a triangle, and the camera sets the path tracer's size to fit them. Turn off the path
+ * tracer's `synchronizeRenderSize`, `renderToCanvas` and `dynamicLowRes`.
  *
  * Meshes need normals and can't share a geometry. Double sided meshes only bake their front. Instanced and batched meshes
  * aren't baked.
@@ -162,13 +162,6 @@ export class VertexLightCamera extends Camera {
 	 * @param {WebGPUPathTracer} pathTracer - The path tracer rendering with this camera.
 	 */
 	updateAttributes( pathTracer ) {
-
-		// the low res preview doesn't have a pixel for every corner
-		if ( pathTracer.lowResMode ) {
-
-			return;
-
-		}
 
 		const { _kernel } = this;
 		_kernel.outputTarget = pathTracer._pathTracer.outputTarget;
