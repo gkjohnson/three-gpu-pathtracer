@@ -206,7 +206,6 @@ export class MaterialKernel extends ComputeKernel {
 						${ ifCameraSurface/* wgsl */`
 							if ( input.hit.bounce == 0u ) {
 
-								// the camera's surface, which isn't an object in the scene
 								${ getCameraSurfaceFn }( indexUV, vec2f( targetDimensions ), &surface );
 								hitPoint = input.origin;
 								input.hit.normal = surface.faceNormal;

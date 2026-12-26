@@ -15,7 +15,6 @@ export class LightmapCamera extends UVMapCamera {
 		return {
 			...super.getCameraRayFn(),
 
-			// starts on the texel's surface, looking straight at it
 			fn: wgslTagFn/* wgsl */`
 				fn getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray: ptr<function, ${ rayStruct }> ) -> bool {
 
@@ -28,7 +27,7 @@ export class LightmapCamera extends UVMapCamera {
 				}
 			`,
 
-			// A matte surface. The color is PI because a white surface reflects its light divided by PI.
+			// the color cancels the divide by PI in diffuse shading
 			surfaceFn: wgslTagFn/* wgsl */`
 				fn getCameraSurface( pixel: vec2u, resolution: vec2f, surface: ptr<function, ${ surfaceRecordStruct }> ) -> bool {
 
