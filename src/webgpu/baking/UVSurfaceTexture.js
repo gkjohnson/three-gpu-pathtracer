@@ -1,5 +1,4 @@
 /** @import { Object3D, WebGPURenderer } from 'three/webgpu' */
-/** @import { PathtracerBVHComputeData } from '../nodes/PathtracerBVHComputeData.js' */
 import {
 	BackSide,
 	FloatType,
@@ -69,11 +68,11 @@ export class UVSurfaceTexture {
 	 *
 	 * @param {WebGPURenderer} renderer
 	 * @param {Object3D} root - A mesh or hierarchy whose meshes share one "uv1" atlas.
-	 * @param {PathtracerBVHComputeData} bvhData - The path traced scene.
+	 * @param {Object} context - The path tracer's kernel context.
 	 * @param {number} width
 	 * @param {number} height
 	 */
-	update( renderer, root, bvhData, width, height ) {
+	update( renderer, root, context, width, height ) {
 
 		this.renderTarget.setSize( width, height );
 		this._clearScene();
@@ -137,7 +136,7 @@ export class UVSurfaceTexture {
 		}
 
 		// move points out of other objects
-		const quad = new QuadMesh( new UVUncoverMaterial( ...drawnTarget.textures, bvhData ) );
+		const quad = new QuadMesh( new UVUncoverMaterial( ...drawnTarget.textures, context ) );
 		renderer.setRenderTarget( this.renderTarget );
 		quad.render( renderer );
 		quad.material.dispose();

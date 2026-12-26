@@ -1,5 +1,4 @@
 /** @import { Texture } from 'three/webgpu' */
-/** @import { PathtracerBVHComputeData } from '../nodes/PathtracerBVHComputeData.js' */
 import { BackSide, DoubleSide, FloatType, FrontSide, NoBlending, NodeMaterial, RedFormat } from 'three/webgpu';
 import { expression, ivec2, mrt, screenCoordinate, texture, textureLoad, unpackOctahedralToNormal } from 'three/tsl';
 import { rayIntersectionResultStruct, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
@@ -22,9 +21,9 @@ export class UVUncoverMaterial extends NodeMaterial {
 	/**
 	 * @param {Texture} positionTexture - World positions, with the radius of the texel in alpha.
 	 * @param {Texture} normalTexture
-	 * @param {PathtracerBVHComputeData} bvhData - The path traced scene.
+	 * @param {Object} context - The path tracer's kernel context.
 	 */
-	constructor( positionTexture, normalTexture, bvhData ) {
+	constructor( positionTexture, normalTexture, { bvhData, shadingModel } ) {
 
 		super();
 
@@ -32,7 +31,7 @@ export class UVUncoverMaterial extends NodeMaterial {
 		this.depthTest = false;
 		this.depthWrite = false;
 
-		const hiddenSides = Float32Array.from( bvhData.shadingModel.materials, ( { side } ) => HIDDEN_SIDES[ side ] );
+		const hiddenSides = Float32Array.from( shadingModel.materials, ( { side } ) => HIDDEN_SIDES[ side ] );
 		this._hiddenSides = new LinearDataTexture( hiddenSides, 1, RedFormat, FloatType );
 
 		const hiddenSidesNode = texture( this._hiddenSides );

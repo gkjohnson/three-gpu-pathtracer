@@ -64,7 +64,7 @@ export class UVMapCamera extends Camera {
 				const { x, y } = pathTracer._size;
 				if ( x !== 0 && y !== 0 ) {
 
-					surfaceTexture.update( pathTracer._renderer, root, pathTracer._bvhData, x, y );
+					surfaceTexture.update( pathTracer._renderer, root, pathTracer._context, x, y );
 
 				}
 
