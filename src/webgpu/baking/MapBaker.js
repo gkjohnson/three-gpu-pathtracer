@@ -5,8 +5,6 @@ import { GutterFillGenerator } from 'three/examples/jsm/utils/GutterFillGenerato
 import { SeamStitchGenerator } from 'three/examples/jsm/utils/SeamStitchGenerator.js';
 import { WebGPUPathTracer } from '../WebGPUPathTracer.js';
 
-const createTarget = () => new RenderTarget( 1, 1, { type: HalfFloatType, depthBuffer: false } );
-
 /**
  * Path tracer that bakes a map for a set of unwrapped meshes.
  */
@@ -52,9 +50,11 @@ export class MapBaker extends WebGPUPathTracer {
 		this._isMapFinished = false;
 		this._gutterFill = new GutterFillGenerator( renderer );
 		this._seamStitch = new SeamStitchGenerator( renderer );
-		this._mapTarget = createTarget();
-		this._filledTarget = createTarget();
-		this._stitchedTarget = createTarget();
+		this._mapTarget = new RenderTarget( 1, 1, { type: HalfFloatType, depthBuffer: false } );
+
+		// created by the generators
+		this._filledTarget = null;
+		this._stitchedTarget = null;
 
 	}
 
@@ -110,24 +110,25 @@ export class MapBaker extends WebGPUPathTracer {
 		this._gutterFill.dispose();
 		this._seamStitch.dispose();
 		this._mapTarget.dispose();
-		this._filledTarget.dispose();
-		this._stitchedTarget.dispose();
+		this._filledTarget?.dispose();
+		this._stitchedTarget?.dispose();
 
 	}
 
 	_finishMap() {
 
-		const { _denoiser, _gutterFill, _seamStitch, _mapTarget, _stitchedTarget } = this;
+		const { _denoiser, _gutterFill, _seamStitch, _mapTarget } = this;
 		this.renderTo( _mapTarget );
-		_seamStitch.generate( _denoiser?.texture ?? _mapTarget.texture, _stitchedTarget );
-		_gutterFill.generate( _stitchedTarget.texture, _mapTarget );
+		this._stitchedTarget = _seamStitch.generate( _denoiser?.texture ?? _mapTarget.texture, this._stitchedTarget );
+		_gutterFill.generate( this._stitchedTarget.texture, _mapTarget );
 
 	}
 
 	// fills the gutters before denoising, so the edges of the charts don't blur into them
 	_renderInput() {
 
-		return this._gutterFill.generate( super._renderInput(), this._filledTarget ).texture;
+		this._filledTarget = this._gutterFill.generate( super._renderInput(), this._filledTarget );
+		return this._filledTarget.texture;
 
 	}
 
