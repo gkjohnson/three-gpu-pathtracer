@@ -8,7 +8,7 @@ import { SAMPLE_COUNT_MASK } from '../constants.js';
 import { linearTextureLoadFn, linearTextureLoadUintFn } from '../nodes/utils.wgsl.js';
 
 // Averages the pixels baked for each vertex of a mesh, and writes the result to an attribute
-export class VertexLightKernel extends ComputeKernel {
+export class VertexLightmapKernel extends ComputeKernel {
 
 	constructor() {
 

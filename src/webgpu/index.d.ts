@@ -229,7 +229,7 @@ export class AOMapCamera extends UVMapCamera {}
 
 export class LightmapCamera extends UVMapCamera {}
 
-export class VertexLightCamera extends Camera {
+export class VertexLightmapCamera extends Camera {
 
 	constructor( root: Object3D );
 
