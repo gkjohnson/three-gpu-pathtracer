@@ -141,21 +141,18 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		// the kernel takes the inverted threshold, mirroring Cycles
 		this.materialKernel.filterGlossy = value === 0 ? FILTER_GLOSSY_DISABLED : 1 / value;
-		this.reset();
 
 	}
 
 	setTransmissiveBackground( value ) {
 
 		this.logicKernel.transmissiveBackground = value;
-		this.reset();
 
 	}
 
 	setMultipleImportanceSampling( enabled ) {
 
 		this.logicKernel.misEnabled = enabled ? 1 : 0;
-		this.reset();
 
 	}
 

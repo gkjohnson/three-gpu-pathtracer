@@ -590,7 +590,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	get complete() {
 
 		const denoiser = this._denoiser;
-		return this._lastSampleCounts.finished >= 1 && ( ! denoiser || denoiser.complete );
+		return ! this._resetPending && this._lastSampleCounts.finished >= 1 && ( ! denoiser || denoiser.complete );
 
 	}
 
@@ -603,9 +603,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		const pathTracer = this._pathTracer;
 
-		this._flushReset();
-
-		// written in place. reset swaps in a new object so a late measurement can't overwrite it.
+		// written in place. Starting over swaps in a new object so a late measurement can't overwrite it.
 		const counts = this._lastSampleCounts;
 		const measured = await pathTracer.getSampleCountsAsync();
 
@@ -854,7 +852,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._backgroundCache = new TextureCache( renderer, 'background' );
 
 		this._resetTime = - 1;
-		this._clearPending = false;
+		this._resetPending = false;
 		this._fadeState = 0;
 		this._lastSampleCounts = { min: 0, max: 0, avg: 0, finished: 0, samplesPerSecond: 0, renderTime: 0, elapsedTime: 0 };
 		this._size = new Vector2();
@@ -1695,19 +1693,24 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Discards the accumulated image and starts over. The `update*` functions call this for you.
-	 * @note The GPU clears run on the next call that reads the image, so several calls in one frame
-	 *   cost one clear.
+	 * @note The last image and its sample counts stay until {@link WebGPUPathTracer#renderSample} can trace again.
 	 */
 	reset() {
 
-		// the denoiser runs its tiles on its own schedule, so its pass is stopped right away
-		this._denoiser?.reset();
-		this._clearPending = true;
+		this._resetPending = true;
 		this._resetTime = - 1;
+
+	}
+
+	// clears the image and everything that describes it
+	_startOver() {
+
+		this._resetPending = false;
+		this._pathTracer.reset();
+		this._denoiser?.reset();
 		this._renderTime = 0;
 		this._renderedLastCall = false;
 		this._fadeState = 0;
-		this._timer.update();
 
 		// a fresh object rather than a clear, so measurements still in flight detach
 		this._lastSampleCounts = { min: 0, max: 0, avg: 0, finished: 0, samplesPerSecond: 0, renderTime: 0, elapsedTime: 0 };
@@ -1722,18 +1725,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		}
 
 		this._fullFrameBudget = null;
-
-	}
-
-	// runs the clears a "reset" call deferred. Call before anything reads or draws the targets.
-	_flushReset() {
-
-		if ( this._clearPending && this._renderer._initialized ) {
-
-			this._clearPending = false;
-			this._pathTracer.reset();
-
-		}
 
 	}
 
@@ -1806,24 +1797,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	}
 
-	// Traces unless the gpu is still busy with enough of the calls before
-	_queueUpdate() {
-
-		if ( this._queuedUpdates >= MAX_QUEUED_UPDATES ) {
-
-			return;
-
-		}
-
-		this._pathTracer.update();
-		this._readTiming();
-
-		const onDone = () => this._queuedUpdates --;
-		this._queuedUpdates ++;
-		this._renderer.backend.device.queue.onSubmittedWorkDone().then( onDone, onDone );
-
-	}
-
 	// Adapts the frame budget to the tracer's latest gpu time measurement
 	_readTiming() {
 
@@ -1887,7 +1860,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Accumulates one round of samples and presents the result to the canvas. Call once per frame.
-	 * @note Up to three calls' work is queued on the GPU at a time, and calls past that add no samples.
+	 * @note Up to three calls' work is queued on the GPU at a time, and calls past that do nothing.
 	 */
 	renderSample() {
 
@@ -1905,8 +1878,16 @@ export class WebGPUPathTracer extends EventDispatcher {
 			maxSamples,
 		} = this;
 
-		timer.update();
 		this._renderWatchdog.markCalled();
+
+		// keep the last image while the gpu is still busy with the calls before
+		if ( this._queuedUpdates >= MAX_QUEUED_UPDATES ) {
+
+			return;
+
+		}
+
+		timer.update();
 
 		if ( ! this._renderer._initialized ) {
 
@@ -1957,7 +1938,11 @@ export class WebGPUPathTracer extends EventDispatcher {
 		}
 
 		// after the size sync, since a size change resets
-		this._flushReset();
+		if ( this._resetPending ) {
+
+			this._startOver();
+
+		}
 
 		// check if we should be in low res mode and calculate the target size
 		let { width, height } = size;
@@ -2001,8 +1986,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			pathTracer.lowResMode = lowResMode;
 			pathTracer.stableNoise = this.stableNoise;
-			this._queueUpdate();
+			pathTracer.update();
+			this._readTiming();
 			rendered = true;
+
+			const onDone = () => this._queuedUpdates --;
+			this._queuedUpdates ++;
+			renderer.backend.device.queue.onSubmittedWorkDone().then( onDone, onDone );
 
 		}
 
@@ -2123,8 +2113,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const renderer = this._renderer;
 		const originalTarget = renderer.getRenderTarget();
 		const upscaled = output === 'beauty' && this._upscaler;
-
-		this._flushReset();
 
 		if ( target !== null && resize ) {
 
@@ -2354,8 +2342,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 			return;
 
 		}
-
-		this._flushReset();
 
 		if ( ! this._auxDebugQuad ) {
 

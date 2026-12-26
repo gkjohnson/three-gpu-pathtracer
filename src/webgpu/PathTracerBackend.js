@@ -106,8 +106,6 @@ export class PathTracerBackend {
 
 		}
 
-		this.reset();
-
 	}
 
 	setFilterGlossy( value ) {
@@ -158,7 +156,6 @@ export class PathTracerBackend {
 
 		this._renderTask = null;
 		this.kernels.forEach( kernel => kernel.needsUpdate = true );
-		this.reset();
 
 	}
 
