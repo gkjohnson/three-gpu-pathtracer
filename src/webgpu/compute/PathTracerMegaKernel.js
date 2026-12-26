@@ -64,7 +64,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const raycastShadowFn = contextProxyFn( 'bvhData.fns.raycastShadow' );
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
-		const getCameraRayFn = contextProxyFn( 'bvhData.fns.getCameraRay' );
+		const getCameraRayFn = contextProxyFn( 'camera.getCameraRay' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
 		const getMaterialMediumFn = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );

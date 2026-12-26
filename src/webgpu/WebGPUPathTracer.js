@@ -909,8 +909,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 			clampDirect: uniform( 0 ),
 			clampIndirect: uniform( 10 ),
 
-			// read by the material graphs
+			// the camera's ray function, and the uniforms the material graphs read
 			camera: {
+				getCameraRay: null,
 				viewMatrix: uniform( new Matrix4() ),
 				worldMatrix: uniform( new Matrix4() ),
 				normalMatrix: uniform( new Matrix3() ),
@@ -1060,8 +1061,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		 */
 		this._shadingModel = new GLTFShadingModel();
 
-		// default camera ray generation ( perspective / orthographic ), assigned onto each bvh compute
-		// data's fns so the kernels can proxy it
+		// default camera ray generation ( perspective / orthographic )
 		this._cameraWorldMatrix = uniform( new Matrix4() );
 		this._cameraProjectionInverse = uniform( new Matrix4() );
 		this._cameraRayFnHandle = null;
@@ -1492,7 +1492,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
-		this._bvhData.fns.getCameraRay = this._cameraRayFnHandle.fn;
+		this._context.camera.getCameraRay = this._cameraRayFnHandle.fn;
 		this._cameraRayFnHandle.update();
 		this._updateCameraUniforms();
 		this._updateCameraInVolume();
