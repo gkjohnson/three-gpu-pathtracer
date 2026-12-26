@@ -179,14 +179,9 @@ export class AOMapBaker extends MapBaker {
 
 }
 
-export class VertexLightBakeCamera extends Camera {
+export class VertexLightBaker extends WebGPUPathTracer {
 
-	constructor( root: Object3D );
-
-	root: Object3D;
-
-	updateAttributes( pathTracer: WebGPUPathTracer ): void;
-	dispose(): void;
+	setScene( scene: Scene, root: Object3D ): Promise<void>;
 
 }
 

@@ -1,10 +1,8 @@
-import { FloatType, RedFormat, RGIntegerFormat, StorageBufferAttribute, UnsignedIntType } from 'three/webgpu';
-import { globalId, storage, texture, textureStore, uniform } from 'three/tsl';
+import { FloatType, RedFormat, RGBAFormat, RGIntegerFormat, StorageBufferAttribute, UnsignedIntType } from 'three/webgpu';
+import { globalId, storage, texture, uniform } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { ComputeKernel } from './ComputeKernel.js';
-import { createOutputTarget, createSampleCountTarget } from './targets.js';
 import { LinearDataTexture } from '../LinearDataTexture.js';
-import { SAMPLE_COUNT_MASK } from '../constants.js';
 import { linearTextureLoadFn, linearTextureLoadUintFn } from '../nodes/utils.wgsl.js';
 
 // Averages the pixels baked for each vertex of a mesh, and writes the result to an attribute
@@ -12,9 +10,10 @@ export class VertexLightBakeKernel extends ComputeKernel {
 
 	constructor() {
 
-		// empty until "setPixels" is called
+		// empty until they're set
 		const emptyRanges = new LinearDataTexture( new Uint32Array( 0 ), 2, RGIntegerFormat, UnsignedIntType );
 		const emptyAreas = new LinearDataTexture( new Float32Array( 0 ), 1, RedFormat, FloatType );
+		const emptyImage = new LinearDataTexture( new Float32Array( 0 ), 4, RGBAFormat, FloatType );
 
 		const params = {
 
@@ -28,14 +27,14 @@ export class VertexLightBakeKernel extends ComputeKernel {
 			// the area of the triangle each pixel is on
 			pixelAreas: texture( emptyAreas ),
 
-			outputTarget: textureStore( createOutputTarget() ).toReadOnly(),
-			sampleCountTarget: textureStore( createSampleCountTarget() ).toReadOnly(),
+			// the path traced image, with an alpha of 0 at pixels without samples
+			image: texture( emptyImage ),
 			target: storage( new StorageBufferAttribute( 1, 4 ), 'vec4f' ),
 
 			globalId: globalId,
 		};
 
-		const { pixelRanges, pixelAreas, outputTarget, sampleCountTarget, target } = params;
+		const { pixelRanges, pixelAreas, image, target } = params;
 		const fn = wgslTagFn/* wgsl */`
 			fn compute( vertexStart: u32, vertexCount: u32, globalId: vec3u ) -> void {
 
@@ -46,25 +45,18 @@ export class VertexLightBakeKernel extends ComputeKernel {
 
 				}
 
-				let dims = textureDimensions( ${ outputTarget } );
+				let dims = textureDimensions( ${ image } );
 				let range = ${ linearTextureLoadUintFn }( ${ pixelRanges }, vertexStart + vertex );
 				var lightSum = vec3f( 0.0 );
 				var weightSum = 0.0;
 				for ( var i = range.x; i < range.y; i ++ ) {
 
-					// the output's rows are flipped
-					let pixel = vec2u( i % dims.x, i / dims.x );
-					let texel = vec2u( pixel.x, dims.y - 1u - pixel.y );
-					let light = vec3f(
-						textureLoad( ${ outputTarget }, texel, 0 ).r,
-						textureLoad( ${ outputTarget }, texel, 1 ).r,
-						textureLoad( ${ outputTarget }, texel, 2 ).r,
-					);
-
+					// the image's rows are flipped
+					let texel = vec2u( i % dims.x, dims.y - 1u - i / dims.x );
+					let light = textureLoad( ${ image }, texel, 0 );
 					let area = ${ linearTextureLoadFn }( ${ pixelAreas }, i ).r;
-					let samples = textureLoad( ${ sampleCountTarget }, pixel ).r & ${ SAMPLE_COUNT_MASK }u;
-					let weight = area * f32( samples );
-					lightSum += weight * light;
+					let weight = area * light.a;
+					lightSum += weight * light.rgb;
 					weightSum += weight;
 
 				}

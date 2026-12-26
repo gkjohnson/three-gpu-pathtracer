@@ -1,5 +1,4 @@
-/** @import { Object3D } from 'three/webgpu' */
-/** @import { WebGPUPathTracer } from '../WebGPUPathTracer.js' */
+/** @import { Object3D, Texture, WebGPURenderer } from 'three/webgpu' */
 import {
 	BackSide,
 	BufferGeometry,
@@ -33,21 +32,15 @@ const _size = /* @__PURE__ */ new Vector3();
 const _triangle = /* @__PURE__ */ new Triangle();
 
 /**
- * Camera for baking the light at each vertex of a set of meshes. The light is written to a `bakedLight` attribute, which can
- * be used as a material's `lightMapNode`. The meshes don't have to be in the scene the light comes from.
- *
- * Each pixel bakes one corner of a triangle, and each vertex gets the average of the corners that touch it. The camera sets
- * the path tracer's size to fit them, so turn off its `synchronizeRenderSize`, `renderToCanvas` and `dynamicLowRes`.
- *
- * Meshes need normals and can't share a geometry. Instanced and batched meshes aren't baked. Double sided meshes only bake
- * their front, so add a flipped copy of the triangles to bake both sides.
+ * Camera for baking vertex light with `VertexLightBaker`. Each pixel bakes one corner of a triangle, and each vertex gets the
+ * average of the corners that touch it. The camera sets the path tracer's size to fit them.
  */
 export class VertexLightBakeCamera extends Camera {
 
 	/**
-	 * @param {Object3D} root - The meshes to bake.
+	 * @param {Object3D} [root] - The meshes to bake.
 	 */
-	constructor( root ) {
+	constructor( root = null ) {
 
 		super();
 
@@ -143,22 +136,22 @@ export class VertexLightBakeCamera extends Camera {
 	}
 
 	/**
-	 * Writes the light baked so far to the meshes' attributes. Call it after `WebGPUPathTracer.renderSample`.
+	 * Writes the light baked so far to the meshes' attributes.
 	 *
-	 * @param {WebGPUPathTracer} pathTracer - The path tracer rendering with this camera.
+	 * @param {WebGPURenderer} renderer
+	 * @param {Texture} image - The path traced image.
 	 */
-	updateAttributes( pathTracer ) {
+	updateAttributes( renderer, image ) {
 
 		const { _kernel } = this;
-		_kernel.outputTarget = pathTracer._pathTracer.outputTarget;
-		_kernel.sampleCountTarget = pathTracer._pathTracer.sampleCountTarget;
+		_kernel.image = image;
 		this._vertexStarts.forEach( ( vertexStart, { geometry } ) => {
 
 			const { bakedLight } = geometry.attributes;
 			_kernel.vertexStart = vertexStart;
 			_kernel.vertexCount = bakedLight.count;
 			_kernel.target = bakedLight;
-			pathTracer.renderer.compute( _kernel.kernel, _kernel.getDispatchSize( bakedLight.count ) );
+			renderer.compute( _kernel.kernel, _kernel.getDispatchSize( bakedLight.count ) );
 
 		} );
 
