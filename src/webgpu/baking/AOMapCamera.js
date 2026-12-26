@@ -1,4 +1,4 @@
-import { rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { contextProxy, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { rand2, RNG_INDEX_APERTURE_SAMPLE } from '../nodes/random.wgsl.js';
 import { sampleHemisphereFn } from '../nodes/sampling.wgsl.js';
 import { cameraSurfaceStruct } from '../nodes/structs.wgsl.js';
@@ -36,7 +36,9 @@ export class AOMapCamera extends UVMapCamera {
 
 					ray.direction = direction;
 					ray.origin = ${ offsetRayOriginFunc }( texel.position, direction, texel.faceNormal );
-					ray.maxDist = 0.0;
+
+					// surfaces past the radius don't occlude
+					ray.maxDist = ${ contextProxy( 'shadingModel.radius' ) };
 					return true;
 
 				}
