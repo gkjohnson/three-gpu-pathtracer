@@ -12,9 +12,11 @@ declare module 'three' {
 
 	}
 
-	// scattering in volumes and through thin walled surfaces from "KHR_materials_scatter"
+	// scattering in volumes and through thin walled surfaces from "KHR_materials_scatter", and the texture of
+	// "KHR_materials_retroreflection"
 	export interface MeshPhysicalMaterial {
 
+		retroreflectivityMap?: Texture | null;
 		scatterStrength?: number;
 		scatterStrengthMap?: Texture | null;
 		multiscatterColor?: Color;
@@ -128,6 +130,7 @@ export interface OIDNDenoiserOptions {
 	auxWeightsUrl?: string;
 	colorWeightsUrl?: string;
 	useAuxiliaryBuffers?: boolean;
+	fadeDuration?: number;
 
 }
 
@@ -146,6 +149,7 @@ export class OIDNDenoiser extends EventDispatcher<OIDNDenoiserEventMap> {
 	auxWeightsUrl: string;
 	colorWeightsUrl: string | undefined;
 	useAuxiliaryBuffers: boolean;
+	fadeDuration: number;
 
 	readonly texture: ExternalTexture | null;
 	readonly complete: boolean;

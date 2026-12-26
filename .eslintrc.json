@@ -2,6 +2,7 @@
 	"root": true,
 	"extends": "./node_modules/eslint-config-mdcs/index.js",
 	"globals": {
+		"GPUBufferUsage": "readonly",
 		"GPUTextureUsage": "readonly"
 	},
 	"rules": {

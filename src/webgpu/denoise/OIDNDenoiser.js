@@ -35,7 +35,7 @@ import { createAuxImageTarget } from '../compute/targets.js';
 export class OIDNDenoiser extends EventDispatcher {
 
 	/**
-	 * The denoised result, or null until the first tile has been produced.
+	 * The denoised result, or null until it starts to show.
 	 *
 	 * @type {ExternalTexture|null}
 	 */
@@ -46,7 +46,7 @@ export class OIDNDenoiser extends EventDispatcher {
 	}
 
 	/**
-	 * Whether a pass has finished. Stays true until reset.
+	 * Whether a pass has finished and faded in. Stays true until reset.
 	 *
 	 * @type {boolean}
 	 */
@@ -76,6 +76,8 @@ export class OIDNDenoiser extends EventDispatcher {
 	 * @param {string} [options.colorWeightsUrl] - Weights for the color only model, needed only
 	 * when `useAuxiliaryBuffers` is `false`.
 	 * @param {boolean} [options.useAuxiliaryBuffers]
+	 * @param {number} [options.fadeDuration] - Milliseconds the result takes to fade in once it's finished, or 0 to
+	 * show each tile as it's denoised.
 	 */
 	constructor( options = {} ) {
 
@@ -85,6 +87,7 @@ export class OIDNDenoiser extends EventDispatcher {
 			auxWeightsUrl,
 			colorWeightsUrl,
 			useAuxiliaryBuffers = true,
+			fadeDuration = 250,
 		} = options;
 
 		let { loadDenoiser } = options;
@@ -114,6 +117,8 @@ export class OIDNDenoiser extends EventDispatcher {
 		// `false` falls back to the color only model, which is blurrier but needs no auxiliary buffers
 		this.useAuxiliaryBuffers = useAuxiliaryBuffers;
 
+		this.fadeDuration = fadeDuration;
+
 		this.renderer = null;
 
 		this._texture = null;
@@ -127,6 +132,7 @@ export class OIDNDenoiser extends EventDispatcher {
 		this._unets = { aux: null, color: null };
 
 		this._resultPipeline = null;
+		this._fadeBuffer = null;
 		this._rawTexture = null;
 
 		// the albedo and normal unpacked from the path tracer's auxiliary target for a pass
@@ -250,22 +256,36 @@ export class OIDNDenoiser extends EventDispatcher {
 		const abortController = new AbortController();
 		this._abortController = abortController;
 
+		const { fadeDuration } = this;
+		const { signal } = abortController;
+
 		try {
 
-			await unet.denoise( inputs, {
-				signal: abortController.signal,
+			const { output } = await unet.denoise( inputs, {
+				signal,
 
 				// pace the parts to display frames so the path tracer keeps rendering between them
 				scheduling: 'animation-frame',
 
-				// the output is seeded with the raw color, so copying per part shows a progressive wipe
 				progress: ( { output, index, count } ) => {
 
-					this._copyOutputToTexture( output, width, height );
+					// the output is seeded with the raw color, so copying per part shows a progressive wipe
+					if ( fadeDuration === 0 ) {
+
+						this._updateTexture( inputs.color, output, 1 );
+
+					}
+
 					this.dispatchEvent( { type: 'progress', progress: ( index + 1 ) / count } );
 
 				},
 			} );
+
+			if ( fadeDuration > 0 ) {
+
+				await this._fadeIn( inputs.color, output, fadeDuration, signal );
+
+			}
 
 		} catch ( error ) {
 
@@ -316,6 +336,9 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		this.reset();
 		this._unpackAuxKernel.dispose();
+		this._fadeBuffer?.destroy();
+		this._fadeBuffer = null;
+		this._resultPipeline = null;
 
 		// the networks hold the weights on the GPU, and a load may still be in flight
 		for ( const key in this._unets ) {
@@ -379,11 +402,29 @@ export class OIDNDenoiser extends EventDispatcher {
 
 	}
 
-	// Copies the denoiser's packed output buffer into a sampleable texture, using a compute pass
-	// since copyBufferToTexture requires 256 byte row alignment.
-	// TODO: remove the copy once oidn-webgpu can write into a caller-provided storage texture.
-	_copyOutputToTexture( output, width, height ) {
+	// fades the texture from the raw color to the denoised output
+	async _fadeIn( color, output, duration, signal ) {
 
+		const startTime = performance.now();
+		let fade = 0;
+		while ( fade < 1 ) {
+
+			await new Promise( resolve => requestAnimationFrame( resolve ) );
+			signal.throwIfAborted();
+
+			fade = Math.min( ( performance.now() - startTime ) / duration, 1 );
+			this._updateTexture( color, output, fade );
+
+		}
+
+	}
+
+	// Mixes the raw color and the denoiser's packed output buffer into a sampleable texture, using a
+	// compute pass since copyBufferToTexture requires 256 byte row alignment.
+	// TODO: remove the copy once oidn-webgpu can write into a caller-provided storage texture.
+	_updateTexture( color, output, fade ) {
+
+		const { width, height } = output;
 		const device = this.renderer.backend.device;
 
 		if ( ! this._resultPipeline ) {
@@ -392,6 +433,8 @@ export class OIDNDenoiser extends EventDispatcher {
 				code: /* wgsl */`
 					@group( 0 ) @binding( 0 ) var<storage, read> src : array<vec4f>;
 					@group( 0 ) @binding( 1 ) var dst : texture_storage_2d<rgba16float, write>;
+					@group( 0 ) @binding( 2 ) var color : texture_2d<f32>;
+					@group( 0 ) @binding( 3 ) var<uniform> fade : f32;
 
 					@compute @workgroup_size( 8, 8 )
 					fn main( @builtin( global_invocation_id ) gid : vec3u ) {
@@ -403,7 +446,9 @@ export class OIDNDenoiser extends EventDispatcher {
 
 						}
 
-						textureStore( dst, gid.xy, src[ gid.y * dims.x + gid.x ] );
+						let raw = textureLoad( color, gid.xy, 0 );
+						let denoised = src[ gid.y * dims.x + gid.x ];
+						textureStore( dst, gid.xy, mix( raw, denoised, fade ) );
 
 					}
 				`,
@@ -412,6 +457,11 @@ export class OIDNDenoiser extends EventDispatcher {
 			this._resultPipeline = device.createComputePipeline( {
 				layout: 'auto',
 				compute: { module, entryPoint: 'main' },
+			} );
+
+			this._fadeBuffer = device.createBuffer( {
+				size: 4,
+				usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
 			} );
 
 		}
@@ -433,11 +483,15 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		}
 
+		device.queue.writeBuffer( this._fadeBuffer, 0, new Float32Array( [ fade ] ) );
+
 		const bindGroup = device.createBindGroup( {
 			layout: this._resultPipeline.getBindGroupLayout( 0 ),
 			entries: [
 				{ binding: 0, resource: { buffer: output.data } },
 				{ binding: 1, resource: this._rawTexture.createView() },
+				{ binding: 2, resource: color.data.createView() },
+				{ binding: 3, resource: { buffer: this._fadeBuffer } },
 			],
 		} );
 
