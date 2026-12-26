@@ -396,11 +396,14 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 			}
 		`;
 
-		// forward intersection of a ray with a single area light ( rect / circ only ), used for MIS
+		// forward intersection of a ray with a single area light ( rect / circ only ), used for MIS. The pdf is of sampling
+		// the point from "misOrigin"
 		// TODO: support hitting the spot light disk here and move spot lights into the
 		// MIS-weighted set so they appear in sharp reflections
 		this.intersectLightAtIndex = wgslTagFn/* wgsl */`
-			fn intersectLightAtIndex( rayOrigin: vec3f, rayDirection: vec3f, index: u32, lightRec: ptr<function, ${ lightRecordStruct }> ) -> bool {
+			fn intersectLightAtIndex(
+				rayOrigin: vec3f, rayDirection: vec3f, misOrigin: vec3f, index: u32, lightRec: ptr<function, ${ lightRecordStruct }>,
+			) -> bool {
 
 				let light = ${ bufferNode }[ index ];
 
@@ -427,9 +430,12 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 
 					if ( dist > 0.0 ) {
 
-						let cosTheta = dot( rayDirection, normal );
+						// zero from behind the light, where the point can't be sampled
+						let toLight = rayOrigin + rayDirection * dist - misOrigin;
+						let distSq = dot( toLight, toLight );
+						let cosTheta = dot( toLight, normal ) * inverseSqrt( distSq );
 						lightRec.dist = dist;
-						lightRec.pdf = ( dist * dist ) / ( light.area * cosTheta );
+						lightRec.pdf = select( 0.0, distSq / ( light.area * cosTheta ), cosTheta > 0.0 );
 						lightRec.emission = light.color * light.intensity;
 						lightRec.direction = rayDirection;
 						lightRec.lightType = light.lightType;
@@ -464,19 +470,19 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 		`;
 
 		// Returns the light of the area lights a ray passes between "start" and "end" along it, each clamped at the
-		// segment's depth, as in Cycles. When "isMISWeighted" each is weighted against the light sampling at the ray's
-		// origin. Camera rays only see visibleToCameraRays lights. The alpha is one if a light was hit
+		// segment's depth, as in Cycles. When "isMISWeighted" each is weighted against the light sampling at "misOrigin".
+		// Camera rays only see visibleToCameraRays lights. The alpha is one if a light was hit
 		this.getLightHits = wgslTagFn/* wgsl */`
 			fn getLightHits(
 				origin: vec3f, direction: vec3f, start: f32, end: f32,
-				throughput: vec3f, scatterPdf: f32, isMISWeighted: bool, bounce: u32,
+				throughput: vec3f, scatterPdf: f32, isMISWeighted: bool, bounce: u32, misOrigin: vec3f,
 			) -> vec4f {
 
-				// NEE's total weight at the ray's origin
+				// NEE's total weight at "misOrigin"
 				var lightTotalWeight = 0.0;
 				if ( isMISWeighted ) {
 
-					lightTotalWeight = ${ this.getLightsWeight }( origin );
+					lightTotalWeight = ${ this.getLightsWeight }( misOrigin );
 
 				}
 
@@ -491,13 +497,13 @@ export class LightsInfoNode extends LightsInfoUniformStruct {
 					}
 
 					var lightRec: ${ lightRecordStruct };
-					if ( ${ this.intersectLightAtIndex }( origin, direction, i, &lightRec ) && lightRec.dist > start && lightRec.dist < end ) {
+					if ( ${ this.intersectLightAtIndex }( origin, direction, misOrigin, i, &lightRec ) && lightRec.dist > start && lightRec.dist < end ) {
 
 						var misWeight = 1.0;
 						// nothing can be chosen by the light sampling where no light has any weight
 						if ( isMISWeighted && lightTotalWeight > 0.0 ) {
 
-							let selectionPdf = ${ this.getLightWeight }( i, origin ) / lightTotalWeight;
+							let selectionPdf = ${ this.getLightWeight }( i, misOrigin ) / lightTotalWeight;
 							misWeight = ${ misHeuristicFn }( scatterPdf, lightRec.pdf * selectionPdf );
 
 						}

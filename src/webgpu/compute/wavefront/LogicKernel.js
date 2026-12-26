@@ -3,7 +3,7 @@ import { ComputeKernel } from '../ComputeKernel.js';
 import { createAuxTarget, createOutputTarget, createSampleCountTarget } from '../targets.js';
 import { blendAuxFn, AUX_LAYERS } from '../../nodes/auxiliary.wgsl.js';
 import { uniform, storage, storageStruct, textureStore, globalId } from 'three/tsl';
-import { proxy, proxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { contextProxy, contextProxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { misHeuristicFn, weightedAlphaBlendFn } from '../../nodes/sampling.wgsl.js';
 import { clampPathContributionFunc, isTerminatingScatterFunc } from '../../nodes/utils.wgsl.js';
 import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_OVERLAY, TRANSMISSIVE_BACKGROUND_TRANSPARENT } from '../../constants.js';
@@ -30,11 +30,6 @@ export class LogicKernel extends ComputeKernel {
 	constructor( ) {
 
 		const params = {
-			// TODO: provide these through the context, as bvhData, random and shadingModel are
-			envInfo: { value: null },
-			backgroundInfo: { value: null },
-			lightsInfo: { value: null },
-
 			// targets
 			outputTarget: textureStore( createOutputTarget() ).toReadWrite(),
 			sampleCountTarget: textureStore( createSampleCountTarget() ).toReadWrite(),
@@ -61,18 +56,18 @@ export class LogicKernel extends ComputeKernel {
 		};
 
 		// environment + background resources pulled off their providers (embedded functions)
-		const getEnvTotalSum = proxy( 'envInfo.value.getTotalSum', params );
-		const envIntensityNode = proxy( 'envInfo.value.intensityNode', params );
-		const sampleEnvColor = proxy( 'envInfo.value.sampleColor', params );
-		const getEnvDirPdf = proxy( 'envInfo.value.getDirPdf', params );
-		const sampleBackground = proxy( 'backgroundInfo.value.sampleColor', params );
+		const getEnvTotalSum = contextProxy( 'lightsInfo.envInfo.getTotalSum' );
+		const envIntensityNode = contextProxy( 'lightsInfo.envInfo.intensityNode' );
+		const sampleEnvColor = contextProxy( 'lightsInfo.envInfo.sampleColor' );
+		const getEnvDirPdf = contextProxy( 'lightsInfo.envInfo.getDirPdf' );
+		const sampleBackground = contextProxy( 'backgroundInfo.sampleColor' );
 
 		// analytic scene lights pulled off the lightsInfo provider (LightsInfoNode)
-		const getDirectLightFn = proxyFn( 'lightsInfo.value.getDirectLight', params );
-		const getLightHitsFn = proxyFn( 'lightsInfo.value.getLightHits', params );
-		const getEnvironmentPdfFn = proxyFn( 'lightsInfo.value.getEnvironmentPdf', params );
-		const getEmissiveHitWeightFn = proxyFn( 'lightsInfo.value.getEmissiveHitWeight', params );
-		const sampleLightFn = proxyFn( 'lightsInfo.value.sampleLight', params );
+		const getDirectLightFn = contextProxyFn( 'lightsInfo.getDirectLight' );
+		const getLightHitsFn = contextProxyFn( 'lightsInfo.getLightHits' );
+		const getEnvironmentPdfFn = contextProxyFn( 'lightsInfo.getEnvironmentPdf' );
+		const getEmissiveHitWeightFn = contextProxyFn( 'lightsInfo.getEmissiveHitWeight' );
+		const sampleLightFn = contextProxyFn( 'lightsInfo.sampleLight' );
 
 		const fn = wgslTagFn/* wgsl */`
 
@@ -186,7 +181,7 @@ export class LogicKernel extends ComputeKernel {
 					let isMISWeighted = misEnabled != 0u && input.hit.bounce > 0u && input.mediumScattered == 0u;
 
 					// forward hits on area lights along the traced segment, which starts "rayStart" along the ray
-					let segmentLightHits = ${ getLightHitsFn }( input.origin, input.direction, input.rayStart, input.rayStart + segmentDist, throughputColor, input.misPdf, isMISWeighted, input.hit.bounce );
+					let segmentLightHits = ${ getLightHitsFn }( input.origin, input.direction, input.rayStart, input.rayStart + segmentDist, throughputColor, input.misPdf, isMISWeighted, input.hit.bounce, input.misOrigin );
 					lightHitColor += segmentLightHits.rgb;
 					cameraHitLight = cameraHitLight || ( input.hit.bounce == 0u && segmentLightHits.a > 0.0 );
 
@@ -219,7 +214,7 @@ export class LogicKernel extends ComputeKernel {
 						var emissionWeight = 1.0;
 						if ( isMISWeighted && didHitSurface ) {
 
-							emissionWeight = ${ getEmissiveHitWeightFn }( input.origin, position, hitResult.normal, u32( hitResult.objectIndex ), hitResult.indices.w, input.misPdf );
+							emissionWeight = ${ getEmissiveHitWeightFn }( input.misOrigin, position, hitResult.normal, u32( hitResult.objectIndex ), hitResult.indices.w, input.misPdf );
 
 						}
 
@@ -256,7 +251,7 @@ export class LogicKernel extends ComputeKernel {
 							if ( isMISWeighted ) {
 
 								// weighted against the light sampling choosing the environment
-								let envPdf = ${ getEnvironmentPdfFn }( input.origin, input.direction );
+								let envPdf = ${ getEnvironmentPdfFn }( input.misOrigin, input.direction );
 								misWeight = select( 1.0, ${ misHeuristicFn }( input.misPdf, envPdf ), envPdf > 0.0 );
 
 							}

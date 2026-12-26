@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: The wavefront's first pass after a camera move starts its paths without the pixel queue.
 - WebGPUPathTracer: The wavefront no longer keeps CPU copies of its GPU buffers, which saves up to roughly 200 MB of memory.
 - WebGPUPathTracer: The wavefront kernels run only over the path slots with work, kept in lists, which renders faster.
+- WebGPUPathTracer: "renderSample" queues up to three calls' work on the GPU, and calls past that add no samples.
 
 ### Fixed
 - WebGPUPathTracer: Scenes with a FogVolumeNodeMaterial crashing.
@@ -37,6 +38,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: The low resolution preview fading out before every pixel has rendered, leaving empty tiles or a black image after a reset.
 - WebGPUPathTracer: Wavefront renders with a "maxSamples" of 1 stopping before every pixel had a sample.
 - WebGPUPathTracer: Normal and bump maps lighting surfaces from behind.
+- WebGPUPathTracer: Emissive meshes and area lights close behind transmissive objects hidden with "visibleToShadowRays" being counted almost twice.
 
 ## [0.0.31] - 2026.12.10
 ### Changed
