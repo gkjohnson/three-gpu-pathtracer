@@ -14,6 +14,7 @@ const AXIS_PROPERTIES = [
 	'iridescence', 'clearcoat',
 	'thin wall transmission', 'volume transmission',
 	'thin wall scatter', 'thin wall scatter anisotropy',
+	'diffuse retroreflection', 'metal retroreflection', 'transmissive retroreflection',
 	'subsurface', 'opacity', 'none',
 ];
 
@@ -328,6 +329,21 @@ function buildGrid() {
 			material.transmission = 1.0;
 			material.scatterAnisotropy = val * 2.0 - 1.0;
 			material.scatterStrength = 1.0;
+
+		} else if ( field === 'diffuse retroreflection' ) {
+
+			material.retroreflectivity = val;
+
+		} else if ( field === 'metal retroreflection' ) {
+
+			material.retroreflectivity = val;
+			material.metalness = 1.0;
+
+		} else if ( field === 'transmissive retroreflection' ) {
+
+			material.retroreflectivity = val;
+			material.transmission = 1.0;
+			material.thickness = 1.0;
 
 		} else if ( field === 'subsurface' ) {
 
