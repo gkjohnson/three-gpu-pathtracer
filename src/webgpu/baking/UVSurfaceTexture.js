@@ -104,13 +104,13 @@ export class UVSurfaceTexture {
 
 		} );
 
-		// the points before they're moved out of other objects
-		const drawnTarget = this.renderTarget.clone();
+		// holds the points until they're moved out of other objects
+		const tempTarget = this.renderTarget.clone();
 
 		_rendererState = RendererUtils.resetRendererState( renderer, _rendererState );
 		renderer.autoClear = false;
 		renderer.setClearColor( 0, 0 );
-		renderer.setRenderTarget( drawnTarget );
+		renderer.setRenderTarget( tempTarget );
 		renderer.clear();
 
 		// Draw the meshes shifted by parts of a texel so thin triangles aren't missed. The unshifted draw is last so it wins.
@@ -135,11 +135,11 @@ export class UVSurfaceTexture {
 		}
 
 		// move points out of other objects
-		const quad = new QuadMesh( new UVUncoverMaterial( ...drawnTarget.textures, context ) );
+		const quad = new QuadMesh( new UVUncoverMaterial( ...tempTarget.textures, context ) );
 		renderer.setRenderTarget( this.renderTarget );
 		quad.render( renderer );
 		quad.material.dispose();
-		drawnTarget.dispose();
+		tempTarget.dispose();
 
 		RendererUtils.restoreRendererState( renderer, _rendererState );
 
