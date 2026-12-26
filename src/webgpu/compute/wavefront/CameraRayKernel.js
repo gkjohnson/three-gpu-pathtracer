@@ -3,7 +3,7 @@ import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { createSampleCountTarget } from '../targets.js';
 import { uniform, storage, storageStruct, textureStore, globalId } from 'three/tsl';
-import { contextProxyFn, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { contextProxy, contextProxyFn, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import {
 	rngInit, rand1, rand2, RNG_INDEX_RAY_JITTER, RNG_INDEX_DISPERSION_WAVELENGTH, RNG_INDEX_MEDIUM_DISTANCE,
 } from '../../nodes/random.wgsl.js';
@@ -29,11 +29,7 @@ export class CameraRayKernel extends ComputeKernel {
 		const params = {
 			globalSeed: uniform( 0, 'uint' ),
 			targetDimensions: uniform( new Vector2() ),
-			maxSamples: uniform( 0, 'uint' ),
 			rayCount: uniform( 0, 'uint' ),
-
-			// whether camera rays may start inside a volume
-			cameraInVolume: uniform( 1, 'uint' ),
 
 			// whether this is the first pass after a reset
 			firstPass: uniform( 0, 'uint' ),
@@ -49,15 +45,15 @@ export class CameraRayKernel extends ComputeKernel {
 		};
 
 		const getCameraRayFn = contextProxyFn( 'camera.getCameraRay' );
+		const maxSamples = contextProxy( 'maxSamples' );
+		const cameraInVolume = contextProxy( 'cameraInVolume' );
 
 		const fn = wgslTagFn/* wgsl */`
 
 			fn compute(
 				globalSeed: u32,
 				targetDimensions: vec2u,
-				maxSamples: u32,
 				rayCount: u32,
-				cameraInVolume: u32,
 				firstPass: u32,
 
 				globalId: vec3u
@@ -120,7 +116,7 @@ export class CameraRayKernel extends ComputeKernel {
 						// skip the pixel if it has hit the sample limit
 						let combinedField = textureLoad( ${ params.sampleCountTarget }, indexUV ).r;
 						samples = ( ${ SAMPLE_COUNT_MASK }u & combinedField );
-						if ( maxSamples != 0u && samples >= maxSamples ) {
+						if ( ${ maxSamples } != 0u && samples >= ${ maxSamples } ) {
 
 							continue;
 
@@ -139,9 +135,9 @@ export class CameraRayKernel extends ComputeKernel {
 						// will never take a sample
 						// TODO: mark declined pixels with their own flag rather than a fake sample count, and let the
 						// camera say whether a pixel is declined for good or only for this sample
-						if ( maxSamples != 0u ) {
+						if ( ${ maxSamples } != 0u ) {
 
-							textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ( combinedField & ~${ SAMPLE_COUNT_MASK }u ) | maxSamples ) );
+							textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ( combinedField & ~${ SAMPLE_COUNT_MASK }u ) | ${ maxSamples } ) );
 
 						}
 
@@ -183,7 +179,7 @@ export class CameraRayKernel extends ComputeKernel {
 
 				// the medium the camera ray starts in
 				var cameraStack = ${ getEmptyMediumStackFn }();
-				if ( cameraInVolume != 0u ) {
+				if ( ${ cameraInVolume } != 0u ) {
 
 					cameraStack = ${ getMediumStackAtPointFn }( ray.origin );
 
