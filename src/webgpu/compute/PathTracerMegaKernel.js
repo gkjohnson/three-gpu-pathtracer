@@ -271,7 +271,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					${ ifCameraSurface/* wgsl */`
 						if ( bounce == 0u ) {
 
-							// already on the camera's surface, so there's nothing to trace
+							// the path starts on a surface
 							didHitSurface = true;
 							hitResult.side = 1.0;
 
@@ -519,7 +519,6 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						${ ifCameraSurface/* wgsl */`
 							if ( bounce == 0u ) {
 
-								// the camera's surface, which isn't an object in the scene
 								${ getCameraSurfaceFn }( indexUV, vec2f( targetDimensions ), &surface );
 								hitPoint = ray.origin;
 								hit.normal = surface.faceNormal;
