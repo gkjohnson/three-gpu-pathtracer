@@ -199,6 +199,7 @@ export class MaterialKernel extends ComputeKernel {
 							if ( input.hit.bounce == 0u ) {
 
 								// a white surface. The color cancels the divide by PI in diffuse shading
+								// TODO: this color only suits lightmaps. The camera should set it, as the path's starting throughput
 								hitPoint = input.origin;
 								surface = ${ initSurfaceRecordFn }( view, input.hit.normal );
 								surface.color = vec3f( PI );
