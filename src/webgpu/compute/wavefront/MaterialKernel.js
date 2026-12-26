@@ -49,7 +49,7 @@ export class MaterialKernel extends ComputeKernel {
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
 		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
-		const getCameraSurfaceFn = contextProxyFn( 'bvhData.fns.getCameraSurface' );
+		const getCameraSurfaceFn = contextProxyFn( 'camera.getCameraSurface' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
 		const getMaterialMediumFn = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );

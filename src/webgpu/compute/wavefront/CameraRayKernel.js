@@ -48,7 +48,7 @@ export class CameraRayKernel extends ComputeKernel {
 			globalId: globalId,
 		};
 
-		const getCameraRayFn = contextProxyFn( 'bvhData.fns.getCameraRay' );
+		const getCameraRayFn = contextProxyFn( 'camera.getCameraRay' );
 
 		const fn = wgslTagFn/* wgsl */`
 
