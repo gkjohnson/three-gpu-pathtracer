@@ -372,7 +372,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 		const { storage, fns } = this;
 
-		// three-mesh-bvh's own raycast, replaced below. It hits both sides of every triangle
+		// three-mesh-bvh's raycast, before it's replaced below. It ignores materials, so it hits hidden sides
 		fns.raycastBothSides = fns.raycastFirstHit.proxyNode;
 
 		// the shading model decides how a material's surfaces are hit and its volume traversed
