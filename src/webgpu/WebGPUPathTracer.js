@@ -909,7 +909,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 			clampDirect: uniform( 0 ),
 			clampIndirect: uniform( 10 ),
 
-			// the camera's ray function, and the uniforms the material graphs read
+			// the camera's ray function, and its uniforms
 			camera: {
 				getCameraRay: null,
 				viewMatrix: uniform( new Matrix4() ),
@@ -1061,9 +1061,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		 */
 		this._shadingModel = new GLTFShadingModel();
 
-		// default camera ray generation ( perspective / orthographic )
-		this._cameraWorldMatrix = uniform( new Matrix4() );
-		this._cameraProjectionInverse = uniform( new Matrix4() );
 		this._cameraRayFnHandle = null;
 		this._BVHWorker = null;
 
@@ -1452,9 +1449,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		} else {
 
-			// add a default camera ray getter. the update function is called when the camera is
-			// updated to trigger any necessary uniform updates.
-			const { _cameraWorldMatrix, _cameraProjectionInverse } = this;
+			// add a default camera ray getter. the update function refreshes the camera's matrices
+			const { worldMatrix, projectionMatrixInverse } = this._context.camera;
 			this._cameraRayFnHandle = {
 				update: () => {
 
@@ -1467,8 +1463,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 					}
 
-					_cameraWorldMatrix.value.copy( camera.matrixWorld );
-					_cameraProjectionInverse.value.copy( camera.projectionMatrixInverse );
 					return false;
 
 				},
@@ -1477,7 +1471,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 						let uv = ( vec2f( pixel ) + sample ) / resolution;
 						let ndc = uv * 2.0 - vec2f( 1.0 );
-						*ray = ${ ndcToCameraRay }( ndc, ${ _cameraWorldMatrix }, ${ _cameraProjectionInverse } );
+						*ray = ${ ndcToCameraRay }( ndc, ${ worldMatrix }, ${ projectionMatrixInverse } );
 						return true;
 
 					}
