@@ -50,6 +50,15 @@ const getShadingNormalFn = wgslTagFn/* wgsl */`
 	}
 `;
 
+// gets the texel's radius in world space
+const getTexelRadiusFn = wgslTagFn/* wgsl */`
+	fn getTexelRadius( position: vec3f ) -> f32 {
+
+		return 0.5 * ( length( dpdx( position ) ) + length( dpdy( position ) ) );
+
+	}
+`;
+
 /**
  * Draws a mesh at its "uv1" and outputs its world position and normals. Takes a `normalMap` or `normalNode`.
  */
@@ -83,7 +92,7 @@ export class UVSurfaceMaterial extends NodeMaterial {
 		const faceNormal = getFaceNormalFn( positionLocal, modelNormalMatrix, modelWorldMatrix, faceDirection, side );
 		const normal = getShadingNormalFn( normalWorld, faceNormal, faceDirection, side, isFlat );
 		this.fragmentNode = mrt( {
-			position: vec4( positionWorld, 1 ),
+			position: vec4( positionWorld, getTexelRadiusFn( positionWorld ) ),
 			normal: vec4( packNormalToOctahedral( faceNormal ), packNormalToOctahedral( normal ) ),
 		} );
 		this._shift = shift;
