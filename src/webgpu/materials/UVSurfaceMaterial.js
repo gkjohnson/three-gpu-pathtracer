@@ -53,28 +53,28 @@ const getShadingNormalFn = wgslTagFn/* wgsl */`
 	}
 `;
 
-// Gets a row of a vertex's tangent plane, which "getRounding" uses blended across the triangle. Positions are relative to the
-// object for precision.
+// Gets a vertex's tangent plane, which "getRounding" uses blended across the triangle. Positions are relative to the object for
+// precision.
 const getTangentPlaneFn = wgslTagFn/* wgsl */`
-	fn getTangentPlane( localPosition: vec3f, localNormal: vec3f, normalMatrix: mat3x3f, worldMatrix: mat4x4f, row: i32 ) -> vec4f {
+	fn getTangentPlane( localPosition: vec3f, localNormal: vec3f, normalMatrix: mat3x3f, worldMatrix: mat4x4f ) -> vec4f {
 
 		let normal = normalize( normalMatrix * localNormal );
 		let position = ( worldMatrix * vec4f( localPosition, 0.0 ) ).xyz;
-		return normal[ row ] * vec4f( normal, - dot( normal, position ) );
+		return vec4f( normal, - dot( normal, position ) );
 
 	}
 `;
 
 // Gets the offset from the flat triangle to the round surface its vertex normals describe, or zero where that's below the
-// triangle. The point is moved onto the tangent plane of each vertex, and the three are blended.
+// triangle. This is exact for spheres and cylinders.
 const getRoundingFn = wgslTagFn/* wgsl */`
-	fn getRounding(
-		localPosition: vec3f, worldMatrix: mat4x4f, faceNormal: vec3f, planeX: vec4f, planeY: vec4f, planeZ: vec4f, isFlat: f32,
-	) -> vec3f {
+	fn getRounding( localPosition: vec3f, worldMatrix: mat4x4f, faceNormal: vec3f, plane: vec4f, isFlat: f32 ) -> vec3f {
 
+		// the blended normal gets shorter the more the surface curves
 		let position = ( worldMatrix * vec4f( localPosition, 0.0 ) ).xyz;
-		let point = vec4f( position, 1.0 );
-		let offset = - vec3f( dot( planeX, point ), dot( planeY, point ), dot( planeZ, point ) );
+		let normalLength = length( plane.xyz );
+		let height = - dot( plane, vec4f( position, 1.0 ) ) / ( 1.0 + normalLength );
+		let offset = height * plane.xyz / normalLength;
 		let isAbove = dot( offset, faceNormal ) > ${ ROUNDING_EPSILON } * length( position );
 		return select( vec3f( 0.0 ), offset, isFlat == 0.0 && isAbove );
 
@@ -135,8 +135,8 @@ export class UVSurfaceMaterial extends NodeMaterial {
 
 		// a mesh with no normals is flat, so any normal will do
 		const vertexNormal = Fn( ( { geometry } ) => geometry.hasAttribute( 'normal' ) ? normalLocal : vec3( 0, 1, 0 ) )();
-		const planes = [ 0, 1, 2 ].map( row => varying( getTangentPlaneFn( positionLocal, vertexNormal, modelNormalMatrix, modelWorldMatrix, row ) ) );
-		const rounding = getRoundingFn( positionLocal, modelWorldMatrix, faceNormal, ...planes, isFlat );
+		const plane = varying( getTangentPlaneFn( positionLocal, vertexNormal, modelNormalMatrix, modelWorldMatrix ) );
+		const rounding = getRoundingFn( positionLocal, modelWorldMatrix, faceNormal, plane, isFlat );
 		const roundedNormal = getRoundedNormalFn( normalWorldGeometry, faceNormal, rounding, side );
 		this.fragmentNode = mrt( {
 			position: vec4( positionWorld.add( rounding ), getTexelRadiusFn( positionWorld ) ),
