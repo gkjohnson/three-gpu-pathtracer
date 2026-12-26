@@ -1,8 +1,8 @@
 /** @import { Node } from 'three/webgpu' */
 import { DoubleSide, NoBlending, NodeMaterial, TangentSpaceNormalMap, Vector2 } from 'three/webgpu';
 import {
-	faceDirection, materialReference, modelNormalMatrix, modelWorldMatrix, mrt, normalWorld, packNormalToOctahedral,
-	positionLocal, positionWorld, uv, vec4,
+	faceDirection, materialReference, modelNormalMatrix, modelWorldMatrix, mrt, normalLocal, normalWorld, normalWorldGeometry,
+	packNormalToOctahedral, positionLocal, positionWorld, uv, varying, vec4,
 } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 
@@ -50,8 +50,40 @@ const getShadingNormalFn = wgslTagFn/* wgsl */`
 	}
 `;
 
+// gets a vertex's tangent plane in local space
+const getTangentPlaneFn = wgslTagFn/* wgsl */`
+	fn getTangentPlane( position: vec3f, normal: vec3f ) -> vec4f {
+
+		let unitNormal = normalize( normal );
+		return vec4f( unitNormal, - dot( unitNormal, position ) );
+
+	}
+`;
+
+// gets the offset from the triangle to the curve its normals describe, exact for spheres and cylinders
+const getRoundingFn = wgslTagFn/* wgsl */`
+	fn getRounding( localPosition: vec3f, plane: vec4f, worldMatrix: mat4x4f, faceNormal: vec3f, isFlat: f32 ) -> vec3f {
+
+		let normalLength = length( plane.xyz );
+		let height = - dot( plane, vec4f( localPosition, 1.0 ) ) / ( 1.0 + normalLength );
+		let offset = ( worldMatrix * vec4f( height * plane.xyz / normalLength, 0.0 ) ).xyz;
+		return select( vec3f( 0.0 ), offset, isFlat == 0.0 && dot( offset, faceNormal ) > 0.0 );
+
+	}
+`;
+
+// gets the curve's normal, or the triangle's if the point wasn't moved
+const getRoundedNormalFn = wgslTagFn/* wgsl */`
+	fn getRoundedNormal( vertexNormal: vec3f, faceNormal: vec3f, rounding: vec3f, side: f32 ) -> vec3f {
+
+		return select( faceNormal, side * vertexNormal, any( rounding != vec3f( 0.0 ) ) );
+
+	}
+`;
+
 /**
- * Draws a mesh at its "uv1" and outputs its world position and normals. Takes a `normalMap` or `normalNode`.
+ * Draws a mesh at its "uv1" and outputs its world position and normals. Takes a `normalMap` or `normalNode`. Positions are
+ * moved onto the round surface the vertex normals describe, so the triangles don't show in the shadows.
  */
 export class UVSurfaceMaterial extends NodeMaterial {
 
@@ -82,9 +114,12 @@ export class UVSurfaceMaterial extends NodeMaterial {
 		const isFlat = materialReference( 'isFlat', 'float' );
 		const faceNormal = getFaceNormalFn( positionLocal, modelNormalMatrix, modelWorldMatrix, faceDirection, side );
 		const normal = getShadingNormalFn( normalWorld, faceNormal, faceDirection, side, isFlat );
+		const plane = varying( getTangentPlaneFn( positionLocal, normalLocal ) );
+		const rounding = getRoundingFn( positionLocal, plane, modelWorldMatrix, faceNormal, isFlat );
+		const roundedNormal = getRoundedNormalFn( normalWorldGeometry, faceNormal, rounding, side );
 		this.fragmentNode = mrt( {
-			position: vec4( positionWorld, 1 ),
-			normal: vec4( packNormalToOctahedral( faceNormal ), packNormalToOctahedral( normal ) ),
+			position: vec4( positionWorld.add( rounding ), 1 ),
+			normal: vec4( packNormalToOctahedral( roundedNormal ), packNormalToOctahedral( normal ) ),
 		} );
 		this._shift = shift;
 
