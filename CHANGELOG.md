@@ -35,7 +35,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: Packing textures used by node material graphs could add duplicate atlas entries on every sample.
 - WebGPUPathTracer: The megakernel taking one sample per frame when the low resolution preview renders at full size.
 - WebGPUPathTracer: "useMegakernel" resetting the bounce limits.
-- WebGPUPathTracer: The megakernel's low resolution preview fading out before every tile has rendered, leaving empty tiles after a reset.
+- WebGPUPathTracer: The low resolution preview fading out before every pixel has rendered, leaving empty tiles or a black image after a reset.
+- WebGPUPathTracer: Wavefront renders with a "maxSamples" of 1 stopping before every pixel had a sample.
 - WebGPUPathTracer: Normal and bump maps lighting surfaces from behind.
 - WebGPUPathTracer: Emissive meshes and area lights close behind transmissive objects hidden with "visibleToShadowRays" being counted almost twice.
 

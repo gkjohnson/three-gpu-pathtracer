@@ -12,6 +12,7 @@ import {
 	SAMPLE_COUNTER_PIXEL_COUNT,
 	SAMPLE_COUNTER_TOTAL_HI,
 	SAMPLE_COUNTER_TOTAL_LO,
+	SAMPLE_COUNTER_WAITING_COUNT,
 	U32_RANGE,
 } from './compute/TallySampleCountsKernel.js';
 
@@ -360,6 +361,7 @@ export class PathTracerBackend {
 			avg: total / pixelCount,
 			finished: finishedPixels / pixelCount,
 			unfinishedPixels: pixelCount - finishedPixels,
+			waitingPixels: counters[ SAMPLE_COUNTER_WAITING_COUNT ],
 		};
 
 	}
