@@ -12,6 +12,8 @@ import { hitRecordStruct } from '../nodes/structs.wgsl.js';
  * - "fns.getCell": ( position, hit ) -> i32, the cell to store a hit's light in, or - 1 to not store it.
  * - "fns.addDistance": ( cell, distance ), adds how far the ray that left a hit got, or - 1 if it hit nothing.
  * - "fns.addLight": ( cell, light ), adds the light a finished path found to a cell.
+ *
+ * They can read "sceneSize" and "pathUpdates" from the kernel context.
  */
 export class LightCache {
 
