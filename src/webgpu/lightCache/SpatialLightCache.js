@@ -15,14 +15,8 @@ const CELL_NORMAL_OFFSET = 0.25;
 // the cells checked for a match before giving up
 const MAX_PROBES = 8;
 
-// the samples a cell needs before it's used
-const MIN_CELL_SAMPLES = 16;
-
 // the updates a cell goes without new samples before it's freed
 const MAX_CELL_AGE = 1024;
-
-// how much older samples count for after each update. The early ones are missing bounces the cells didn't have yet
-const HISTORY_DECAY = 0.98;
 
 // the samples added to a cell between updates are summed as integers, with their light limited so the sums fit in 32 bits
 const LIGHT_SCALE = 4096;
@@ -73,12 +67,13 @@ class UpdateLightCellsKernel extends ComputeKernel {
 
 		const params = {
 			clear: uniform( 0, 'uint' ),
+			historyDecay: uniform( 1 ),
 			cells: storage( new StorageBufferAttribute( 1, 1 ), cellStruct ),
 			globalId: globalId,
 		};
 
 		const fn = wgslTagFn/* wgsl */`
-			fn compute( clear: u32, globalId: vec3u ) -> void {
+			fn compute( clear: u32, historyDecay: f32, globalId: vec3u ) -> void {
 
 				let index = globalId.x;
 				if ( index >= arrayLength( &${ params.cells } ) || atomicLoad( &${ params.cells }[ index ].key ) == 0u ) {
@@ -108,7 +103,7 @@ class UpdateLightCellsKernel extends ComputeKernel {
 				if ( samples > 0u ) {
 
 					let light = vec3f( sum ) / ( ${ LIGHT_SCALE } * f32( samples ) );
-					let history = ${ params.cells }[ index ].history * ${ HISTORY_DECAY } + f32( samples );
+					let history = ${ params.cells }[ index ].history * historyDecay + f32( samples );
 					${ params.cells }[ index ].light = mix( ${ params.cells }[ index ].light, light, f32( samples ) / history );
 					${ params.cells }[ index ].history = history;
 
@@ -133,6 +128,9 @@ class UpdateLightCellsKernel extends ComputeKernel {
  * @param {number} [options.capacity=262144] - The most cells stored, at 48 bytes each.
  * @param {number} [options.cellSize=0.04] - The largest size of a cell, as a fraction of its distance to the camera.
  * @param {number} [options.refreshChance=0.125] - The share of paths that trace on past cached light to keep it up to date.
+ * @param {number} [options.minSamples=16] - The samples a cell needs before it's used. Fewer use it sooner, with more noise.
+ * @param {number} [options.historyDecay=0.98] - How much a cell's older samples count for after each update. Lower values
+ *   follow changes in the light faster, with more noise.
  */
 export class SpatialLightCache extends LightCache {
 
@@ -144,6 +142,8 @@ export class SpatialLightCache extends LightCache {
 			capacity = 2 ** 18,
 			cellSize = 0.04,
 			refreshChance = 0.125,
+			minSamples = 16,
+			historyDecay = 0.98,
 		} = options;
 
 		this.cells = new GPUStorageBufferAttribute( capacity, cellStruct.getLength() );
@@ -151,9 +151,11 @@ export class SpatialLightCache extends LightCache {
 
 		this.updateKernel = new UpdateLightCellsKernel().setWorkgroupSize( 64, 1, 1 );
 		this.updateKernel.cells = this.cells;
+		this.updateKernel.historyDecay = historyDecay;
 
 		this.cellSizeNode = uniform( cellSize );
 		this.refreshChanceNode = uniform( refreshChance );
+		this.minSamplesNode = uniform( minSamples );
 
 		const cells = storage( this.cells, cellStruct ).setName( 'light_cells' );
 		const cameraPosition = contextProxy( 'camera.position' );
@@ -248,7 +250,7 @@ export class SpatialLightCache extends LightCache {
 				for ( var i = 0u; i < 3u; i ++ ) {
 
 					let cell = ${ findCellFn }( position, hit.normal, level + levelOffsets[ i ], false );
-					if ( cell != 0u && ${ cells }[ cell - 1u ].history >= ${ MIN_CELL_SAMPLES } ) {
+					if ( cell != 0u && ${ cells }[ cell - 1u ].history >= ${ this.minSamplesNode } ) {
 
 						return vec4f( ${ cells }[ cell - 1u ].light, 1.0 );
 

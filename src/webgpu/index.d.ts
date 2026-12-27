@@ -178,6 +178,8 @@ export interface SpatialLightCacheOptions {
 	capacity?: number;
 	cellSize?: number;
 	refreshChance?: number;
+	minSamples?: number;
+	historyDecay?: number;
 
 }
 
