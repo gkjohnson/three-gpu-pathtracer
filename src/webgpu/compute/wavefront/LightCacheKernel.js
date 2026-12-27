@@ -63,7 +63,7 @@ export class LightCacheKernel extends ComputeKernel {
 						let throughput = records[ record ].weight;
 						let rootReflectance = unpack4x8unorm( cacheReflectance ).rgb;
 						let weight = throughput * rootReflectance * rootReflectance;
-						if ( records[ record ].cell != 0u && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) ) ) {
+						if ( records[ record ].cell != - 1 && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) ) ) {
 
 							// the surface's own emission isn't part of the light it reflects
 							let emission = ${ clampPathContributionFunc }( throughput * rayDataStorage[ index ].emission, bounce - 1u );

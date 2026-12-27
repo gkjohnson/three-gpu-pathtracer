@@ -600,7 +600,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 								if ( cacheRecordCount < ${ MAX_CACHE_SURFACES }u && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) ) ) {
 
 									let cell = ${ getCacheCellFn }( position, hit );
-									if ( cell != 0u ) {
+									if ( cell != - 1 ) {
 
 										// the surface's own emission isn't part of the light it reflects
 										let emittedColor = ${ clampPathContributionFunc }( throughputColor * emission, bounce );

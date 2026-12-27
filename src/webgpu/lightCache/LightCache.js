@@ -10,7 +10,7 @@ import { hitRecordStruct } from '../nodes/structs.wgsl.js';
  * - "fns.getLight": ( position, hit, rayDistance, scatterPdf ) -> vec4f, the light cached at a hit, with an alpha of 0 to
  *   trace on instead. "scatterPdf" is the pdf the ray was sampled with, which camera rays, with a "hit.bounce" of 0, don't
  *   have.
- * - "fns.getCell": ( position, hit ) -> u32, the cell to store a hit's light in, or 0 to not store it.
+ * - "fns.getCell": ( position, hit ) -> i32, the cell to store a hit's light in, or - 1 to not store it.
  * - "fns.addLight": ( cell, light ), adds the light a finished path found to a cell.
  */
 export class LightCache {
@@ -28,15 +28,15 @@ export class LightCache {
 			`,
 
 			getCell: wgslTagFn/* wgsl */`
-				fn getCell( position: vec3f, hit: ${ hitRecordStruct } ) -> u32 {
+				fn getCell( position: vec3f, hit: ${ hitRecordStruct } ) -> i32 {
 
-					return 0u;
+					return - 1;
 
 				}
 			`,
 
 			addLight: wgslTagFn/* wgsl */`
-				fn addLight( cell: u32, light: vec3f ) -> void {}
+				fn addLight( cell: i32, light: vec3f ) -> void {}
 			`,
 
 		};

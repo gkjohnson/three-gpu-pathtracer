@@ -166,9 +166,9 @@ export class SpatialLightCache extends LightCache {
 			}
 		`;
 
-		// Returns the index of the cell at a surface plus one, or 0 if there's none. "canAdd" claims an empty one for it
+		// Returns the index of the cell at a surface, or - 1 if there's none. "canAdd" claims an empty one for it
 		const findCellFn = wgslTagFn/* wgsl */`
-			fn findLightCell( position: vec3f, normal: vec3f, size: f32, canAdd: bool ) -> u32 {
+			fn findLightCell( position: vec3f, normal: vec3f, size: f32, canAdd: bool ) -> i32 {
 
 				let coord = vec3i( floor( position / size + normal * ${ CELL_NORMAL_OFFSET } ) );
 
@@ -187,7 +187,7 @@ export class SpatialLightCache extends LightCache {
 
 						if ( ! canAdd ) {
 
-							return 0u;
+							return - 1;
 
 						}
 
@@ -199,13 +199,13 @@ export class SpatialLightCache extends LightCache {
 
 					if ( cellKey == key ) {
 
-						return index + 1u;
+						return i32( index );
 
 					}
 
 				}
 
-				return 0u;
+				return - 1;
 
 			}
 		`;
@@ -232,9 +232,9 @@ export class SpatialLightCache extends LightCache {
 				for ( var i = 0u; i < 3u; i ++ ) {
 
 					let cell = ${ findCellFn }( position, hit.normal, sizes[ i ], false );
-					if ( cell != 0u && ${ cells }[ cell - 1u ].history >= ${ this.minSamplesNode } ) {
+					if ( cell != - 1 && ${ cells }[ cell ].history >= ${ this.minSamplesNode } ) {
 
-						return vec4f( ${ cells }[ cell - 1u ].light, 1.0 );
+						return vec4f( ${ cells }[ cell ].light, 1.0 );
 
 					}
 
@@ -246,7 +246,7 @@ export class SpatialLightCache extends LightCache {
 		`;
 
 		this.fns.getCell = wgslTagFn/* wgsl */`
-			fn getCell( position: vec3f, hit: ${ hitRecordStruct } ) -> u32 {
+			fn getCell( position: vec3f, hit: ${ hitRecordStruct } ) -> i32 {
 
 				return ${ findCellFn }( position, hit.normal, ${ getCellSizeFn }( position ), true );
 
@@ -254,19 +254,19 @@ export class SpatialLightCache extends LightCache {
 		`;
 
 		this.fns.addLight = wgslTagFn/* wgsl */`
-			fn addLight( cell: u32, light: vec3f ) -> void {
+			fn addLight( cell: i32, light: vec3f ) -> void {
 
 				// the most samples the sums below have room for
-				if ( atomicAdd( &${ cells }[ cell - 1u ].samples, 1u ) >= ${ MAX_ADDED_SAMPLES }u ) {
+				if ( atomicAdd( &${ cells }[ cell ].samples, 1u ) >= ${ MAX_ADDED_SAMPLES }u ) {
 
 					return;
 
 				}
 
 				let value = vec3u( clamp( light, vec3f( 0.0 ), vec3f( ${ MAX_LIGHT } ) ) * ${ LIGHT_SCALE } + 0.5 );
-				atomicAdd( &${ cells }[ cell - 1u ].red, value.r );
-				atomicAdd( &${ cells }[ cell - 1u ].green, value.g );
-				atomicAdd( &${ cells }[ cell - 1u ].blue, value.b );
+				atomicAdd( &${ cells }[ cell ].red, value.r );
+				atomicAdd( &${ cells }[ cell ].green, value.g );
+				atomicAdd( &${ cells }[ cell ].blue, value.b );
 
 			}
 		`;
