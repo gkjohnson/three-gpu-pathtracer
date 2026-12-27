@@ -218,9 +218,8 @@ export class SpatialLightCache extends LightCache {
 		this.updateKernel.cells = this.cells;
 		this.updateKernel.historyDecay = historyDecay;
 
-		this.refreshChanceNode = uniform( refreshChance );
-		this.minSamplesNode = uniform( minSamples );
-
+		const refreshChanceNode = uniform( refreshChance );
+		const minSamplesNode = uniform( minSamples );
 		const cells = storage( this.cells, cellStruct ).setName( 'light_cells' );
 		const sceneSize = contextProxy( 'sceneSize' );
 		const pathUpdates = contextProxy( 'pathUpdates' );
@@ -248,7 +247,7 @@ export class SpatialLightCache extends LightCache {
 		const isReadyFn = wgslTagFn/* wgsl */`
 			fn isLightCellReady( cell: i32 ) -> bool {
 
-				return ${ cells }[ cell ].history >= ${ this.minSamplesNode } && ${ cells }[ cell ].updates >= ${ pathUpdates };
+				return ${ cells }[ cell ].history >= ${ minSamplesNode } && ${ cells }[ cell ].updates >= ${ pathUpdates };
 
 			}
 		`;
@@ -309,7 +308,7 @@ export class SpatialLightCache extends LightCache {
 			fn getLight( position: vec3f, hit: ${ hitRecordStruct }, raySpread: f32 ) -> vec4f {
 
 				// Some paths trace on to keep the cells up to date
-				if ( hit.bounce == 0u || ${ rand1 }( ${ RNG_INDEX_LIGHT_CACHE } ) < ${ this.refreshChanceNode } ) {
+				if ( hit.bounce == 0u || ${ rand1 }( ${ RNG_INDEX_LIGHT_CACHE } ) < ${ refreshChanceNode } ) {
 
 					return vec4f( 0.0 );
 

@@ -77,7 +77,9 @@ export class LightCacheKernel extends ComputeKernel {
 							// a path that ended at the surface, with a zeroed pdf, traced no ray from it
 							if ( rayDataStorage[ index ].scatterPdf > 0.0 ) {
 
-								let distance = select( rayDataStorage[ index ].hit.dist, - 1.0, isFinished );
+								// "hit.dist" isn't set when the path left the scene or scattered in fog
+								let hitNothing = isFinished || rayDataStorage[ index ].fogScatter != 0u;
+								let distance = select( rayDataStorage[ index ].hit.dist, - 1.0, hitNothing );
 								${ addDistanceFn }( records[ record ].cell, distance );
 
 							}
