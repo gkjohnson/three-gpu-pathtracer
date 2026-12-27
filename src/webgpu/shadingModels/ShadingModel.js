@@ -113,7 +113,8 @@ export class ShadingModel {
 	 * Assigns the structs and functions the kernels read. Subclasses call it and then replace the ones
 	 * they change:
 	 * - "structs.material": the struct each material is written to.
-	 * - "structs.surfaceRecord": the struct a surface is evaluated into at a hit.
+	 * - "structs.surfaceRecord": the struct a surface is evaluated into at a hit. Rays leave the surface on the side of its
+	 *   "vertexNormal", the normal before normal maps, that they point to.
 	 * - "fns.sampleTexel": ( uv, map, lod ) -> vec4f, sampling a material's texture from the atlas.
 	 * - "fns.getTextureSize": ( map ) -> vec2f, the size of a material's texture in the atlas.
 	 * - "fns.getSurfaceRecord": ( materialIndex, objectColor, vertexData, hit, view, blurRoughness ) -> SurfaceRecord,
@@ -161,6 +162,7 @@ export class ShadingModel {
 
 				var surf: ${ structs.surfaceRecord };
 				surf.normal = hit.normal;
+				surf.vertexNormal = hit.normal;
 				surf.color = ${ storage.materials }[ materialIndex ].color * objectColor.rgb;
 				surf.opacity = 1.0;
 				return surf;

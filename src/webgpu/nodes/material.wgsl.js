@@ -451,6 +451,10 @@ export const getSurfaceRecordFunc = ( {
 		surf.faceNormal = faceNormal;
 		surf.normal = normal;
 
+		// the triangle's normal stands in for vertex normals that face away from it
+		let vertexNormal = ${ ensureValidViewNormal }( baseNormal * side, faceNormal, view );
+		surf.vertexNormal = select( faceNormal, vertexNormal, dot( vertexNormal, faceNormal ) > 0.0 );
+
 		surf.metalness = metalness;
 		surf.diffuseRoughness = material.diffuseRoughness;
 		surf.color = albedo.rgb;
