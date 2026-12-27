@@ -547,6 +547,7 @@ export const MODEL_LIST = {
 		credit: 'Model by "MaTTeSr" on <a href="https://blendswap.com/blend/18762">Blendswap</a>.',
 		stage: 'none',
 		envMap: 'none',
+		useCache: true,
 
 		// aperture refit from the source scene's f/6 at 35mm to the normalized model scale
 		bokehSize: 1,
@@ -599,6 +600,7 @@ export const MODEL_LIST = {
 		credit: 'Model by "SlykDrako", from <a href="https://benedikt-bitterli.me/resources/">Benedikt Bitterli\'s rendering resources</a>.',
 		rotation: [ 0, 0, 0 ],
 		stage: 'none',
+		useCache: true,
 	},
 
 	'The Breakfast Room': {
@@ -606,6 +608,7 @@ export const MODEL_LIST = {
 		credit: 'Model by "Wig42", from <a href="https://benedikt-bitterli.me/resources/">Benedikt Bitterli\'s rendering resources</a>.',
 		rotation: [ 0, 0, 0 ],
 		stage: 'none',
+		useCache: true,
 	},
 
 	'Contemporary Bathroom': {
@@ -613,6 +616,7 @@ export const MODEL_LIST = {
 		credit: 'Model by "Mareck", from <a href="https://benedikt-bitterli.me/resources/">Benedikt Bitterli\'s rendering resources</a>.',
 		rotation: [ 0, 0, 0 ],
 		stage: 'none',
+		useCache: true,
 	},
 
 	'Country Kitchen': {
@@ -620,6 +624,7 @@ export const MODEL_LIST = {
 		credit: 'Model by "Jay-Artist", from <a href="https://benedikt-bitterli.me/resources/">Benedikt Bitterli\'s rendering resources</a>.',
 		rotation: [ 0, 0, 0 ],
 		stage: 'none',
+		useCache: true,
 	},
 
 	'The Grey & White Room': {
@@ -627,6 +632,7 @@ export const MODEL_LIST = {
 		credit: 'Model by "Wig42", from <a href="https://benedikt-bitterli.me/resources/">Benedikt Bitterli\'s rendering resources</a>.',
 		rotation: [ 0, 0, 0 ],
 		stage: 'none',
+		useCache: true,
 	},
 
 	'Salle de Bain': {
@@ -634,6 +640,7 @@ export const MODEL_LIST = {
 		credit: 'Model by "nacimus", from <a href="https://benedikt-bitterli.me/resources/">Benedikt Bitterli\'s rendering resources</a>.',
 		rotation: [ 0, 0, 0 ],
 		stage: 'none',
+		useCache: true,
 	},
 
 	'The White Room': {
@@ -641,6 +648,7 @@ export const MODEL_LIST = {
 		credit: 'Model by "Jay-Artist", from <a href="https://benedikt-bitterli.me/resources/">Benedikt Bitterli\'s rendering resources</a>.',
 		rotation: [ 0, 0, 0 ],
 		stage: 'none',
+		useCache: true,
 	},
 
 	'The Wooden Staircase': {
@@ -649,6 +657,7 @@ export const MODEL_LIST = {
 		rotation: [ 0, 0, 0 ],
 		envMap: 'none',
 		stage: 'none',
+		useCache: true,
 	},
 
 	// devices

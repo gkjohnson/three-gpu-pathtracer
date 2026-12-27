@@ -153,7 +153,7 @@ const params = {
 	renderScale: 1,
 	interpolateDisplay: true,
 	randomStrategy: 'Sobol',
-	lightCache: false,
+	useCache: false,
 	frameBudget: 250000,
 
 	model: '',
@@ -270,7 +270,6 @@ async function init() {
 	pathTracer.maxSamples = params.maxSamples;
 
 	lightCache = new SpatialLightCache();
-	pathTracer.setLightCache( params.lightCache ? lightCache : null );
 
 	pathTracer.addEventListener( 'progress', ( { stage, progress, samples } ) => {
 
@@ -633,13 +632,6 @@ function buildGui() {
 	const pathTracingFolder = gui.addFolder( 'Path Tracer' );
 	pathTracingFolder.add( params, 'enable' );
 	pathTracingFolder.add( params, 'pause' );
-	pathTracingFolder.add( params, 'renderScale', 0.1, 1.0, 0.01 ).onChange( onParamsChange );
-	pathTracingFolder.add( params, 'interpolateDisplay' ).onChange( v => {
-
-		pathTracer.interpolateDisplay = v;
-
-	} );
-	pathTracingFolder.add( params, 'frameBudget', 50000, 2000000, 50000 ).listen().disable();
 	pathTracingFolder.add( params, 'maxSamples', 1, 100, 1 ).onChange( v => {
 
 		pathTracer.maxSamples = v;
@@ -650,37 +642,45 @@ function buildGui() {
 		pathTracer.setRandom( RANDOM_STRATEGIES[ v ] );
 
 	} );
-	pathTracingFolder.add( params, 'lightCache' ).onChange( v => {
+	pathTracingFolder.add( params, 'useCache' ).onChange( v => {
 
 		pathTracer.setLightCache( v ? lightCache : null );
 
 	} );
-	pathTracingFolder.add( params, 'cameraProjection', [ 'Perspective', 'Orthographic' ] ).onChange( v => {
+	pathTracingFolder.add( params, 'frameBudget', 50000, 2000000, 50000 ).listen().disable();
 
-		updateCameraProjection( v );
+	const resolutionFolder = gui.addFolder( 'Resolution' );
+	resolutionFolder.add( params, 'renderScale', 0.1, 1.0, 0.01 ).onChange( onParamsChange );
+	resolutionFolder.add( params, 'interpolateDisplay' ).onChange( v => {
 
-	} );
-	pathTracingFolder.open();
-
-	const postFolder = gui.addFolder( 'Denoise / Upscale' );
-	postFolder.add( params, 'denoise' ).onChange( v => {
-
-		pathTracer.setDenoiser( v ? denoiser : null );
+		pathTracer.interpolateDisplay = v;
 
 	} );
-	postFolder.add( params, 'auxView', [ 'none', 'albedo', 'normal' ] );
-	postFolder.add( params, 'upscale' ).onChange( v => {
+	resolutionFolder.add( params, 'upscale' ).onChange( v => {
 
 		pathTracer.setUpscaler( v ? upscaler : null );
 
 	} );
-	postFolder.add( params, 'sharpness', 0, 1, 0.01 ).onChange( v => {
+	resolutionFolder.add( params, 'sharpness', 0, 1, 0.01 ).onChange( v => {
 
 		upscaler.sharpness = v;
 
 	} );
 
+	const denoiserFolder = gui.addFolder( 'Denoiser' );
+	denoiserFolder.add( params, 'denoise' ).onChange( v => {
+
+		pathTracer.setDenoiser( v ? denoiser : null );
+
+	} );
+	denoiserFolder.add( params, 'auxView', [ 'none', 'albedo', 'normal' ] );
+
 	const cameraFolder = gui.addFolder( 'Camera' );
+	cameraFolder.add( params, 'cameraProjection', [ 'Perspective', 'Orthographic' ] ).name( 'projection' ).onChange( v => {
+
+		updateCameraProjection( v );
+
+	} );
 	cameraFolder.add( params, 'bokehSize', 0, 100, 0.5 ).onChange( updateDepthOfField );
 	cameraFolder.add( params, 'focusDistance', 0.05, 10, 0.01 ).onChange( updateDepthOfField );
 
@@ -689,7 +689,6 @@ function buildGui() {
 	backdropFolder.add( params, 'stage', [ 'floor', 'pedestal', 'backdrop', 'none' ] ).name( 'stage' ).onChange( updateStage );
 	backdropFolder.add( params, 'background', [ 'black', 'white', 'transparent' ] ).name( 'background' ).onChange( onParamsChange );
 	backdropFolder.add( params, 'lighting', [ 'none', ...Object.keys( LIGHT_RIGS ) ] ).name( 'lighting' ).onChange( updateLighting );
-	backdropFolder.open();
 
 }
 
@@ -962,6 +961,8 @@ async function updateModel() {
 
 	alignBackdropToCamera();
 
+	params.useCache = modelInfo.useCache ?? false;
+	pathTracer.setLightCache( params.useCache ? lightCache : null );
 	await pathTracer.setScene( scene, activeCamera );
 
 	// otherwise the "rendering" progress event hides the loading line
