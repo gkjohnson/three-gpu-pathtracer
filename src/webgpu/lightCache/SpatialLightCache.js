@@ -5,7 +5,6 @@ import { UpdateLightCellsKernel } from '../compute/UpdateLightCellsKernel.js';
 import { GPUStorageBufferAttribute } from '../GPUStorageBufferAttribute.js';
 import { hitRecordStruct, lightCellStruct, LIGHT_CELL_SCALE, LIGHT_CELL_MAX_LIGHT, LIGHT_CELL_MAX_SAMPLES } from '../nodes/structs.wgsl.js';
 import { rand1, RNG_INDEX_LIGHT_CACHE } from '../nodes/random.wgsl.js';
-import { pcg4d } from '../nodes/rand/pcg.wgsl.js';
 
 const MIN_CELL_SIZE = 1e-4;
 
@@ -17,6 +16,25 @@ const MAX_PROBES = 8;
 
 // the samples a cell needs before it's used
 const MIN_CELL_SAMPLES = 16;
+
+// Returns two scrambled numbers for a cell, mixing in one value at a time with MurmurHash3's finalizer
+const hashCellFn = /* @__PURE__ */ wgslTagFn/* wgsl */`
+	fn hashLightCell( cell: vec4i ) -> vec2u {
+
+		var hash = vec2u( 0x9e3779b9u, 0x7f4a7c15u );
+		for ( var i = 0u; i < 4u; i ++ ) {
+
+			hash = hash ^ vec2u( bitcast<u32>( cell[ i ] ) );
+			hash = ( hash ^ ( hash >> vec2u( 16u ) ) ) * 0x85ebca6bu;
+			hash = ( hash ^ ( hash >> vec2u( 13u ) ) ) * 0xc2b2ae35u;
+			hash = hash ^ ( hash >> vec2u( 16u ) );
+
+		}
+
+		return hash;
+
+	}
+`;
 
 /**
  * Light cache storing the light found by earlier paths in a grid of world space cells. It needs no uvs or baking, and keeps
@@ -72,7 +90,7 @@ export class SpatialLightCache extends LightCache {
 				let facing = dot( vec3i( round( normal ) ), vec3i( 1, 3, 9 ) );
 
 				// where to start looking, and what identifies the cell there
-				let hash = ${ pcg4d }( bitcast<vec4u>( vec4i( coord, level * 27 + facing ) ) );
+				let hash = ${ hashCellFn }( vec4i( coord, level * 27 + facing ) );
 				let key = max( hash.y, 1u );
 				let capacity = arrayLength( &${ cells } );
 				for ( var i = 0u; i < ${ MAX_PROBES }u; i ++ ) {
