@@ -6,6 +6,7 @@ import {
 	MeshStandardMaterial,
 	NeutralToneMapping,
 	PerspectiveCamera,
+	PhysicalLightingModel,
 	PlaneGeometry,
 	RectAreaLight,
 	RectAreaLightNode,
@@ -13,7 +14,7 @@ import {
 	TorusKnotGeometry,
 	WebGPURenderer,
 } from 'three/webgpu';
-import { attribute, materialColor, storage, texture, vertexIndex } from 'three/tsl';
+import { attribute, materialColor, storage, texture, vec3, vertexIndex } from 'three/tsl';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RectAreaLightTexturesLib } from 'three/examples/jsm/lights/RectAreaLightTexturesLib.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -41,7 +42,19 @@ const params = {
 	view: 'baked',
 };
 
-let renderer, baker, camera, scene, viewModel, ceilingLight;
+// drops the live light's diffuse light, which is already baked, and keeps its highlights
+class BakedLightingModel extends PhysicalLightingModel {
+
+	indirect( builder ) {
+
+		builder.context.reflectedLight.directDiffuse.assign( vec3( 0 ) );
+		super.indirect( builder );
+
+	}
+
+}
+
+let renderer, baker, camera, scene, viewModel;
 
 init();
 
@@ -72,10 +85,10 @@ async function init() {
 
 	viewModel = createViewModel( model );
 
-	// lights the original view in place of the glowing ceiling
+	// a live light in place of the glowing ceiling
 	RectAreaLightTexturesLib.init();
 	RectAreaLightNode.setLTC( RectAreaLightTexturesLib );
-	ceilingLight = new RectAreaLight( 0xffffff, CEILING_INTENSITY, BOX_SIZE, BOX_SIZE );
+	const ceilingLight = new RectAreaLight( 0xffffff, CEILING_INTENSITY, BOX_SIZE, BOX_SIZE );
 	ceilingLight.position.y = BOX_SIZE / 2;
 	ceilingLight.rotation.x = - Math.PI / 2;
 
@@ -172,6 +185,7 @@ function createViewModel( model ) {
 
 			const baked = new MeshPhysicalNodeMaterial().copy( original );
 			baked.lightMapNode = bakedLight;
+			baked.setupLightingModel = () => new BakedLightingModel();
 			if ( c.material.scatterStrength > 0 ) {
 
 				addLightThroughLeaves( baked, c );
@@ -213,9 +227,6 @@ function updateView() {
 		}
 
 	} );
-
-	// the baked light already has the ceiling's
-	ceilingLight.visible = params.view === 'original';
 
 }
 
