@@ -82,30 +82,26 @@ class UpdateLightCellsKernel extends ComputeKernel {
 
 				}
 
-				let samples = min( atomicExchange( &${ params.cells }[ index ].samples, 0u ), ${ MAX_ADDED_SAMPLES }u );
+				let cell = &${ params.cells }[ index ];
+				let samples = min( atomicExchange( &cell.samples, 0u ), ${ MAX_ADDED_SAMPLES }u );
 				let sum = vec3u(
-					atomicExchange( &${ params.cells }[ index ].red, 0u ),
-					atomicExchange( &${ params.cells }[ index ].green, 0u ),
-					atomicExchange( &${ params.cells }[ index ].blue, 0u ),
+					atomicExchange( &cell.red, 0u ),
+					atomicExchange( &cell.green, 0u ),
+					atomicExchange( &cell.blue, 0u ),
 				);
 
-				let age = select( ${ params.cells }[ index ].age + 1u, 0u, samples > 0u );
-				if ( clear != 0u || age > ${ MAX_CELL_AGE }u ) {
+				cell.age = select( cell.age + 1u, 0u, samples > 0u );
+				if ( clear != 0u || cell.age > ${ MAX_CELL_AGE }u ) {
 
-					atomicStore( &${ params.cells }[ index ].key, 0u );
-					${ params.cells }[ index ].history = 0.0;
-					${ params.cells }[ index ].age = 0u;
-					return;
+					atomicStore( &cell.key, 0u );
+					cell.history = 0.0;
+					cell.age = 0u;
 
-				}
-
-				${ params.cells }[ index ].age = age;
-				if ( samples > 0u ) {
+				} else if ( samples > 0u ) {
 
 					let light = vec3f( sum ) / ( ${ LIGHT_SCALE } * f32( samples ) );
-					let history = ${ params.cells }[ index ].history * historyDecay + f32( samples );
-					${ params.cells }[ index ].light = mix( ${ params.cells }[ index ].light, light, f32( samples ) / history );
-					${ params.cells }[ index ].history = history;
+					cell.history = cell.history * historyDecay + f32( samples );
+					cell.light = mix( cell.light, light, f32( samples ) / cell.history );
 
 				}
 
@@ -161,27 +157,26 @@ export class SpatialLightCache extends LightCache {
 		const cameraPosition = contextProxy( 'camera.position' );
 
 		// the size of the cells at a point, as a power of two so neighboring sizes line up
-		const getCellLevelFn = wgslTagFn/* wgsl */`
-			fn getLightCellLevel( position: vec3f ) -> i32 {
+		const getCellSizeFn = wgslTagFn/* wgsl */`
+			fn getLightCellSize( position: vec3f ) -> f32 {
 
 				let size = distance( position, ${ cameraPosition } ) * ${ this.cellSizeNode };
-				return i32( floor( log2( max( size, ${ MIN_CELL_SIZE } ) ) ) );
+				return ldexp( 1.0, i32( floor( log2( max( size, ${ MIN_CELL_SIZE } ) ) ) ) );
 
 			}
 		`;
 
 		// Returns the index of the cell at a surface plus one, or 0 if there's none. "canAdd" claims an empty one for it
 		const findCellFn = wgslTagFn/* wgsl */`
-			fn findLightCell( position: vec3f, normal: vec3f, level: i32, canAdd: bool ) -> u32 {
+			fn findLightCell( position: vec3f, normal: vec3f, size: f32, canAdd: bool ) -> u32 {
 
-				let size = exp2( f32( level ) );
 				let coord = vec3i( floor( position / size + normal * ${ CELL_NORMAL_OFFSET } ) );
 
 				// surfaces facing different ways get their own cells, by which of 27 ways the normal rounds to
 				let facing = dot( vec3i( round( normal ) ), vec3i( 1, 3, 9 ) );
 
 				// where to start looking, and what identifies the cell there
-				let hash = ${ hashCellFn }( vec4i( coord, level * 27 + facing ) );
+				let hash = ${ hashCellFn }( vec4i( coord, bitcast<i32>( size ) + facing ) );
 				let key = max( hash.y, 1u );
 				let capacity = arrayLength( &${ cells } );
 				for ( var i = 0u; i < ${ MAX_PROBES }u; i ++ ) {
@@ -218,38 +213,25 @@ export class SpatialLightCache extends LightCache {
 		this.fns.getLight = wgslTagFn/* wgsl */`
 			fn getLight( position: vec3f, hit: ${ hitRecordStruct }, rayDistance: f32, scatterPdf: f32 ) -> vec4f {
 
-				// the camera would see the cells as blocks
-				if ( hit.bounce == 0u ) {
-
-					return vec4f( 0.0 );
-
-				}
-
 				// About how far apart neighboring rays land. They spread out with distance, and a high pdf means they left close
 				// together
 				let raySpread = rayDistance / sqrt( scatterPdf );
+				let cellSize = ${ getCellSizeFn }( position );
 
-				// trace on where rays land closer together than the cells, as in corners and reflections
-				let level = ${ getCellLevelFn }( position );
-				let cellSize = exp2( f32( level ) );
-				if ( raySpread < cellSize ) {
-
-					return vec4f( 0.0 );
-
-				}
-
-				// some paths trace on to keep the cells up to date
-				if ( ${ rand1 }( ${ RNG_INDEX_LIGHT_CACHE } ) < ${ this.refreshChanceNode } ) {
+				// The cells would show as blocks to the camera, and where rays land closer together than the cells, as in corners
+				// and reflections. Some other paths trace on too, to keep the cells up to date
+				let showsCells = hit.bounce == 0u || raySpread < cellSize;
+				if ( showsCells || ${ rand1 }( ${ RNG_INDEX_LIGHT_CACHE } ) < ${ this.refreshChanceNode } ) {
 
 					return vec4f( 0.0 );
 
 				}
 
 				// the next larger and smaller cells stand in until the surface's own has enough samples, as when the camera moves
-				let levelOffsets = vec3i( 0, 1, - 1 );
+				let sizes = cellSize * vec3f( 1.0, 2.0, 0.5 );
 				for ( var i = 0u; i < 3u; i ++ ) {
 
-					let cell = ${ findCellFn }( position, hit.normal, level + levelOffsets[ i ], false );
+					let cell = ${ findCellFn }( position, hit.normal, sizes[ i ], false );
 					if ( cell != 0u && ${ cells }[ cell - 1u ].history >= ${ this.minSamplesNode } ) {
 
 						return vec4f( ${ cells }[ cell - 1u ].light, 1.0 );
@@ -266,7 +248,7 @@ export class SpatialLightCache extends LightCache {
 		this.fns.getCell = wgslTagFn/* wgsl */`
 			fn getCell( position: vec3f, hit: ${ hitRecordStruct } ) -> u32 {
 
-				return ${ findCellFn }( position, hit.normal, ${ getCellLevelFn }( position ), true );
+				return ${ findCellFn }( position, hit.normal, ${ getCellSizeFn }( position ), true );
 
 			}
 		`;
