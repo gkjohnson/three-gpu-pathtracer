@@ -103,21 +103,6 @@ export const rayDataStruct = new DependentStructTypeNode( {
 const rayDataLength = new StructTypeNode( rayDataMembers ).getLength();
 rayDataStruct.getLength = () => hitRecordStruct.getLength() + rayDataLength + mediumStruct.getLength();
 
-// A surface a path stores its light at in the light cache, with "MAX_CACHE_SURFACES" per path slot. Its light is what's
-// added to the path's color past "startColor", times "scale"
-export const lightCacheRecordStruct = new StructTypeNode( {
-
-	// holds the path's throughput until MaterialKernel evaluates the surface
-	scale: 'vec3f',
-	cell: 'uint',
-
-	startColor: 'vec3f',
-
-	// the number of surfaces recorded, only set on the path's first record
-	surfaceCount: 'uint',
-
-}, 'LightCacheRecord' );
-
 // A ray queued for BVH traversal by the trace kernels. A "maxDist" of zero traces unbounded.
 export const traceQueuedRayStruct = new StructTypeNode( {
 

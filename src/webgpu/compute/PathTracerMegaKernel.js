@@ -12,7 +12,10 @@ import {
 } from '../nodes/medium.wgsl.js';
 import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
-import { lightRecordStruct, hitRecordStruct, scatterRecordStruct, SCATTER_TRANSMISSION, MAX_CACHE_SURFACES, MIN_CACHE_WEIGHT } from '../nodes/structs.wgsl.js';
+import {
+	lightRecordStruct, hitRecordStruct, scatterRecordStruct, lightCacheRecordStruct,
+	SCATTER_TRANSMISSION, MAX_CACHE_SURFACES, MIN_CACHE_WEIGHT,
+} from '../nodes/structs.wgsl.js';
 import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
 import { ifFeature, ifLightCache } from '../nodes/features.js';
 import { LIGHT_FAR_DISTANCE, getShadowRayFn } from '../nodes/lights.wgsl.js';
@@ -243,12 +246,10 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				var auxAlbedo = vec3f( 0.0 );
 				var auxNormal = vec3f( 0.0 );
 
-				// the surfaces the path stores its light at in the light cache, as in "LightCacheRecord"
+				// the surfaces to store light at in the light cache once the path finishes
 				${ ifLightCache/* wgsl */`
-					var cacheCells: array<u32, ${ MAX_CACHE_SURFACES }>;
-					var cacheScales: array<vec3f, ${ MAX_CACHE_SURFACES }>;
-					var cacheStartColors: array<vec3f, ${ MAX_CACHE_SURFACES }>;
-					var cacheSurfaceCount = 0u;
+					var cacheRecords: array<${ lightCacheRecordStruct }, ${ MAX_CACHE_SURFACES }>;
+					var cacheRecordCount = 0u;
 				` }
 
 				for ( var bounce = 0u; bounce < ${ maxBounces }; bounce ++ ) {
@@ -576,14 +577,17 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							let reflectance = ${ getReflectanceFn }( surface, view );
 							if ( any( reflectance > vec3f( 0.0 ) ) ) {
 
-								var cachedLight = vec4f( 0.0 );
-								if ( bounce > 0u ) {
-
-									cachedLight = ${ getCachedLightFn }( position, hit, ( rayStart + hit.dist ) / sqrt( scatterPdf ) );
-
-								}
-
+								let rayDistance = rayStart + hit.dist;
+								let cachedLight = ${ getCachedLightFn }( position, hit, rayDistance, scatterPdf );
 								if ( cachedLight.a > 0.0 ) {
+
+									// the denoiser's albedo and normal, if no surface before this one filled them
+									if ( ! auxFound ) {
+
+										auxAlbedo = saturate( throughputColor * surface.color );
+										auxNormal = surface.normal;
+
+									}
 
 									let light = emission + reflectance * cachedLight.rgb / PI;
 									resultColor += vec4f( ${ clampPathContributionFunc }( throughputColor * light, bounce ), 0.0 );
@@ -591,16 +595,19 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 								}
 
+								// the light isn't known until the path finishes, so remember the surface until then
 								let weight = throughputColor * reflectance;
-								if ( cacheSurfaceCount < ${ MAX_CACHE_SURFACES }u && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) ) ) {
+								if ( cacheRecordCount < ${ MAX_CACHE_SURFACES }u && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) ) ) {
 
 									let cell = ${ getCacheCellFn }( position, hit );
 									if ( cell != 0u ) {
 
-										cacheCells[ cacheSurfaceCount ] = cell;
-										cacheScales[ cacheSurfaceCount ] = PI / weight;
-										cacheStartColors[ cacheSurfaceCount ] = resultColor.rgb + lightHitColor + ${ clampPathContributionFunc }( throughputColor * emission, bounce );
-										cacheSurfaceCount ++;
+										// the surface's own emission isn't part of the light it reflects
+										let emittedColor = ${ clampPathContributionFunc }( throughputColor * emission, bounce );
+										cacheRecords[ cacheRecordCount ].cell = cell;
+										cacheRecords[ cacheRecordCount ].weight = weight;
+										cacheRecords[ cacheRecordCount ].colorBefore = resultColor.rgb + lightHitColor + emittedColor;
+										cacheRecordCount ++;
 
 									}
 
@@ -756,10 +763,13 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 				}
 
+				// store the light the path found at each surface
 				${ ifLightCache/* wgsl */`
-					for ( var i = 0u; i < cacheSurfaceCount; i ++ ) {
+					for ( var i = 0u; i < cacheRecordCount; i ++ ) {
 
-						${ addCachedLightFn }( cacheCells[ i ], ( resultColor.rgb - cacheStartColors[ i ] ) * cacheScales[ i ] );
+						let record = cacheRecords[ i ];
+						let light = PI * ( resultColor.rgb - record.colorBefore ) / record.weight;
+						${ addCachedLightFn }( record.cell, light );
 
 					}
 				` }

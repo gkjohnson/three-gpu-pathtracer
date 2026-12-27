@@ -272,7 +272,7 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	updateEnvironment(): void;
 	updateLights(): void;
 
-	reset(): void;
+	reset( sceneChanged?: boolean ): void;
 	renderSample(): void;
 	renderTo( target?: RenderTarget | null, options?: { output?: 'beauty' | 'accumulated', resize?: boolean } ): void;
 	renderDebugBounds( options?: DebugBoundsOptions ): void;

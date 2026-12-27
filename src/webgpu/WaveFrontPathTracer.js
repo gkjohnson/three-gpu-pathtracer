@@ -17,12 +17,12 @@ import { CopyBufferKernel } from './compute/CopyBufferKernel.js';
 import { BeginPassKernel } from './compute/wavefront/BeginPassKernel.js';
 import { ListSlotsKernel } from './compute/wavefront/ListSlotsKernel.js';
 import {
-	rayDataStruct, traceQueuedRayStruct, intersectionResultStruct, shadowTraceResultStruct, lightCacheRecordStruct,
+	rayDataStruct, traceQueuedRayStruct, intersectionResultStruct, shadowTraceResultStruct,
 	RAY_QUEUE_HEADER, MEDIUM_QUEUE_HEADER, PIXEL_QUEUE_HEADER, SLOT_LISTS_HEADER, SHADE_LIST_LENGTH, SLOT_LIST_COUNT,
 } from './compute/wavefront/structs.js';
 import { PathTracerBackend } from './PathTracerBackend.js';
 import { GPUStorageBufferAttribute } from './GPUStorageBufferAttribute.js';
-import { MAX_CACHE_SURFACES } from './nodes/structs.wgsl.js';
+import { lightCacheRecordStruct, MAX_CACHE_SURFACES } from './nodes/structs.wgsl.js';
 
 // set the buffers to the max possible size supported by default (128MB)
 // TODO: this can be increased based on platform.
@@ -140,14 +140,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			this.rebuildPixelQueueKernel,
 		];
 		this.kernels.forEach( kernel => kernel.context = context );
-
-	}
-
-	// the light cache's kernel can't compile without one
-	getUsedKernels() {
-
-		const { kernels, context, lightCacheKernel } = this;
-		return context.lightCache ? kernels : kernels.filter( kernel => kernel !== lightCacheKernel );
 
 	}
 
@@ -418,6 +410,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		materialKernel.globalSeed = this.globalSeed;
 		cameraRayKernel.globalSeed = this.globalSeed;
 		subsurfaceKernel.globalSeed = this.globalSeed;
+		lightCacheKernel.globalSeed = this.globalSeed;
 
 		// only sort with material graphs, with a key per graph plus one for none. Changing the graphs replaces this task
 		const { shadingModel, lightCache } = this.context;
@@ -545,7 +538,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				if ( lightCache ) {
 
 					this._updateLightCacheRecords();
-					lightCacheKernel.globalSeed = this.globalSeed;
 					lightCacheKernel.slotLists = this.slotLists;
 					lightCacheKernel.rayDataStorage = this.rayDataStorage;
 					lightCacheKernel.records = this.lightCacheRecords;

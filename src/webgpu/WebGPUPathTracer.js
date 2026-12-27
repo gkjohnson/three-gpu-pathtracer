@@ -1568,8 +1568,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._updateCameraUniforms();
 		this._updateCameraInVolume();
-
-		this._restart();
+		this.reset( false );
 
 	}
 
@@ -1719,17 +1718,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	/**
 	 * Discards the accumulated image and starts over. The `update*` functions call this for you.
 	 * @note The last image and its sample counts stay until {@link WebGPUPathTracer#renderSample} can trace again.
+	 *
+	 * @param {boolean} [sceneChanged=true] - Pass false when only the camera moved, so the light cache keeps its light.
 	 */
-	reset() {
+	reset( sceneChanged = true ) {
 
-		this._sceneChanged = true;
-		this._restart();
-
-	}
-
-	// starts the image over without marking the scene as changed, for camera moves
-	_restart() {
-
+		// a camera move doesn't undo an earlier scene change
+		this._sceneChanged = this._sceneChanged || sceneChanged;
 		this._resetPending = true;
 		this._resetTime = - 1;
 

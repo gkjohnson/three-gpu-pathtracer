@@ -95,18 +95,11 @@ export class PathTracerBackend {
 
 	}
 
-	// the kernels the current context dispatches
-	getUsedKernels() {
-
-		return this.kernels;
-
-	}
-
 	// Compiles the kernels asynchronously, with "compiling" set until they're ready, so the first dispatch
 	// doesn't block on a synchronous compile. Called every frame before rendering.
 	compileKernels() {
 
-		const { renderer, _compileState } = this;
+		const { renderer, kernels, _compileState } = this;
 
 		// three.js <= r185 has no async compute compile
 		if ( ! renderer.compileComputeAsync || this._renderTask ) {
@@ -117,7 +110,7 @@ export class PathTracerBackend {
 
 		// TODO: three.js resolves a second "compileComputeAsync" call for a pipeline still compiling
 		// immediately. If it returned the pending compile instead, this state tracking could be removed.
-		const computeNodes = this.getUsedKernels().map( kernel => kernel.kernel );
+		const computeNodes = kernels.map( kernel => kernel.kernel );
 		const requested = computeNodes.filter( computeNode => ! _compileState.has( computeNode ) );
 		if ( this.compiling && requested.length > 0 ) {
 

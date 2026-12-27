@@ -314,6 +314,14 @@ export class MaterialKernel extends ComputeKernel {
 								let cachedLight = vec4f( input.lightEvalColor, input.lightEvalPdf );
 								if ( cachedLight.a > 0.0 ) {
 
+									// the denoiser's albedo and normal, if no surface before this one filled them
+									if ( unpack4x8unorm( input.auxAlbedo ).a == 0.0 ) {
+
+										rayDataStorage[ index ].auxAlbedo = pack4x8unorm( vec4f( saturate( throughputColor * surface.color ), 1.0 ) );
+										rayDataStorage[ index ].auxNormal = pack4x8snorm( vec4f( surface.normal, 0.0 ) );
+
+									}
+
 									// a zeroed pdf terminates the path
 									rayDataStorage[ index ].emission = emission + reflectance * cachedLight.rgb / PI;
 									rayDataStorage[ index ].scatterPdf = 0.0;
