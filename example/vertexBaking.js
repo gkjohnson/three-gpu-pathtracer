@@ -2,6 +2,7 @@ import {
 	Group,
 	Mesh,
 	MeshBasicNodeMaterial,
+	MeshPhysicalNodeMaterial,
 	MeshStandardMaterial,
 	NeutralToneMapping,
 	PerspectiveCamera,
@@ -12,7 +13,7 @@ import {
 	TorusKnotGeometry,
 	WebGPURenderer,
 } from 'three/webgpu';
-import { attribute, storage, vertexIndex } from 'three/tsl';
+import { attribute, materialColor, storage, texture, vertexIndex } from 'three/tsl';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RectAreaLightTexturesLib } from 'three/examples/jsm/lights/RectAreaLightTexturesLib.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -20,7 +21,6 @@ import { GUI } from 'three/examples/jsm/libs/lil-gui.module.min.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFMaterialsScatterExtension } from './src/GLTFMaterialExtensions.js';
 import { LoaderElement } from './src/LoaderElement.js';
-import { createBakedMaterial } from './src/materials/createBakedMaterial.js';
 import { VertexLightBaker } from 'three-gpu-pathtracer/webgpu';
 
 const POINSETTIA_URL = 'https://raw.githubusercontent.com/gkjohnson/3d-demo-data/main/models/generated/poinsettia/scene.glb';
@@ -41,7 +41,7 @@ const params = {
 	view: 'baked',
 };
 
-let renderer, baker, camera, scene, viewModel;
+let renderer, baker, camera, scene, viewModel, ceilingLight;
 
 init();
 
@@ -71,17 +71,17 @@ async function init() {
 	await baker.setScene( new Scene().add( model ), model );
 
 	viewModel = createViewModel( model );
-	updateView();
 
-	// lights the original view in place of the glowing ceiling, and doesn't affect the others
+	// lights the original view in place of the glowing ceiling
 	RectAreaLightTexturesLib.init();
 	RectAreaLightNode.setLTC( RectAreaLightTexturesLib );
-	const ceilingLight = new RectAreaLight( 0xffffff, CEILING_INTENSITY, BOX_SIZE, BOX_SIZE );
+	ceilingLight = new RectAreaLight( 0xffffff, CEILING_INTENSITY, BOX_SIZE, BOX_SIZE );
 	ceilingLight.position.y = BOX_SIZE / 2;
 	ceilingLight.rotation.x = - Math.PI / 2;
 
 	scene = new Scene();
 	scene.add( viewModel, ceilingLight );
+	updateView();
 
 	// the box's open side fits in the view with some room around it
 	camera = new PerspectiveCamera( 50, 1, 0.1, 100 );
@@ -166,13 +166,18 @@ function createViewModel( model ) {
 
 		if ( c.isMesh ) {
 
-			const isLeaf = c.material.scatterStrength > 0;
-			const otherLight = isLeaf ? getOtherSideLight( c.geometry ) : null;
-			const baked = createBakedMaterial( c.material, bakedLight, otherLight );
-
 			// three.js would draw the leaves, which scatter light through them, as clear glass
 			const original = c.material.clone();
 			original.transmission = 0;
+
+			const baked = new MeshPhysicalNodeMaterial().copy( original );
+			baked.lightMapNode = bakedLight;
+			if ( c.material.scatterStrength > 0 ) {
+
+				addLightThroughLeaves( baked, c );
+
+			}
+
 			c.userData.materials = { baked, original, light };
 
 		}
@@ -183,12 +188,17 @@ function createViewModel( model ) {
 
 }
 
-// The light baked on the other side of a leaf. The second half of the geometry's vertices are the backs of the first half
-function getOtherSideLight( { attributes: { bakedLight } } ) {
+// Adds the light baked on the other side of the leaves, which scatters through them. The second half of the geometry's
+// vertices are the backs of the first half
+function addLightThroughLeaves( material, { geometry, material: { transmission, multiscatterColorMap } } ) {
 
+	const { bakedLight } = geometry.attributes;
 	const { count } = bakedLight;
 	const otherSide = vertexIndex.add( count / 2 ).mod( count );
-	return storage( bakedLight, 'vec4', count ).toReadOnly().element( otherSide ).rgb.toVarying();
+	const otherLight = storage( bakedLight, 'vec4', count ).toReadOnly().element( otherSide ).rgb.toVarying();
+
+	material.colorNode = materialColor.mul( 1 - transmission );
+	material.emissiveNode = otherLight.mul( texture( multiscatterColorMap ).rgb ).mul( transmission / Math.PI );
 
 }
 
@@ -203,6 +213,9 @@ function updateView() {
 		}
 
 	} );
+
+	// the baked light already has the ceiling's
+	ceilingLight.visible = params.view === 'original';
 
 }
 
