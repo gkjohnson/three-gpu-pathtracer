@@ -14,7 +14,7 @@ import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-b
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
 import {
 	lightRecordStruct, hitRecordStruct, scatterRecordStruct, lightCacheRecordStruct,
-	SCATTER_TRANSMISSION, MAX_CACHE_SURFACES, MIN_CACHE_WEIGHT, MIN_CACHE_DIFFUSE,
+	SCATTER_TRANSMISSION, MAX_CACHE_SURFACES, MIN_CACHE_WEIGHT,
 } from '../nodes/structs.wgsl.js';
 import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
 import { ifFeature, ifLightCache } from '../nodes/features.js';
@@ -596,8 +596,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 						// end the path with the light cached at the surface, or store the light it finds from here on
 						${ ifLightCache/* wgsl */`
-							let reflectanceRecord = ${ getReflectanceFn }( surface, view );
-							let reflectance = reflectanceRecord.rgb;
+							let reflectance = ${ getReflectanceFn }( surface, view );
 							if ( any( reflectance > vec3f( 0.0 ) ) ) {
 
 								let cachedLight = ${ getCachedLightFn }( position, hit, raySpread );
@@ -617,11 +616,9 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 								}
 
-								// The light isn't known until the path finishes, so remember the surface until then. Reflections look
-								// different from each direction, so shiny surfaces don't store their light
+								// the light isn't known until the path finishes, so remember the surface until then
 								let weight = throughputColor * reflectance;
-								let isStored = reflectanceRecord.a >= ${ MIN_CACHE_DIFFUSE } && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) );
-								if ( isStored && cacheRecordCount < ${ MAX_CACHE_SURFACES }u ) {
+								if ( cacheRecordCount < ${ MAX_CACHE_SURFACES }u && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) ) ) {
 
 									let cell = ${ getCacheCellFn }( position, hit );
 									if ( cell != - 1 ) {

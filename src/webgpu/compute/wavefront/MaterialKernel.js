@@ -13,7 +13,7 @@ import {
 } from '../../nodes/medium.wgsl.js';
 import { sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../../nodes/sampling.wgsl.js';
 import { dispersionColorWeightFunc } from '../../nodes/material.wgsl.js';
-import { scatterRecordStruct, SCATTER_TRANSMISSION, MIN_CACHE_DIFFUSE } from '../../nodes/structs.wgsl.js';
+import { scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
 import { countBounceFn } from '../../nodes/bounceCounts.wgsl.js';
 import { isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
@@ -307,8 +307,7 @@ export class MaterialKernel extends ComputeKernel {
 
 						// end the path with the light cached at the surface, or let LightCacheKernel store the light it finds from here on
 						${ ifLightCache/* wgsl */`
-							let reflectanceRecord = ${ getReflectanceFn }( surface, view );
-							let reflectance = reflectanceRecord.rgb;
+							let reflectance = ${ getReflectanceFn }( surface, view );
 							if ( any( reflectance > vec3f( 0.0 ) ) ) {
 
 								// LightCacheKernel passes the cached light in these fields, with an alpha of 0 for none
@@ -333,12 +332,7 @@ export class MaterialKernel extends ComputeKernel {
 
 								}
 
-								// reflections look different from each direction, so shiny surfaces don't store their light
-								if ( reflectanceRecord.a >= ${ MIN_CACHE_DIFFUSE } ) {
-
-									rayDataStorage[ index ].cacheReflectance = pack4x8unorm( vec4f( sqrt( reflectance ), 1.0 ) );
-
-								}
+								rayDataStorage[ index ].cacheReflectance = pack4x8unorm( vec4f( sqrt( reflectance ), 1.0 ) );
 
 							}
 						` }

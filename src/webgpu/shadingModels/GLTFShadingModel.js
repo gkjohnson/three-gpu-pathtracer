@@ -832,12 +832,12 @@ export class GLTFShadingModel extends ShadingModel {
 
 		fns.getReflectance = wgslTagFn/* wgsl */`
 
-			fn getReflectance( surf: ${ surfaceRecordStruct }, view: vec3f ) -> vec4f {
+			fn getReflectance( surf: ${ surfaceRecordStruct }, view: vec3f ) -> vec3f {
 
 				// the cached light only covers one side of the surface
 				if ( surf.transmission > 0.0 ) {
 
-					return vec4f( 0.0 );
+					return vec3f( 0.0 );
 
 				}
 
@@ -855,9 +855,11 @@ export class GLTFShadingModel extends ShadingModel {
 				let metallicBoost = 1.0 + surf.color * ( 1.0 - energySS ) / energySS;
 				let metallic = ${ getTintedEnergyFn }( surf, surf.color, NdotV, surf.roughness, energySS ) * metallicBoost;
 				let reflectance = mix( dielectric, metallic, surf.metalness );
+
+				// the cached light is the same from every direction, which only suits surfaces that are mostly diffuse
 				let diffuse = ( 1.0 - surf.metalness ) * ( 1.0 - specular ) * surf.color;
-				let diffuseShare = dot( diffuse, vec3f( 1.0 ) ) / dot( reflectance, vec3f( 1.0 ) );
-				return vec4f( reflectance, diffuseShare );
+				let isDiffuse = dot( diffuse, vec3f( 1.0 ) ) >= 0.5 * dot( reflectance, vec3f( 1.0 ) );
+				return select( vec3f( 0.0 ), reflectance, isDiffuse );
 
 			}
 

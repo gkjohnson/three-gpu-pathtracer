@@ -139,9 +139,8 @@ export class ShadingModel {
 	 * - "fns.isAuxSurface": ( surface, scatter ) -> bool, whether the denoiser's guides show the surface rather than
 	 *   what it reflects or transmits. Defaults to true.
 	 * - "fns.isMatte": ( surface ) -> bool, whether the surface renders transparent to the camera. Defaults to false.
-	 * - "fns.getReflectance": ( surface, view ) -> vec4f, the share of the light arriving from all around that the surface
-	 *   reflects toward "view", for light caches, and how much of that is diffuse. Zero for surfaces that can't use a cache,
-	 *   such as glass.
+	 * - "fns.getReflectance": ( surface, view ) -> vec3f, the share of the light arriving from all around that the surface
+	 *   reflects toward "view", for light caches. Zero for surfaces that can't use one, such as glass and metal.
 	 */
 	updateFunctions() {
 
@@ -290,9 +289,9 @@ export class ShadingModel {
 
 		fns.getReflectance = wgslTagFn/* wgsl */`
 
-			fn getReflectance( surf: ${ structs.surfaceRecord }, view: vec3f ) -> vec4f {
+			fn getReflectance( surf: ${ structs.surfaceRecord }, view: vec3f ) -> vec3f {
 
-				return vec4f( surf.color, 1.0 );
+				return surf.color;
 
 			}
 
