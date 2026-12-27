@@ -542,7 +542,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 					lightCacheKernel.rayDataStorage = this.rayDataStorage;
 					lightCacheKernel.records = this.lightCacheRecords;
 					this.dispatch( lightCacheKernel, beginPassKernel.outputDispatch );
-					lightCache.update( this );
+					lightCache.update( this.renderer );
 
 				}
 

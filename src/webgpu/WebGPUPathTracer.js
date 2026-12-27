@@ -1735,7 +1735,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._resetPending = false;
 		this._pathTracer.reset();
-		this._context.lightCache?.reset( this._pathTracer, this._sceneChanged );
+		this._context.lightCache?.reset( this._renderer, this._sceneChanged );
 		this._sceneChanged = false;
 		this._denoiser?.reset();
 		this._renderTime = 0;

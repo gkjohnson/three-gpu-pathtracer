@@ -167,8 +167,8 @@ export class OIDNDenoiser extends EventDispatcher<OIDNDenoiserEventMap> {
 
 export class LightCache {
 
-	reset( backend: object, sceneChanged: boolean ): void;
-	update( backend: object ): void;
+	reset( renderer: WebGPURenderer, sceneChanged: boolean ): void;
+	update( renderer: WebGPURenderer ): void;
 	dispose(): void;
 
 }
