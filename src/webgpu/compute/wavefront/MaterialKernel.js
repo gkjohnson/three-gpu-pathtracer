@@ -47,6 +47,7 @@ export class MaterialKernel extends ComputeKernel {
 		const isAuxSurfaceFn = contextProxyFn( 'shadingModel.fns.isAuxSurface' );
 		const isMatteFn = contextProxyFn( 'shadingModel.fns.isMatte' );
 		const getReflectanceFn = contextProxyFn( 'shadingModel.fns.getReflectance' );
+		const canCacheFn = contextProxyFn( 'lightCache.fns.canCache' );
 		const objectsStorage = contextProxy( 'bvhData.storage.objects' );
 
 		const filterGlossy = contextProxy( 'filterGlossy' );
@@ -308,7 +309,7 @@ export class MaterialKernel extends ComputeKernel {
 						// end the path with the light cached at the surface, or let LightCacheKernel store the light it finds from here on
 						${ ifLightCache/* wgsl */`
 							let reflectance = ${ getReflectanceFn }( surface, view );
-							if ( any( reflectance > vec3f( 0.0 ) ) ) {
+							if ( any( reflectance.rgb > vec3f( 0.0 ) ) && ${ canCacheFn }( reflectance.a ) ) {
 
 								// LightCacheKernel passes the cached light in these fields, with an alpha of 0 for none
 								let cachedLight = vec4f( input.lightEvalColor, input.lightEvalPdf );
@@ -323,7 +324,7 @@ export class MaterialKernel extends ComputeKernel {
 									}
 
 									// a zeroed pdf terminates the path
-									rayDataStorage[ index ].emission = emission + reflectance * cachedLight.rgb / PI;
+									rayDataStorage[ index ].emission = emission + reflectance.rgb * cachedLight.rgb / PI;
 									rayDataStorage[ index ].scatterPdf = 0.0;
 									rayDataStorage[ index ].hit.bounce = input.hit.bounce + 1u;
 									rayDataStorage[ index ].lightPdf = 0.0;
@@ -332,7 +333,7 @@ export class MaterialKernel extends ComputeKernel {
 
 								}
 
-								rayDataStorage[ index ].cacheReflectance = pack4x8unorm( vec4f( sqrt( reflectance ), 1.0 ) );
+								rayDataStorage[ index ].cacheReflectance = pack4x8unorm( vec4f( sqrt( reflectance.rgb ), 1.0 ) );
 
 							}
 						` }

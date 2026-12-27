@@ -18,13 +18,13 @@ const MIN_CLOSENESS_RAYS = 16;
 // the free slots needed to add a smaller cell, which leaves room for cells in new places
 const MIN_FREE_SLOTS = 6;
 
-// how far a cell is looked up off its surface, in cells, so flat surfaces don't flicker between two layers of cells
-const CELL_NORMAL_OFFSET = 0.25;
+// how much of the light a surface reflects has to be diffuse for it to use the cache
+const MIN_DIFFUSE_SHARE = 0.5;
 
 // the slots a cell can be in
 const MAX_PROBES = 8;
 
-// the updates a cell goes without new samples before it's freed
+// the updates a cell goes unused before it's freed
 const MAX_CELL_AGE = 1024;
 
 // the samples added to a cell between updates are summed as integers, with their light limited so the sums fit in 32 bits
@@ -44,12 +44,9 @@ const cellStruct = /* @__PURE__ */ new StructTypeNode( {
 	// identifies the cell's place in the world, or 0 if it's empty
 	key: { type: 'uint', atomic: true },
 
-	// the updates since the last sample, and since the cell was added
+	// the updates since the cell was last in use, and since it was added
 	age: 'uint',
 	updates: 'uint',
-
-	// the larger cell around this one, or - 1
-	parent: 'int',
 
 	// the samples added since the last update
 	samples: { type: 'uint', atomic: true },
@@ -133,7 +130,6 @@ class UpdateLightCellsKernel extends ComputeKernel {
 					cell.history = 0.0;
 					cell.age = 0u;
 					cell.updates = 0u;
-					cell.parent = - 1;
 					cell.closeness = 0.0;
 					cell.closenessHistory = 0.0;
 					return;
@@ -154,24 +150,6 @@ class UpdateLightCellsKernel extends ComputeKernel {
 					let closeness = f32( closenessSum & 0xffffu ) / ( 255.0 * rays );
 					cell.closenessHistory = cell.closenessHistory * historyDecay + rays;
 					cell.closeness = mix( cell.closeness, closeness, rays / cell.closenessHistory );
-
-				}
-
-				// the samples also go into the larger cell around it, which stands in for smaller ones that are still filling up
-				if ( samples > 0u && cell.parent != - 1 ) {
-
-					let parent = &${ params.cells }[ cell.parent ];
-					let maxSamples = ${ MAX_ADDED_SAMPLES / 2 }u;
-					if ( atomicLoad( &parent.key ) != 0u && atomicLoad( &parent.samples ) < maxSamples ) {
-
-						let addedSamples = min( samples, maxSamples );
-						let addedSum = vec3u( vec3f( sum ) * f32( addedSamples ) / f32( samples ) );
-						atomicAdd( &parent.samples, addedSamples );
-						atomicAdd( &parent.red, addedSum.r );
-						atomicAdd( &parent.green, addedSum.g );
-						atomicAdd( &parent.blue, addedSum.b );
-
-					}
 
 				}
 
@@ -257,7 +235,7 @@ export class SpatialLightCache extends LightCache {
 		const findCellFn = wgslTagFn/* wgsl */`
 			fn findLightCell( position: vec3f, normal: vec3f, size: f32, minFreeSlots: u32 ) -> i32 {
 
-				let coord = vec3i( floor( position / size + normal * ${ CELL_NORMAL_OFFSET } ) );
+				let coord = vec3i( floor( position / size ) );
 
 				// surfaces facing different ways get their own cells, by which of 27 ways the normal rounds to
 				let facing = dot( vec3i( round( normal ) ), vec3i( 1, 3, 9 ) );
@@ -303,9 +281,18 @@ export class SpatialLightCache extends LightCache {
 			}
 		`;
 
+		// a cell's light is the same from every direction, which only suits surfaces that are mostly diffuse
+		this.fns.canCache = wgslTagFn/* wgsl */`
+			fn canCache( diffuseShare: f32 ) -> bool {
+
+				return diffuseShare >= ${ MIN_DIFFUSE_SHARE };
+
+			}
+		`;
+
 		// Uses the smallest cell that's ready
 		this.fns.getLight = wgslTagFn/* wgsl */`
-			fn getLight( position: vec3f, hit: ${ hitRecordStruct }, raySpread: f32 ) -> vec4f {
+			fn getLight( position: vec3f, hit: ${ hitRecordStruct }, rayDistance: f32, scatterPdf: f32 ) -> vec4f {
 
 				// Some paths trace on to keep the cells up to date
 				if ( hit.bounce == 0u || ${ rand1 }( ${ RNG_INDEX_LIGHT_CACHE } ) < ${ refreshChanceNode } ) {
@@ -313,6 +300,9 @@ export class SpatialLightCache extends LightCache {
 					return vec4f( 0.0 );
 
 				}
+
+				// about how far apart neighboring rays land. A high pdf means they left close together
+				let raySpread = rayDistance / sqrt( scatterPdf );
 
 				var light = vec4f( 0.0 );
 				var size = ${ getStartSizeFn }();
@@ -364,7 +354,6 @@ export class SpatialLightCache extends LightCache {
 					}
 
 					${ cells }[ cell ].size = size;
-					${ cells }[ cell ].parent = result;
 					result = cell;
 					if ( ! ${ isSplitFn }( cell ) ) {
 
@@ -372,6 +361,8 @@ export class SpatialLightCache extends LightCache {
 
 					}
 
+					// smaller cells are only found through this one, so it's still in use without new samples
+					${ cells }[ cell ].age = 0u;
 					size *= 0.5;
 
 				}

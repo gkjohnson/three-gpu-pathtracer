@@ -105,24 +105,15 @@ export class LightCacheKernel extends ComputeKernel {
 
 						// a new surface hit. The struct is read from the buffer, not the pointer alias, which Safari fails to compile
 						let hit = ${ params.rayDataStorage }[ index ].hit;
-						let position = rayDataStorage[ index ].origin + rayDataStorage[ index ].direction * ( rayDataStorage[ index ].rayStart + hit.dist );
-
-						// paths spread out with distance, and a high pdf means the rays left close together
-						var raySpread = 0.0;
-						if ( bounce > 0u ) {
-
-							raySpread = rayDataStorage[ index ].raySpread + hit.dist / sqrt( rayDataStorage[ index ].misPdf );
-
-						}
-
-						rayDataStorage[ index ].raySpread = raySpread;
+						let rayDistance = rayDataStorage[ index ].rayStart + hit.dist;
+						let position = rayDataStorage[ index ].origin + rayDataStorage[ index ].direction * rayDistance;
 
 						let pixelIndex = rayDataStorage[ index ].pixelIndex;
 						let indexUV = vec2u( pixelIndex >> 16, pixelIndex & 0xFFFF );
 						let rngIndex = bounce + rayDataStorage[ index ].alphaDepth + rayDataStorage[ index ].subsurfaceBounces;
 						${ rngInit }( globalSeed, indexUV, rayDataStorage[ index ].sampleIndex, rngIndex );
 
-						let light = ${ getLightFn }( position, hit, raySpread );
+						let light = ${ getLightFn }( position, hit, rayDistance, rayDataStorage[ index ].misPdf );
 						if ( light.a == 0.0 && surfaceCount < ${ MAX_CACHE_SURFACES }u ) {
 
 							// the weight is the path's throughput until the surface's reflectance is known
