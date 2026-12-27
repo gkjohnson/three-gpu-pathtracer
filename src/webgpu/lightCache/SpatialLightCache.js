@@ -1,10 +1,10 @@
-import { StorageBufferAttribute } from 'three/webgpu';
+import { StorageBufferAttribute, StructTypeNode } from 'three/webgpu';
 import { globalId, storage, uniform } from 'three/tsl';
 import { contextProxy, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { LightCache } from './LightCache.js';
 import { ComputeKernel } from '../compute/ComputeKernel.js';
 import { GPUStorageBufferAttribute } from '../GPUStorageBufferAttribute.js';
-import { hitRecordStruct, lightCellStruct, LIGHT_CELL_SCALE, LIGHT_CELL_MAX_LIGHT, LIGHT_CELL_MAX_SAMPLES } from '../nodes/structs.wgsl.js';
+import { hitRecordStruct } from '../nodes/structs.wgsl.js';
 import { rand1, RNG_INDEX_LIGHT_CACHE } from '../nodes/random.wgsl.js';
 
 const MIN_CELL_SIZE = 1e-4;
@@ -23,6 +23,29 @@ const MAX_CELL_AGE = 1024;
 
 // how much older samples count for after each update. The early ones are missing bounces the cells didn't have yet
 const HISTORY_DECAY = 0.98;
+
+// the samples added to a cell between updates are summed as integers, with their light limited so the sums fit in 32 bits
+const LIGHT_SCALE = 4096;
+const MAX_LIGHT = 1023;
+const MAX_ADDED_SAMPLES = 1024;
+
+const cellStruct = /* @__PURE__ */ new StructTypeNode( {
+	light: 'vec3f',
+
+	// the number of samples averaged into "light"
+	history: 'float',
+
+	// identifies the cell's place in the world, or 0 if it's empty
+	key: { type: 'uint', atomic: true },
+
+	// the updates since the last sample
+	age: 'uint',
+
+	samples: { type: 'uint', atomic: true },
+	red: { type: 'uint', atomic: true },
+	green: { type: 'uint', atomic: true },
+	blue: { type: 'uint', atomic: true },
+}, 'LightCell' );
 
 // Returns two scrambled numbers for a cell, mixing in one value at a time with MurmurHash3's finalizer
 const hashCellFn = /* @__PURE__ */ wgslTagFn/* wgsl */`
@@ -50,7 +73,7 @@ class UpdateLightCellsKernel extends ComputeKernel {
 
 		const params = {
 			clear: uniform( 0, 'uint' ),
-			cells: storage( new StorageBufferAttribute( 1, 1 ), lightCellStruct ),
+			cells: storage( new StorageBufferAttribute( 1, 1 ), cellStruct ),
 			globalId: globalId,
 		};
 
@@ -64,7 +87,7 @@ class UpdateLightCellsKernel extends ComputeKernel {
 
 				}
 
-				let samples = min( atomicExchange( &${ params.cells }[ index ].samples, 0u ), ${ LIGHT_CELL_MAX_SAMPLES }u );
+				let samples = min( atomicExchange( &${ params.cells }[ index ].samples, 0u ), ${ MAX_ADDED_SAMPLES }u );
 				let sum = vec3u(
 					atomicExchange( &${ params.cells }[ index ].red, 0u ),
 					atomicExchange( &${ params.cells }[ index ].green, 0u ),
@@ -84,7 +107,7 @@ class UpdateLightCellsKernel extends ComputeKernel {
 				${ params.cells }[ index ].age = age;
 				if ( samples > 0u ) {
 
-					let light = vec3f( sum ) / ( ${ LIGHT_CELL_SCALE } * f32( samples ) );
+					let light = vec3f( sum ) / ( ${ LIGHT_SCALE } * f32( samples ) );
 					let history = ${ params.cells }[ index ].history * ${ HISTORY_DECAY } + f32( samples );
 					${ params.cells }[ index ].light = mix( ${ params.cells }[ index ].light, light, f32( samples ) / history );
 					${ params.cells }[ index ].history = history;
@@ -123,7 +146,7 @@ export class SpatialLightCache extends LightCache {
 			refreshChance = 0.125,
 		} = options;
 
-		this.cells = new GPUStorageBufferAttribute( capacity, lightCellStruct.getLength() );
+		this.cells = new GPUStorageBufferAttribute( capacity, cellStruct.getLength() );
 		this.cells.name = 'Light Cells';
 
 		this.updateKernel = new UpdateLightCellsKernel().setWorkgroupSize( 64, 1, 1 );
@@ -132,7 +155,7 @@ export class SpatialLightCache extends LightCache {
 		this.cellSizeNode = uniform( cellSize );
 		this.refreshChanceNode = uniform( refreshChance );
 
-		const cells = storage( this.cells, lightCellStruct ).setName( 'light_cells' );
+		const cells = storage( this.cells, cellStruct ).setName( 'light_cells' );
 		const cameraPosition = contextProxy( 'camera.position' );
 
 		// the size of the cells at a point, as a power of two so neighboring sizes line up
@@ -250,13 +273,13 @@ export class SpatialLightCache extends LightCache {
 			fn addLight( cell: u32, light: vec3f ) -> void {
 
 				// the most samples the sums below have room for
-				if ( atomicAdd( &${ cells }[ cell - 1u ].samples, 1u ) >= ${ LIGHT_CELL_MAX_SAMPLES }u ) {
+				if ( atomicAdd( &${ cells }[ cell - 1u ].samples, 1u ) >= ${ MAX_ADDED_SAMPLES }u ) {
 
 					return;
 
 				}
 
-				let value = vec3u( clamp( light, vec3f( 0.0 ), vec3f( ${ LIGHT_CELL_MAX_LIGHT } ) ) * ${ LIGHT_CELL_SCALE } + 0.5 );
+				let value = vec3u( clamp( light, vec3f( 0.0 ), vec3f( ${ MAX_LIGHT } ) ) * ${ LIGHT_SCALE } + 0.5 );
 				atomicAdd( &${ cells }[ cell - 1u ].red, value.r );
 				atomicAdd( &${ cells }[ cell - 1u ].green, value.g );
 				atomicAdd( &${ cells }[ cell - 1u ].blue, value.b );
