@@ -201,18 +201,18 @@ export class SpatialLightCache extends LightCache {
 	}
 
 	// averages the new samples into the cells
-	update( backend ) {
+	update( renderer ) {
 
-		this._dispatch( backend, 0 );
+		this._runUpdate( renderer, 0 );
 
 	}
 
 	// Cells are filled from each other, which would keep the light from before a scene change going, so it's cleared
-	reset( backend, sceneChanged ) {
+	reset( renderer, sceneChanged ) {
 
 		if ( sceneChanged ) {
 
-			this._dispatch( backend, 1 );
+			this._runUpdate( renderer, 1 );
 
 		}
 
@@ -225,11 +225,11 @@ export class SpatialLightCache extends LightCache {
 
 	}
 
-	_dispatch( backend, clear ) {
+	_runUpdate( renderer, clear ) {
 
 		const { updateKernel, cells } = this;
 		updateKernel.clear = clear;
-		backend.dispatch( updateKernel, updateKernel.getDispatchSize( cells.count, 1, 1 ) );
+		renderer.compute( updateKernel.kernel, updateKernel.getDispatchSize( cells.count, 1, 1 ) );
 
 	}
 
