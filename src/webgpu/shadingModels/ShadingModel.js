@@ -140,7 +140,7 @@ export class ShadingModel {
 	 *   what it reflects or transmits. Defaults to true.
 	 * - "fns.isMatte": ( surface ) -> bool, whether the surface renders transparent to the camera. Defaults to false.
 	 * - "fns.getReflectance": ( surface, view ) -> vec3f, the share of the light arriving from all around that the surface
-	 *   reflects toward "view", for light caches. Zero for surfaces that can't use one, such as glass.
+	 *   reflects toward "view", for light caches. Zero for surfaces that can't use one, such as glass and metal.
 	 */
 	updateFunctions() {
 

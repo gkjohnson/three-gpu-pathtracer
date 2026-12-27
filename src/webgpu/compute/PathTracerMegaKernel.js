@@ -65,6 +65,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const getReflectanceFn = contextProxyFn( 'shadingModel.fns.getReflectance' );
 		const getCachedLightFn = contextProxyFn( 'lightCache.fns.getLight' );
 		const getCacheCellFn = contextProxyFn( 'lightCache.fns.getCell' );
+		const addCacheDistanceFn = contextProxyFn( 'lightCache.fns.addDistance' );
 		const addCachedLightFn = contextProxyFn( 'lightCache.fns.addLight' );
 		const objectsStorage = contextProxy( 'bvhData.storage.objects' );
 
@@ -250,6 +251,10 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				${ ifLightCache/* wgsl */`
 					var cacheRecords: array<${ lightCacheRecordStruct }, ${ MAX_CACHE_SURFACES }>;
 					var cacheRecordCount = 0u;
+
+					// the cell of the surface the ray left, or - 1, and about how far apart neighboring paths land
+					var lastCacheCell = - 1;
+					var raySpread = 0.0;
 				` }
 
 				for ( var bounce = 0u; bounce < ${ maxBounces }; bounce ++ ) {
@@ -317,6 +322,23 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						traceOrigin = ray.origin;
 
 					}
+
+					// LightCacheKernel
+					${ ifLightCache/* wgsl */`
+						if ( lastCacheCell != - 1 ) {
+
+							${ addCacheDistanceFn }( lastCacheCell, select( - 1.0, hitResult.dist, didHitSurface ) );
+							lastCacheCell = - 1;
+
+						}
+
+						// paths spread out with distance, and a high pdf means the rays left close together
+						if ( bounce > 0u && didHitSurface ) {
+
+							raySpread += hitResult.dist / sqrt( scatterPdf );
+
+						}
+					` }
 
 					// LogicKernel
 					let surfaceDist = select( ${ LIGHT_FAR_DISTANCE }, hitResult.dist, didHitSurface );
@@ -577,8 +599,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							let reflectance = ${ getReflectanceFn }( surface, view );
 							if ( any( reflectance > vec3f( 0.0 ) ) ) {
 
-								let rayDistance = rayStart + hit.dist;
-								let cachedLight = ${ getCachedLightFn }( position, hit, rayDistance, scatterPdf );
+								let cachedLight = ${ getCachedLightFn }( position, hit, raySpread );
 								if ( cachedLight.a > 0.0 ) {
 
 									// the denoiser's albedo and normal, if no surface before this one filled them
@@ -600,7 +621,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 								if ( cacheRecordCount < ${ MAX_CACHE_SURFACES }u && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) ) ) {
 
 									let cell = ${ getCacheCellFn }( position, hit );
-									if ( cell != 0u ) {
+									if ( cell != - 1 ) {
 
 										// the surface's own emission isn't part of the light it reflects
 										let emittedColor = ${ clampPathContributionFunc }( throughputColor * emission, bounce );
@@ -608,6 +629,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 										cacheRecords[ cacheRecordCount ].weight = weight;
 										cacheRecords[ cacheRecordCount ].colorBefore = resultColor.rgb + lightHitColor + emittedColor;
 										cacheRecordCount ++;
+										lastCacheCell = cell;
 
 									}
 

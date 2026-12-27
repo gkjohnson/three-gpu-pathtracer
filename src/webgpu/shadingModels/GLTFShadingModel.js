@@ -854,7 +854,12 @@ export class GLTFShadingModel extends ShadingModel {
 				// metals only have the specular layer
 				let metallicBoost = 1.0 + surf.color * ( 1.0 - energySS ) / energySS;
 				let metallic = ${ getTintedEnergyFn }( surf, surf.color, NdotV, surf.roughness, energySS ) * metallicBoost;
-				return mix( dielectric, metallic, surf.metalness );
+				let reflectance = mix( dielectric, metallic, surf.metalness );
+
+				// the cached light is the same from every direction, which only suits surfaces that are mostly diffuse
+				let diffuse = ( 1.0 - surf.metalness ) * ( 1.0 - specular ) * surf.color;
+				let isDiffuse = dot( diffuse, vec3f( 1.0 ) ) >= 0.5 * dot( reflectance, vec3f( 1.0 ) );
+				return select( vec3f( 0.0 ), reflectance, isDiffuse );
 
 			}
 
