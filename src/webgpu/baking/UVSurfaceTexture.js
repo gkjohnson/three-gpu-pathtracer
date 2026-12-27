@@ -26,13 +26,31 @@ const NORMAL_PROPERTIES = [ 'normalMap', 'normalMapType', 'normalScale' ];
 
 let _rendererState;
 
+// creates a target with a texture for each name. Only the positions need full precision
+function createSurfaceTarget( names ) {
+
+	const target = new RenderTarget( 1, 1, {
+		count: names.length,
+		type: HalfFloatType,
+		depthBuffer: false,
+		generateMipmaps: false,
+		minFilter: NearestFilter,
+		magFilter: NearestFilter,
+	} );
+
+	target.textures.forEach( ( texture, i ) => texture.name = names[ i ] );
+	target.textures[ 0 ].type = FloatType;
+	return target;
+
+}
+
 /**
  * Stores the position and normals of the surface at each texel of a uv atlas, by drawing the meshes at their uvs.
  *
  * - Position texture: the world position. Alpha is the radius of the texel in world space, or 0 where there's no surface.
  * - Normal texture: the face normal in rg and the shading normal in ba, octahedral encoded.
  *
- * Points inside other objects are moved out by `UVUncoverMaterial`.
+ * Points are moved onto the curve of smooth surfaces and out of other objects by `UVUncoverMaterial`.
  *
  * Instanced and batched meshes aren't supported.
  */
@@ -40,21 +58,8 @@ export class UVSurfaceTexture {
 
 	constructor() {
 
-		this.renderTarget = new RenderTarget( 1, 1, {
-			count: 2,
-			type: FloatType,
-			depthBuffer: false,
-			generateMipmaps: false,
-			minFilter: NearestFilter,
-			magFilter: NearestFilter,
-		} );
-
-		const [ positionTexture, normalTexture ] = this.renderTarget.textures;
-		positionTexture.name = 'position';
-		normalTexture.name = 'normal';
-		normalTexture.type = HalfFloatType;
-		this.positionTexture = positionTexture;
-		this.normalTexture = normalTexture;
+		this.renderTarget = createSurfaceTarget( [ 'position', 'normal' ] );
+		[ this.positionTexture, this.normalTexture ] = this.renderTarget.textures;
 
 		this._shift = uniform( new Vector2() );
 		this._material = new UVSurfaceMaterial( this._shift );
@@ -106,8 +111,9 @@ export class UVSurfaceTexture {
 
 		} );
 
-		// holds the points until they're moved out of other objects
-		const tempTarget = this.renderTarget.clone();
+		// holds the points until they're moved onto the curve and out of other objects
+		const tempTarget = createSurfaceTarget( [ 'position', 'normal', 'curveOffset' ] );
+		tempTarget.setSize( resolution.x, resolution.y );
 
 		_rendererState = RendererUtils.resetRendererState( renderer, _rendererState );
 		renderer.autoClear = false;
@@ -136,7 +142,7 @@ export class UVSurfaceTexture {
 
 		}
 
-		// move points out of other objects
+		// move the points
 		const quad = new QuadMesh( new UVUncoverMaterial( ...tempTarget.textures, context ) );
 		renderer.setRenderTarget( this.renderTarget );
 		quad.render( renderer );
