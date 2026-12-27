@@ -45,8 +45,7 @@ export class PathTracerBackend {
 		this._renderTask = null;
 		this._compileState = new WeakMap();
 
-		// the dispatches in the current update, and whether a measurement is still reading back
-		this._dispatchCount = 0;
+		// whether a measurement is still reading back
 		this._timingFrame = false;
 
 		// times the updates
@@ -204,7 +203,6 @@ export class PathTracerBackend {
 		// time this update unless the last measurement is still reading back
 		const { gpuTimer } = this;
 		const timed = this.canMeasureFrameTime() && ! this._timingFrame;
-		this._dispatchCount = 0;
 		if ( timed ) {
 
 			gpuTimer.begin();
@@ -215,8 +213,8 @@ export class PathTracerBackend {
 		const work = this._renderTask.next().value;
 		const timerResult = timed ? gpuTimer.end() : null;
 
-		// an update that dispatched nothing, such as one waiting on kernels to compile, isn't kept
-		if ( timed && this._dispatchCount > 0 ) {
+		// an update that dispatched nothing, such as once every pixel is finished, isn't kept
+		if ( timed && work > 0 ) {
 
 			this._measureFrameTime( timerResult.then( result => result ? result.delta : null ), work );
 
@@ -228,14 +226,6 @@ export class PathTracerBackend {
 	canMeasureFrameTime() {
 
 		return this.renderer.hasFeature( 'timestamp-query' );
-
-	}
-
-	// Dispatches a kernel, counting it for the update's timing
-	dispatch( kernel, dispatchSize ) {
-
-		this.renderer.compute( kernel.kernel, dispatchSize );
-		this._dispatchCount ++;
 
 	}
 
