@@ -1,11 +1,15 @@
 import { StructTypeNode } from 'three/webgpu';
 import { mediumStruct } from '../../nodes/medium.wgsl.js';
 import { hitRecordStruct } from '../../nodes/structs.wgsl.js';
-import { DependentStructTypeNode } from '../../nodes/DependentStructTypeNode.js';
+import { ContextStructTypeNode } from '../../nodes/ContextStructTypeNode.js';
+import { isFeatureUsed, isLightCacheUsed, isMediumUsed } from '../../nodes/features.js';
 
 // Persistent per-path-slot state. One slot per in-flight path, holding everything needed to resolve
-// the previous frame's trace results and stage the next bounce.
-const rayDataMembers = {
+// the previous frame's trace results and stage the next bounce. Members only some scenes need are left out of the others
+export const rayDataStruct = new ContextStructTypeNode( {
+
+	// the path's last surface hit
+	hit: hitRecordStruct.name,
 
 	throughputColor: 'vec3f',
 	sampleIndex: 'uint',
@@ -56,54 +60,46 @@ const rayDataMembers = {
 
 	// the path's hero wavelength, negative until its reconstruction weight is applied at the
 	// first dispersive interaction
-	dispersionWavelength: 'float',
+	dispersionWavelength: { type: 'float', isUsed: isFeatureUsed( 'TRANSMISSION' ) },
 
 	// the first scatter's albedo and normal, 8 bits per channel, for the denoiser's auxiliary buffers
 	auxAlbedo: 'uint',
 	auxNormal: 'uint',
 
 	// scatter events taken in subsurface walks, and in fog, each counted separately from the bounce count
-	subsurfaceBounces: 'uint',
-	fogBounces: 'uint',
+	subsurfaceBounces: { type: 'uint', isUsed: isFeatureUsed( 'SUBSURFACE' ) },
+	fogBounces: { type: 'uint', isUsed: isFeatureUsed( 'FOG' ) },
 
 	// the diffuse, glossy and transmission bounces taken, 8 bits each, for their own limits. See "bounceCounts.wgsl.js"
 	bounceCounts: 'uint',
 
 	// whether SubsurfaceKernel walks the path's next segment, cleared once the walk reaches a surface or ends
-	walkPending: 'uint',
+	walkPending: { type: 'uint', isUsed: isFeatureUsed( 'SUBSURFACE' ) },
 
 	// whether the staged segment starts at a subsurface scatter event, where no light is sampled
-	mediumScattered: 'uint',
+	mediumScattered: { type: 'uint', isUsed: isFeatureUsed( 'SUBSURFACE' ) },
 
 	// whether the staged hit is a scatter event in fog at "origin" rather than a surface
-	fogScatter: 'uint',
+	fogScatter: { type: 'uint', isUsed: isFeatureUsed( 'FOG' ) },
 
 	// whether the camera ray passed a light, which stays opaque against a transparent background or matte surface
 	cameraHitLight: 'uint',
 
 	// the scatter distance sampled for the queued segment in fog, which it's traced up to, or zero outside of fog
-	scatterDist: 'float',
+	scatterDist: { type: 'float', isUsed: isFeatureUsed( 'FOG' ) },
 
 	// the MIS weight of the staged hit's emission against sampling it as a light from the previous vertex
 	emissionWeight: 'float',
 
 	// the reflectance of the vertex's surface for the light cache, as square roots in 8 bits, or zero if it isn't stored
-	cacheReflectance: 'uint',
+	cacheReflectance: { type: 'uint', isUsed: isLightCacheUsed },
 
-};
+	// the medium the path is in, here to share the buffer under the storage buffer limit
+	medium: { type: mediumStruct.name, isUsed: isMediumUsed },
 
-// The path's last surface hit, nested first, and its medium, nested at the end to share the ray data buffer
-// under the storage buffer limit. Sized separately since nested structs aren't.
-export const rayDataStruct = new DependentStructTypeNode( {
-	hit: hitRecordStruct.name,
-	...rayDataMembers,
-	medium: mediumStruct.name,
 }, 'RayData', [ hitRecordStruct, mediumStruct ] );
 
-const rayDataLength = new StructTypeNode( rayDataMembers ).getLength();
-rayDataStruct.getLength = () => hitRecordStruct.getLength() + rayDataLength + mediumStruct.getLength();
-
-// A ray queued for BVH traversal by the trace kernels. A "maxDist" of zero traces unbounded.
+// A ray queued for BVH traversal by TraceRayKernel. A "maxDist" of zero traces unbounded.
 export const traceQueuedRayStruct = new StructTypeNode( {
 
 	origin: 'vec3f',
@@ -112,10 +108,20 @@ export const traceQueuedRayStruct = new StructTypeNode( {
 	direction: 'vec3f',
 	isCameraPath: 'uint',
 
-	// shadow rays only: the optical depth of the media the ray starts in
-	mediumDepth: 'vec3f',
-
 }, 'TraceQueuedRay' );
+
+// A shadow ray queued for TraceShadowRayKernel
+export const queuedShadowRayStruct = new ContextStructTypeNode( {
+
+	origin: 'vec3f',
+	maxDist: 'float',
+
+	direction: 'vec3f',
+
+	// the optical depth of the media the ray starts in
+	mediumDepth: { type: 'vec3f', isUsed: isMediumUsed },
+
+}, 'QueuedShadowRay' );
 
 // Compact trace result, written by the trace kernels at the ray's queue index and consumed by
 // LogicKernel the following frame. objectIndex < 0 encodes a miss.
@@ -153,13 +159,19 @@ export const shadowTraceResultStruct = new StructTypeNode( {
 // length is always the first word, where QueueLengthToDispatchKernel reads it, and "*_QUEUE_HEADER" is the words
 // before the elements.
 
-// The ray and shadow ray queues. The length is padded to the rays' 16 byte alignment. The queue only names the rays'
-// struct, so the kernels type the rays they read and write with "traceQueuedRayStruct", which declares it
+// The ray and shadow ray queues. The length is padded to the rays' 16 byte alignment. The queues only name the rays'
+// structs, so the kernels type the rays they read and write with "traceQueuedRayStruct" and "queuedShadowRayStruct",
+// which declares them
 export const RAY_QUEUE_HEADER = 4;
 export const rayQueueStruct = new StructTypeNode( {
 	length: { type: 'uint', atomic: true },
 	rays: 'array<TraceQueuedRay>',
 }, 'RayQueue' );
+
+export const shadowRayQueueStruct = new StructTypeNode( {
+	length: { type: 'uint', atomic: true },
+	rays: 'array<QueuedShadowRay>',
+}, 'ShadowRayQueue' );
 
 // The path slots walking through a medium this pass, for SubsurfaceKernel
 export const MEDIUM_QUEUE_HEADER = 1;

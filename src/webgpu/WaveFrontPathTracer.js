@@ -17,7 +17,7 @@ import { CopyBufferKernel } from './compute/CopyBufferKernel.js';
 import { BeginPassKernel } from './compute/wavefront/BeginPassKernel.js';
 import { ListSlotsKernel } from './compute/wavefront/ListSlotsKernel.js';
 import {
-	rayDataStruct, traceQueuedRayStruct, intersectionResultStruct, shadowTraceResultStruct,
+	rayDataStruct, traceQueuedRayStruct, queuedShadowRayStruct, intersectionResultStruct, shadowTraceResultStruct,
 	RAY_QUEUE_HEADER, MEDIUM_QUEUE_HEADER, PIXEL_QUEUE_HEADER, SLOT_LISTS_HEADER, SHADE_LIST_LENGTH, SLOT_LIST_COUNT,
 } from './compute/wavefront/structs.js';
 import { PathTracerBackend } from './PathTracerBackend.js';
@@ -27,10 +27,6 @@ import { lightCacheRecordStruct, MAX_CACHE_SURFACES } from './nodes/structs.wgsl
 // set the buffers to the max possible size supported by default (128MB)
 // TODO: this can be increased based on platform.
 const MAX_BUFFER_SIZE = 134217728;
-
-// the persistent path-slot pool is sized off the ray data struct; every other per-slot buffer
-// ( queues, intersections ) is sized to the same count so a full pool can never overflow them
-const MAX_RAY_DATA_COUNT = Math.floor( MAX_BUFFER_SIZE / ( rayDataStruct.getLength() * 4 ) );
 
 const LOW_RES_ITERATIONS = 4;
 
@@ -54,6 +50,9 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		// changes. Every per-slot buffer is allocated to the same count so a full pool can never
 		// overflow them.
 		this.rayCount = 0;
+
+		// the most slots that fit in a buffer, which depends on the features in use
+		this.maxRayCount = 0;
 
 		// persistent per-path state, one slot per in-flight path
 		this.rayDataStorage = null;
@@ -143,6 +142,16 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 	}
 
+	rebuild() {
+
+		super.rebuild();
+
+		// the features in use set what a slot holds, so the pool starts over
+		this.rayCount = 0;
+		this.maxRayCount = Math.floor( MAX_BUFFER_SIZE / ( rayDataStruct.getLength( this.context ) * 4 ) );
+
+	}
+
 	dispose() {
 
 		super.dispose();
@@ -196,7 +205,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 	// within a frame, so they start empty.
 	_resizePool( count, pixelCount ) {
 
-		const { resetSlotsKernel, copyRayDataKernel } = this;
+		const { resetSlotsKernel, copyRayDataKernel, context } = this;
 		const previousCount = this.rayCount;
 		const previousActive = Math.min( previousCount, pixelCount );
 		const active = Math.min( count, pixelCount );
@@ -212,14 +221,15 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		}
 
-		const rayDataStorage = new GPUStorageBufferAttribute( count, rayDataStruct.getLength() );
+		const rayDataStorage = new GPUStorageBufferAttribute( count, rayDataStruct.getLength( context ) );
 		rayDataStorage.name = 'Ray Data';
 
 		const rayQueueSize = RAY_QUEUE_HEADER + count * traceQueuedRayStruct.getLength();
 		const rayQueue = new GPUStorageBufferAttribute( rayQueueSize, 1 );
 		rayQueue.name = 'Ray Queue';
 
-		const shadowRayQueue = new GPUStorageBufferAttribute( rayQueueSize, 1 );
+		const shadowRayQueueSize = RAY_QUEUE_HEADER + count * queuedShadowRayStruct.getLength( context );
+		const shadowRayQueue = new GPUStorageBufferAttribute( shadowRayQueueSize, 1 );
 		shadowRayQueue.name = 'Shadow Ray Queue';
 
 		// Traced rays fill the results from the front at their queue index, and SubsurfaceKernel fills them from the
@@ -322,7 +332,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		const budgetSlots = Math.max( 1, Math.floor( this.frameBudget ) );
 		const pixelSlots = 2 ** Math.ceil( Math.log2( Math.max( unfinishedPixels, 1 ) ) );
-		return Math.min( MAX_RAY_DATA_COUNT, budgetSlots, pixelSlots );
+		return Math.min( this.maxRayCount, budgetSlots, pixelSlots );
 
 	}
 
@@ -336,7 +346,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 	// a preview steps every path several times, so it covers that many fewer pixels than the budget
 	getPreviewPixelBudget() {
 
-		return Math.min( this.frameBudget / this._getPreviewIterations(), MAX_RAY_DATA_COUNT );
+		return Math.min( this.frameBudget / this._getPreviewIterations(), this.maxRayCount );
 
 	}
 

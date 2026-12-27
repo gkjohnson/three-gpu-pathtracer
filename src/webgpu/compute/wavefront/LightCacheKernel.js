@@ -4,7 +4,7 @@ import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { rngInit } from '../../nodes/random.wgsl.js';
 import { clampPathContributionFunc } from '../../nodes/utils.wgsl.js';
-import { ifLightCache } from '../../nodes/features.js';
+import { ifFeature, ifLightCache } from '../../nodes/features.js';
 import { rayDataStruct, slotListsStruct, NO_PIXEL, SLOT_LIST_COUNT, TRACED_LIST } from './structs.js';
 import { lightCacheRecordStruct, MAX_CACHE_SURFACES, MIN_CACHE_WEIGHT } from '../../nodes/structs.wgsl.js';
 
@@ -27,6 +27,7 @@ export class LightCacheKernel extends ComputeKernel {
 		const getLightFn = contextProxyFn( 'lightCache.fns.getLight' );
 		const getCellFn = contextProxyFn( 'lightCache.fns.getCell' );
 		const addLightFn = contextProxyFn( 'lightCache.fns.addLight' );
+		const addSubsurfaceBounces = ifFeature( 'SUBSURFACE' )/* wgsl */`+ rayDataStorage[ index ].subsurfaceBounces`;
 
 		const fn = wgslTagFn/* wgsl */`
 
@@ -75,6 +76,11 @@ export class LightCacheKernel extends ComputeKernel {
 
 					}
 
+					// medium walks and fog scatters aren't at a surface
+					var isSurfaceHit = true;
+					${ ifFeature( 'SUBSURFACE' )/* wgsl */`isSurfaceHit = isSurfaceHit && rayDataStorage[ index ].walkPending == 0u;` }
+					${ ifFeature( 'FOG' )/* wgsl */`isSurfaceHit = isSurfaceHit && rayDataStorage[ index ].fogScatter == 0u;` }
+
 					let pixelIndex = rayDataStorage[ index ].pixelIndex;
 					if ( pixelIndex == ${ NO_PIXEL }u ) {
 
@@ -90,7 +96,7 @@ export class LightCacheKernel extends ComputeKernel {
 
 						surfaceCount = 0u;
 
-					} else if ( rayDataStorage[ index ].walkPending == 0u && rayDataStorage[ index ].fogScatter == 0u ) {
+					} else if ( isSurfaceHit ) {
 
 						// a new surface hit. The struct is read from the buffer, not the pointer alias, which Safari fails to compile
 						let hit = ${ params.rayDataStorage }[ index ].hit;
@@ -98,7 +104,7 @@ export class LightCacheKernel extends ComputeKernel {
 						let position = rayDataStorage[ index ].origin + rayDataStorage[ index ].direction * rayDistance;
 
 						let indexUV = vec2u( pixelIndex >> 16, pixelIndex & 0xFFFF );
-						let rngIndex = bounce + rayDataStorage[ index ].alphaDepth + rayDataStorage[ index ].subsurfaceBounces;
+						let rngIndex = bounce + rayDataStorage[ index ].alphaDepth ${ addSubsurfaceBounces };
 						${ rngInit }( globalSeed, indexUV, rayDataStorage[ index ].sampleIndex, rngIndex );
 
 						let light = ${ getLightFn }( position, hit, rayDistance, rayDataStorage[ index ].misPdf );

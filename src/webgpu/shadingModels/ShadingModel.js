@@ -323,7 +323,8 @@ export class ShadingModel {
 	}
 
 	/**
-	 * Marks the features a material uses with "features.setUsed". The base model supports none.
+	 * Marks the features a material uses with "features.setUsed". The base model supports none. Paths only track the
+	 * medium they're in with "TRANSMISSION", "FOG" or "SUBSURFACE".
 	 */
 	detectFeatures( /* material, features */ ) {
 

@@ -59,7 +59,11 @@ export class SortByMaterialKernel extends ComputeKernel {
 			var key = 0u;
 			${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
 				let objectIndex = rayDataStorage[ index ].hit.objectIndex;
-				if ( objectIndex >= 0 && rayDataStorage[ index ].walkPending == 0u && rayDataStorage[ index ].fogScatter == 0u ) {
+				if (
+					objectIndex >= 0
+					${ ifFeature( 'SUBSURFACE' )/* wgsl */`&& rayDataStorage[ index ].walkPending == 0u` }
+					${ ifFeature( 'FOG' )/* wgsl */`&& rayDataStorage[ index ].fogScatter == 0u` }
+				) {
 
 					let materialIndex = ${ objectsStorage }[ u32( objectIndex ) ].materialIndex;
 					key = u32( ${ materialsStorage }[ materialIndex ].graphIndex + 1 );
