@@ -5,7 +5,7 @@ import { blendAuxFn, AUX_LAYERS } from '../../nodes/auxiliary.wgsl.js';
 import { uniform, storage, storageStruct, textureStore, globalId } from 'three/tsl';
 import { contextProxy, contextProxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { misHeuristicFn, weightedAlphaBlendFn } from '../../nodes/sampling.wgsl.js';
-import { clampPathContributionFunc, isTerminatingScatterFunc } from '../../nodes/utils.wgsl.js';
+import { clampPathContributionFunc } from '../../nodes/utils.wgsl.js';
 import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_TRANSPARENT } from '../../constants.js';
 import {
 	rngInit, rand2, rand4,
@@ -13,7 +13,6 @@ import {
 	RNG_INDEX_DIRECT_LIGHT_SAMPLE,
 } from '../../nodes/random.wgsl.js';
 import { LIGHT_FAR_DISTANCE } from '../../nodes/lights.wgsl.js';
-import { scatterRecordStruct } from '../../nodes/structs.wgsl.js';
 import {
 	rayDataStruct, intersectionResultStruct, slotListsStruct,
 	NO_PIXEL, SLOT_LIST_COUNT, TRACED_LIST, SHADE_LIST,
@@ -23,7 +22,7 @@ import { ifFeature, ifLightCache, ifMedium } from '../../nodes/features.js';
 import { SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 
 // Path logic over the persistent slot pool: resolves the previous frame's bounce trace
-// results, accumulates emission and forward MIS contributions, terminates finished paths into
+// results, accumulates forward MIS contributions, terminates finished paths into
 // the output, and samples the next NEE light for MaterialKernel. Touches no BVH data.
 export class LogicKernel extends ComputeKernel {
 
@@ -109,43 +108,19 @@ export class LogicKernel extends ComputeKernel {
 				var lightHitColor = vec3f( 0.0 );
 				var cameraHitLight = input.cameraHitLight != 0u;
 
-				// emission gathered at the previous surface (pre-scatter throughput). Found light clamps
-				// at the depth of the segment that found it, as in Cycles, so one less than the current
-				let emission = ${ clampPathContributionFunc }( throughputColor * input.emission, max( input.hit.bounce, 1u ) - 1u );
-				resultColor += vec4f( emission, 0.0 );
-
-				// reconstruct the scatter record staged by MaterialKernel
-				var scatterRec: ${ scatterRecordStruct };
-				scatterRec.color = input.scatterColor;
-				scatterRec.pdf = input.scatterPdf;
-
 				// the bounce limit, russian roulette, and terminating scatter checks all ran in
-				// MaterialKernel, which stages a zeroed pdf and skips the bounce trace when they fire
-				var isTerminated = all( throughputColor == vec3f( 0.0 ) ) || input.hit.bounce >= ${ maxBounces } || ${ isTerminatingScatterFunc }( scatterRec );
-
-				// apply the scatter across the traced segment, including the weight of a medium walk
-				if ( ! isTerminated ) {
-
-					throughputColor *= scatterRec.color / scatterRec.pdf;
-
-				}
+				// MaterialKernel, which zeroes the throughput and skips the bounce trace when they fire
+				var isTerminated = all( throughputColor == vec3f( 0.0 ) ) || input.hit.bounce >= ${ maxBounces };
 
 				var isWalking = false;
 				var mediumScattered = false;
 				${ ifFeature( 'SUBSURFACE' )/* wgsl */`
-					isWalking = ! isTerminated && input.walkPending != 0u;
+					isWalking = input.walkPending != 0u;
 					mediumScattered = input.mediumScattered != 0u;
 				` }
 
-				if ( isWalking ) {
-
-					// the walk hasn't reached a surface yet, so there's no hit to stage. Clear what was
-					// resolved and let SubsurfaceKernel accumulate the walk's weight
-					rayDataStorage[ index ].emission = vec3f( 0.0 );
-					rayDataStorage[ index ].scatterColor = vec3f( 1.0 );
-					rayDataStorage[ index ].scatterPdf = 1.0;
-
-				} else if ( ! isTerminated ) {
+				// a path still walking a medium hasn't reached a surface yet, so there's no hit to stage
+				if ( ! isTerminated && ! isWalking ) {
 
 					let hitResult = ${ params.rayIntersectionsStorage }[ u32( input.rayIntersectionIndex ) ];
 					let didHitSurface = hitResult.objectIndex >= 0;

@@ -168,8 +168,6 @@ export class CameraRayKernel extends ComputeKernel {
 				record.hit.objectIndex = - 1;
 				record.throughputColor = vec3f( 1.0 );
 				record.resultColor = vec4f( 0.0, 0.0, 0.0, 1.0 );
-				record.scatterColor = vec3f( 1.0 );
-				record.scatterPdf = 1.0;
 				record.minPdf = 1.0;
 				record.isCameraPath = 1u;
 				record.maxDist = ray.maxDist;

@@ -9,7 +9,7 @@ import { rayDataStruct, intersectionResultStruct, mediumQueueStruct } from './st
 
 // Random walks through scattering media, as in Cycles' subsurface kernel but capped per pass. A walk that
 // reaches a surface hands its hit to LogicKernel like a traced ray, one that doesn't resumes next pass. The
-// walk's weight goes into the staged scatter color. It's empty without subsurface materials.
+// walk's weight goes into the path's throughput. It's empty without subsurface materials.
 export class SubsurfaceKernel extends ComputeKernel {
 
 	constructor( ) {
@@ -53,7 +53,7 @@ export class SubsurfaceKernel extends ComputeKernel {
 
 					var ray = Ray( input.origin, input.direction, 0.0 );
 					var hitResult: ${ raycastOutput };
-					var weight = input.scatterColor;
+					var throughputColor = input.throughputColor;
 					var subsurfaceBounces = input.subsurfaceBounces;
 					var hasScattered = false;
 					var isFinished = false;
@@ -63,10 +63,10 @@ export class SubsurfaceKernel extends ComputeKernel {
 
 						var stepWeight = vec3f( 0.0 );
 						let walkStep = ${ walkMediumStepFn }(
-							medium, input.throughputColor * weight / input.scatterPdf, ${ maxSubsurfaceBounces },
+							medium, throughputColor, ${ maxSubsurfaceBounces },
 							&ray, input.isCameraPath != 0u && ! hasScattered, &hitResult, &stepWeight, &subsurfaceBounces,
 						);
-						weight *= stepWeight;
+						throughputColor *= stepWeight;
 
 						if ( walkStep == ${ MEDIUM_WALK_SURFACE }u ) {
 
@@ -99,9 +99,8 @@ export class SubsurfaceKernel extends ComputeKernel {
 
 					}
 
-					// a zeroed pdf terminates the path in LogicKernel
-					rayDataStorage[ index ].scatterColor = weight;
-					rayDataStorage[ index ].scatterPdf = select( input.scatterPdf, 0.0, isTerminated );
+					// a zeroed throughput terminates the path in LogicKernel
+					rayDataStorage[ index ].throughputColor = select( throughputColor, vec3f( 0.0 ), isTerminated );
 					rayDataStorage[ index ].origin = ray.origin;
 					rayDataStorage[ index ].direction = ray.direction;
 					rayDataStorage[ index ].subsurfaceBounces = subsurfaceBounces;
