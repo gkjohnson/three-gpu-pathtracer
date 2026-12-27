@@ -39,6 +39,7 @@ import { getScaledSettings } from './src/getScaledSettings.js';
 import { LoaderElement } from './src/LoaderElement.js';
 import { Backdrop } from './src/Backdrop.js';
 import { MODEL_LIST } from './modelList.js';
+import { GLTFMaterialsScatterExtension } from './src/GLTFMaterialExtensions.js';
 import { LDrawConditionalLineMaterial } from 'three/addons/materials/LDrawConditionalLineMaterial.js';
 
 /**
@@ -1039,6 +1040,7 @@ async function loadModel( url, onProgress, fileMap = null ) {
 
 		const complete = new Promise( resolve => manager.onLoad = resolve );
 		const gltf = await new GLTFLoader( manager )
+			.register( parser => new GLTFMaterialsScatterExtension( parser ) )
 			.setMeshoptDecoder( MeshoptDecoder )
 			.setDRACOLoader( dracoLoader )
 			.setKTX2Loader( ktx2Loader )

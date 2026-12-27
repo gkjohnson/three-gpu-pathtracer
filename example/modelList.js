@@ -839,6 +839,27 @@ export const MODEL_LIST = {
 		}
 	},
 
+	'Poinsettia': {
+		url: 'https://raw.githubusercontent.com/gkjohnson/3d-demo-data/main/models/generated/poinsettia/scene.glb',
+		background: 'white',
+		envMap: 'none',
+		lighting: 'overhead strips',
+		postProcess( model ) {
+
+			// the leaves are thin sheets
+			model.traverse( c => {
+
+				if ( c.material && c.material.transmission > 0 ) {
+
+					c.material.thickness = 0;
+
+				}
+
+			} );
+
+		},
+	},
+
 	'Flight Helmet': {
 		url: 'https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/master/2.0/FlightHelmet/glTF/FlightHelmet.gltf',
 		credit: 'glTF Sample Model.',
