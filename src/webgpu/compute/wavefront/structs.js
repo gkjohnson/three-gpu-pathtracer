@@ -87,6 +87,9 @@ const rayDataMembers = {
 	// the MIS weight of the staged hit's emission against sampling it as a light from the previous vertex
 	emissionWeight: 'float',
 
+	// the reflectance of the vertex's surface for the light cache, as square roots in 8 bits, or zero if it isn't stored
+	cacheReflectance: 'uint',
+
 };
 
 // The path's last surface hit, nested first, and its medium, nested at the end to share the ray data buffer

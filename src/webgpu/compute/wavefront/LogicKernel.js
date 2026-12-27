@@ -19,7 +19,7 @@ import {
 	NO_PIXEL, SLOT_LIST_COUNT, TRACED_LIST, SHADE_LIST,
 } from './structs.js';
 import { getMediumSegmentWeightFn } from '../../nodes/medium.wgsl.js';
-import { ifFeature } from '../../nodes/features.js';
+import { ifFeature, ifLightCache } from '../../nodes/features.js';
 import { SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 
 // Path logic over the persistent slot pool: resolves the previous frame's shadow and bounce trace
@@ -221,6 +221,7 @@ export class LogicKernel extends ComputeKernel {
 						// next event estimation: choose one light or the environment by its estimated
 						// contribution. MaterialKernel evaluates the bsdf, or the phase function at a scatter
 						// event in fog, and enqueues the shadow ray
+						// TODO: skip this for surfaces with cached light, which don't use it
 						var lightPdf = 0.0;
 						if ( ${ misEnabled } != 0u ) {
 
@@ -379,6 +380,11 @@ export class LogicKernel extends ComputeKernel {
 
 					rayDataStorage[ index ].hit.objectIndex = - 1;
 					rayDataStorage[ index ].pixelIndex = ${ NO_PIXEL }u;
+
+					// LightCacheKernel stores what the finished path found
+					${ ifLightCache/* wgsl */`
+						rayDataStorage[ index ].resultColor = resultColor;
+					` }
 
 				} else {
 

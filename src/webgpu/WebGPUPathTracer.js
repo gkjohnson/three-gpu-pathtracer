@@ -28,6 +28,7 @@ import { createOutputTarget } from './compute/targets.js';
 /** @import { OIDNDenoiser } from './denoise/OIDNDenoiser.js' */
 /** @import { FSRUpscaler } from './upscale/FSRUpscaler.js' */
 /** @import { ShadingModel } from './shadingModels/ShadingModel.js' */
+/** @import { LightCache } from './lightCache/LightCache.js' */
 
 /**
  * @typedef {Object} SampleCounts
@@ -846,6 +847,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._resetTime = - 1;
 		this._resetPending = false;
+
+		// whether the pending reset is for more than a camera move
+		this._sceneChanged = false;
 		this._fadeState = 0;
 		this._lastSampleCounts = { min: 0, max: 0, avg: 0, finished: 0, samplesPerSecond: 0, renderTime: 0, elapsedTime: 0 };
 		this._size = new Vector2();
@@ -895,6 +899,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 			bvhData: null,
 			shadingModel: null,
 			random: RANDOM_SOBOL,
+			lightCache: null,
 			lightsInfo: this._lightsInfo,
 			backgroundInfo: this._backgroundInfo,
 			clampDirect: uniform( 0 ),
@@ -1429,6 +1434,20 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
+	 * Sets a cache of the light arriving at surfaces, which paths read to end early. It renders faster but the image is only
+	 * approximate. Pass null to remove it. Recompiles the kernels.
+	 *
+	 * @param {LightCache|null} lightCache
+	 */
+	setLightCache( lightCache ) {
+
+		this._context.lightCache = lightCache;
+		this._pathTracer.rebuild();
+		this.reset();
+
+	}
+
+	/**
 	 * Replaces the camera the rays are generated from. `ArrayCamera` renders each camera in its viewport. Cameras with
 	 * a `getCameraRayFn`, such as `PhysicalCamera` and `EquirectCamera`, provide their own ray generation, and optionally
 	 * `getRayOriginBounds( box, boundsToWorld )`, the bounds of where their rays start in camera space.
@@ -1549,7 +1568,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._updateCameraUniforms();
 		this._updateCameraInVolume();
-		this.reset();
+		this.reset( false );
 
 	}
 
@@ -1699,9 +1718,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	/**
 	 * Discards the accumulated image and starts over. The `update*` functions call this for you.
 	 * @note The last image and its sample counts stay until {@link WebGPUPathTracer#renderSample} can trace again.
+	 *
+	 * @param {boolean} [sceneChanged=true] - Pass false when only the camera moved, so the light cache keeps its light.
 	 */
-	reset() {
+	reset( sceneChanged = true ) {
 
+		// a camera move doesn't undo an earlier scene change
+		this._sceneChanged = this._sceneChanged || sceneChanged;
 		this._resetPending = true;
 		this._resetTime = - 1;
 
@@ -1712,6 +1735,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._resetPending = false;
 		this._pathTracer.reset();
+		this._context.lightCache?.reset( this._pathTracer, this._sceneChanged );
+		this._sceneChanged = false;
 		this._denoiser?.reset();
 		this._renderTime = 0;
 		this._renderedLastCall = false;
