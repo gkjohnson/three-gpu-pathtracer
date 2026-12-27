@@ -41,9 +41,6 @@ const rayDataMembers = {
 	shadowRayIntersectionIndex: 'int',
 	lightType: 'int',
 
-	// about how far apart neighboring paths land, for the light cache
-	raySpread: 'float',
-
 	// the scatter pdf light hits are MIS weighted with and where that scatter left from, kept from the previous vertex
 	// through surfaces hidden from shadow rays
 	misOrigin: 'vec3f',
