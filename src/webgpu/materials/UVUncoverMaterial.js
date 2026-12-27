@@ -1,6 +1,6 @@
 /** @import { Texture } from 'three/webgpu' */
 import { BackSide, DoubleSide, FloatType, FrontSide, NoBlending, NodeMaterial, RedFormat } from 'three/webgpu';
-import { expression, ivec2, mrt, screenCoordinate, texture, textureLoad, unpackOctahedralToNormal } from 'three/tsl';
+import { bool, expression, ivec2, mrt, screenCoordinate, texture, textureLoad, unpackOctahedralToNormal } from 'three/tsl';
 import { rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { LinearDataTexture } from '../LinearDataTexture.js';
 import { intersectionResultStruct } from '../nodes/PathtracerBVHComputeData.js';
@@ -13,11 +13,8 @@ const HIDDEN_SIDES = {
 	[ DoubleSide ]: 0,
 };
 
-// how far above the surface rays start, as a share of the texel's radius, to clear its curve
-const START_HEIGHT = 0.25;
-
-// how far before a surface a ray back from it starts, as a share of the distance to it
-const START_EPSILON = 1e-3;
+// how much closer a hidden side has to be than a rendered one, so sides in the same place count as a tie
+const TIE_EPSILON = 1e-3;
 
 /**
  * Moves points that are just inside an object out of it, so they don't bake black, and copies the normals. Double sided
@@ -46,11 +43,13 @@ export class UVUncoverMaterial extends NodeMaterial {
 		const positions = texture( positionTexture ).setSampler( false );
 		const normals = texture( normalTexture ).setSampler( false );
 
-		// rays only hit the sides that are rendered
+		// whether rays hit only the hidden sides, or only the rendered ones
+		const hitsHidden = bool( false ).toVar( 'uncover_hitsHidden' );
 		const getHitOpacity = wgslTagFn/* wgsl */`
 			fn getSideOpacity( materialIndex: u32, objectAlpha: f32, indices: vec3u, attributesOffset: u32, barycoord: vec3f, side: f32 ) -> f32 {
 
-				return select( 1.0, 0.0, side == ${ linearTextureLoadFn }( ${ hiddenSidesNode }, materialIndex ).r );
+				let isHidden = side == ${ linearTextureLoadFn }( ${ hiddenSidesNode }, materialIndex ).r;
+				return select( 0.0, 1.0, isHidden == ${ hitsHidden } );
 
 			}
 		`;
@@ -69,37 +68,31 @@ export class UVUncoverMaterial extends NodeMaterial {
 				let encodedNormals = textureLoad( ${ normals }, texel, 0 );
 				let normal = ${ unpackOctahedralToNormal( expression( 'encodedNormals.xy', 'vec2' ) ) };
 				let basis = ${ getBasisFromNormalFunc }( normal );
-				let origin = position.xyz + ${ START_HEIGHT } * position.a * normal;
 
 				// find the nearest way out in four directions along the surface
 				var result = position.xyz;
-				var maxDist = position.a;
+				var ray: ${ rayStruct };
+				ray.origin = ${ offsetRayOriginFunc }( position.xyz, normal, normal );
+				ray.maxDist = position.a;
 				for ( var i = 0; i < 4; i ++ ) {
 
-					let direction = select( basis[ 0 ], basis[ 1 ], i >= 2 ) * select( 1.0, - 1.0, i % 2 == 1 );
-					var ray: ${ rayStruct };
-					var hit: ${ intersectionResultStruct };
+					ray.direction = select( basis[ 0 ], basis[ 1 ], i >= 2 ) * select( 1.0, - 1.0, i % 2 == 1 );
 
-					// how far it's clear from the inside
-					var clearDist = maxDist;
-					ray.origin = origin;
-					ray.direction = direction;
-					ray.maxDist = maxDist;
-					if ( ${ raycastFirstHit }( ray, false, &hit ) ) {
+					var hiddenHit: ${ intersectionResultStruct };
+					${ hitsHidden } = true;
+					let didHitHidden = ${ raycastFirstHit }( ray, false, &hiddenHit );
 
-						clearDist = ( 1.0 - ${ START_EPSILON } ) * hit.dist;
+					var renderedHit: ${ intersectionResultStruct };
+					${ hitsHidden } = false;
+					let didHitRendered = ${ raycastFirstHit }( ray, false, &renderedHit );
 
-					}
+					// the point is inside an object if a hidden side is the closest. A tie is a front and back in the same place
+					let isInside = didHitHidden && ( ! didHitRendered || hiddenHit.dist < ( 1.0 - ${ TIE_EPSILON } ) * renderedHit.dist );
+					if ( isInside ) {
 
-					// the point is inside an object if something is in the way on the way back
-					ray.origin = origin + clearDist * direction;
-					ray.direction = - direction;
-					ray.maxDist = clearDist;
-					hit = ${ intersectionResultStruct }();
-					if ( ${ raycastFirstHit }( ray, false, &hit ) ) {
-
-						maxDist = clearDist - hit.dist;
-						result = ${ offsetRayOriginFunc }( position.xyz + maxDist * direction, direction, hit.normal );
+						let point = ray.origin + ray.direction * hiddenHit.dist;
+						result = ${ offsetRayOriginFunc }( point, ray.direction, hiddenHit.normal );
+						ray.maxDist = hiddenHit.dist;
 
 					}
 
