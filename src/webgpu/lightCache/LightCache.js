@@ -1,4 +1,4 @@
-/** @import { PathTracerBackend } from '../PathTracerBackend.js' */
+/** @import { WebGPURenderer } from 'three/webgpu' */
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { hitRecordStruct } from '../nodes/structs.wgsl.js';
 
@@ -46,19 +46,19 @@ export class LightCache {
 	/**
 	 * Called as samples finish, several times per frame when the frame budget allows.
 	 *
-	 * @param {PathTracerBackend} backend
+	 * @param {WebGPURenderer} renderer
 	 */
-	update( /* backend */ ) {
+	update( /* renderer */ ) {
 
 	}
 
 	/**
 	 * Called when the render starts over.
 	 *
-	 * @param {PathTracerBackend} backend
+	 * @param {WebGPURenderer} renderer
 	 * @param {boolean} sceneChanged - False when only the camera moved, so the light on the surfaces is the same.
 	 */
-	reset( /* backend, sceneChanged */ ) {
+	reset( /* renderer, sceneChanged */ ) {
 
 	}
 
