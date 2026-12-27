@@ -10,8 +10,8 @@ import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 const DEGENERATE_EPSILON = 1e-5;
 
 /**
- * Draws a mesh at its uvs and outputs its world position and normals. Takes a `normalMap` or `normalNode`. Also outputs the
- * offset from the position to the curve the vertex normals describe, so the triangles don't show in the shadows.
+ * Draws a mesh at its uvs and outputs its world position and normals. Takes a `normalMap` or `normalNode`. Positions are
+ * moved onto the curve the vertex normals describe, so the triangles don't show in the shadows.
  */
 export class UVSurfaceMaterial extends NodeMaterial {
 
@@ -125,9 +125,8 @@ export class UVSurfaceMaterial extends NodeMaterial {
 			faceDirection, materialReference( 'surfaceSide', 'float' ), materialReference( 'isFlat', 'float' ),
 		).toVar();
 		this.fragmentNode = mrt( {
-			position: vec4( positionWorld, getTexelRadius( positionWorld ) ),
+			position: vec4( positionWorld.add( surface.element( 0 ) ), getTexelRadius( positionWorld ) ),
 			normal: vec4( packNormalToOctahedral( surface.element( 1 ) ), packNormalToOctahedral( surface.element( 2 ) ) ),
-			curveOffset: vec4( surface.element( 0 ), 1 ),
 		} );
 		this._shift = shift;
 
