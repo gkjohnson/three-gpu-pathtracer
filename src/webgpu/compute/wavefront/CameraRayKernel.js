@@ -150,7 +150,6 @@ export class CameraRayKernel extends ComputeKernel {
 
 					rayDataStorage[ index ].pixelIndex = ${ NO_PIXEL }u;
 					rayDataStorage[ index ].hit.objectIndex = - 1;
-					rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 					return;
 
 				}
@@ -174,7 +173,6 @@ export class CameraRayKernel extends ComputeKernel {
 				record.minPdf = 1.0;
 				record.isCameraPath = 1u;
 				record.maxDist = ray.maxDist;
-				record.shadowRayIntersectionIndex = - 1;
 				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
 					record.dispersionWavelength = - ${ sampleDispersionWavelengthFunc }( ${ rand1 }( ${ RNG_INDEX_DISPERSION_WAVELENGTH } ) );
 				` }
