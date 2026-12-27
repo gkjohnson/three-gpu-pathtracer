@@ -179,33 +179,37 @@ export class SpatialLightCache extends LightCache {
 				let hash = ${ hashCellFn }( vec4i( coord, bitcast<i32>( size ) + facing ) );
 				let key = max( hash.y, 1u );
 				let capacity = arrayLength( &${ cells } );
+
+				// freed cells leave gaps, so the cell can be past an empty one
+				var emptyCell = - 1;
 				for ( var i = 0u; i < ${ MAX_PROBES }u; i ++ ) {
 
-					let index = ( hash.x + i ) % capacity;
-					var cellKey = atomicLoad( &${ cells }[ index ].key );
-					if ( cellKey == 0u ) {
+					let index = i32( ( hash.x + i ) % capacity );
+					let cellKey = atomicLoad( &${ cells }[ index ].key );
+					if ( cellKey == key ) {
 
-						if ( ! canAdd ) {
-
-							return - 1;
-
-						}
-
-						// another path may claim the cell first
-						let result = atomicCompareExchangeWeak( &${ cells }[ index ].key, 0u, key );
-						cellKey = select( result.old_value, key, result.exchanged );
+						return index;
 
 					}
 
-					if ( cellKey == key ) {
+					if ( cellKey == 0u && emptyCell == - 1 ) {
 
-						return i32( index );
+						emptyCell = index;
 
 					}
 
 				}
 
-				return - 1;
+				if ( ! canAdd || emptyCell == - 1 ) {
+
+					return - 1;
+
+				}
+
+				// another path may claim the cell first
+				let result = atomicCompareExchangeWeak( &${ cells }[ emptyCell ].key, 0u, key );
+				let isClaimed = result.exchanged || result.old_value == key;
+				return select( - 1, emptyCell, isClaimed );
 
 			}
 		`;
