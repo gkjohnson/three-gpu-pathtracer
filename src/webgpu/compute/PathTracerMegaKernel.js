@@ -14,7 +14,7 @@ import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-b
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
 import {
 	lightRecordStruct, hitRecordStruct, scatterRecordStruct, lightCacheRecordStruct,
-	SCATTER_TRANSMISSION, MAX_CACHE_SURFACES, MIN_CACHE_WEIGHT,
+	SCATTER_TRANSMISSION, MAX_CACHE_SURFACES, MIN_CACHE_WEIGHT, MIN_CACHE_DIFFUSE,
 } from '../nodes/structs.wgsl.js';
 import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
 import { ifFeature, ifLightCache } from '../nodes/features.js';
@@ -65,6 +65,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const getReflectanceFn = contextProxyFn( 'shadingModel.fns.getReflectance' );
 		const getCachedLightFn = contextProxyFn( 'lightCache.fns.getLight' );
 		const getCacheCellFn = contextProxyFn( 'lightCache.fns.getCell' );
+		const addCacheDistanceFn = contextProxyFn( 'lightCache.fns.addDistance' );
 		const addCachedLightFn = contextProxyFn( 'lightCache.fns.addLight' );
 		const objectsStorage = contextProxy( 'bvhData.storage.objects' );
 
@@ -250,6 +251,10 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				${ ifLightCache/* wgsl */`
 					var cacheRecords: array<${ lightCacheRecordStruct }, ${ MAX_CACHE_SURFACES }>;
 					var cacheRecordCount = 0u;
+
+					// the cell of the surface the ray left, or - 1, and about how far apart neighboring paths land
+					var lastCacheCell = - 1;
+					var raySpread = 0.0;
 				` }
 
 				for ( var bounce = 0u; bounce < ${ maxBounces }; bounce ++ ) {
@@ -317,6 +322,23 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						traceOrigin = ray.origin;
 
 					}
+
+					// LightCacheKernel
+					${ ifLightCache/* wgsl */`
+						if ( lastCacheCell != - 1 ) {
+
+							${ addCacheDistanceFn }( lastCacheCell, select( - 1.0, hitResult.dist, didHitSurface ) );
+							lastCacheCell = - 1;
+
+						}
+
+						// paths spread out with distance, and a high pdf means the rays left close together
+						if ( bounce > 0u && didHitSurface ) {
+
+							raySpread += hitResult.dist / sqrt( scatterPdf );
+
+						}
+					` }
 
 					// LogicKernel
 					let surfaceDist = select( ${ LIGHT_FAR_DISTANCE }, hitResult.dist, didHitSurface );
@@ -574,11 +596,11 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 						// end the path with the light cached at the surface, or store the light it finds from here on
 						${ ifLightCache/* wgsl */`
-							let reflectance = ${ getReflectanceFn }( surface, view );
+							let reflectanceRecord = ${ getReflectanceFn }( surface, view );
+							let reflectance = reflectanceRecord.rgb;
 							if ( any( reflectance > vec3f( 0.0 ) ) ) {
 
-								let rayDistance = rayStart + hit.dist;
-								let cachedLight = ${ getCachedLightFn }( position, hit, rayDistance, scatterPdf );
+								let cachedLight = ${ getCachedLightFn }( position, hit, raySpread );
 								if ( cachedLight.a > 0.0 ) {
 
 									// the denoiser's albedo and normal, if no surface before this one filled them
@@ -595,9 +617,11 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 								}
 
-								// the light isn't known until the path finishes, so remember the surface until then
+								// The light isn't known until the path finishes, so remember the surface until then. Reflections look
+								// different from each direction, so shiny surfaces don't store their light
 								let weight = throughputColor * reflectance;
-								if ( cacheRecordCount < ${ MAX_CACHE_SURFACES }u && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) ) ) {
+								let isStored = reflectanceRecord.a >= ${ MIN_CACHE_DIFFUSE } && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) );
+								if ( isStored && cacheRecordCount < ${ MAX_CACHE_SURFACES }u ) {
 
 									let cell = ${ getCacheCellFn }( position, hit );
 									if ( cell != - 1 ) {
@@ -608,6 +632,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 										cacheRecords[ cacheRecordCount ].weight = weight;
 										cacheRecords[ cacheRecordCount ].colorBefore = resultColor.rgb + lightHitColor + emittedColor;
 										cacheRecordCount ++;
+										lastCacheCell = cell;
 
 									}
 

@@ -226,6 +226,9 @@ export const MAX_CACHE_SURFACES = 2;
 // the smallest share of the light found past a surface that can reach the camera and still be stored
 export const MIN_CACHE_WEIGHT = 1e-4;
 
+// how much of the light a surface reflects has to be diffuse for its light to be stored
+export const MIN_CACHE_DIFFUSE = 0.5;
+
 // A surface that a path stores light at once it finishes. The light the path finds past the surface is what's added to its
 // color after "colorBefore", and dividing it by "weight" gives the light that arrived at the surface
 export const lightCacheRecordStruct = new StructTypeNode( {

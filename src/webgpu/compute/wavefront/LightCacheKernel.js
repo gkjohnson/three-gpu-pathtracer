@@ -26,6 +26,7 @@ export class LightCacheKernel extends ComputeKernel {
 
 		const getLightFn = contextProxyFn( 'lightCache.fns.getLight' );
 		const getCellFn = contextProxyFn( 'lightCache.fns.getCell' );
+		const addDistanceFn = contextProxyFn( 'lightCache.fns.addDistance' );
 		const addLightFn = contextProxyFn( 'lightCache.fns.addLight' );
 
 		const fn = wgslTagFn/* wgsl */`
@@ -54,6 +55,8 @@ export class LightCacheKernel extends ComputeKernel {
 
 					}
 
+					let isFinished = rayDataStorage[ index ].pixelIndex == ${ NO_PIXEL }u;
+
 					// finish the last hit's record, if MaterialKernel found its surface can be cached
 					let cacheReflectance = rayDataStorage[ index ].cacheReflectance;
 					rayDataStorage[ index ].cacheReflectance = 0u;
@@ -71,14 +74,20 @@ export class LightCacheKernel extends ComputeKernel {
 							records[ record ].weight = weight;
 							surfaceCount ++;
 
+							// a path that ended at the surface, with a zeroed pdf, traced no ray from it
+							if ( rayDataStorage[ index ].scatterPdf > 0.0 ) {
+
+								let distance = select( rayDataStorage[ index ].hit.dist, - 1.0, isFinished );
+								${ addDistanceFn }( records[ record ].cell, distance );
+
+							}
+
 						}
 
 					}
 
-					let pixelIndex = rayDataStorage[ index ].pixelIndex;
-					if ( pixelIndex == ${ NO_PIXEL }u ) {
+					if ( isFinished ) {
 
-						// the path finished
 						let resultColor = rayDataStorage[ index ].resultColor.rgb;
 						for ( var i = 0u; i < surfaceCount; i ++ ) {
 
@@ -94,14 +103,24 @@ export class LightCacheKernel extends ComputeKernel {
 
 						// a new surface hit. The struct is read from the buffer, not the pointer alias, which Safari fails to compile
 						let hit = ${ params.rayDataStorage }[ index ].hit;
-						let rayDistance = rayDataStorage[ index ].rayStart + hit.dist;
-						let position = rayDataStorage[ index ].origin + rayDataStorage[ index ].direction * rayDistance;
+						let position = rayDataStorage[ index ].origin + rayDataStorage[ index ].direction * ( rayDataStorage[ index ].rayStart + hit.dist );
 
+						// paths spread out with distance, and a high pdf means the rays left close together
+						var raySpread = 0.0;
+						if ( bounce > 0u ) {
+
+							raySpread = rayDataStorage[ index ].raySpread + hit.dist / sqrt( rayDataStorage[ index ].misPdf );
+
+						}
+
+						rayDataStorage[ index ].raySpread = raySpread;
+
+						let pixelIndex = rayDataStorage[ index ].pixelIndex;
 						let indexUV = vec2u( pixelIndex >> 16, pixelIndex & 0xFFFF );
 						let rngIndex = bounce + rayDataStorage[ index ].alphaDepth + rayDataStorage[ index ].subsurfaceBounces;
 						${ rngInit }( globalSeed, indexUV, rayDataStorage[ index ].sampleIndex, rngIndex );
 
-						let light = ${ getLightFn }( position, hit, rayDistance, rayDataStorage[ index ].misPdf );
+						let light = ${ getLightFn }( position, hit, raySpread );
 						if ( light.a == 0.0 && surfaceCount < ${ MAX_CACHE_SURFACES }u ) {
 
 							// the weight is the path's throughput until the surface's reflectance is known

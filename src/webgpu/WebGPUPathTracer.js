@@ -45,6 +45,7 @@ import { createOutputTarget } from './compute/targets.js';
 const _resolution = new Vector2();
 const _color = new Color();
 const _originBounds = /* @__PURE__ */ new Box3();
+const _sceneBounds = /* @__PURE__ */ new Box3();
 const _originToWorld = /* @__PURE__ */ new Matrix4();
 const _rotationMatrix = /* @__PURE__ */ new Matrix4();
 const _outputRegion = /* @__PURE__ */ new Box3();
@@ -900,6 +901,12 @@ export class WebGPUPathTracer extends EventDispatcher {
 			shadingModel: null,
 			random: RANDOM_SOBOL,
 			lightCache: null,
+
+			// the length of the diagonal of the scene's bounds
+			sceneSize: uniform( 1 ),
+
+			// about how many light cache updates pass while a path is traced, set by the backend
+			pathUpdates: uniform( 1, 'uint' ),
 			lightsInfo: this._lightsInfo,
 			backgroundInfo: this._backgroundInfo,
 			clampDirect: uniform( 0 ),
@@ -1735,6 +1742,14 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._resetPending = false;
 		this._pathTracer.reset();
+		if ( this._sceneChanged ) {
+
+			const { bvh } = this._bvhData;
+			const { min, max } = bvh.getBoundingBox( _sceneBounds ).applyMatrix4( bvh.matrixWorld );
+			this._context.sceneSize.value = min.distanceTo( max );
+
+		}
+
 		this._context.lightCache?.reset( this._renderer, this._sceneChanged );
 		this._sceneChanged = false;
 		this._denoiser?.reset();

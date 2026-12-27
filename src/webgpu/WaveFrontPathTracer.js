@@ -34,6 +34,9 @@ const MAX_RAY_DATA_COUNT = Math.floor( MAX_BUFFER_SIZE / ( rayDataStruct.getLeng
 
 const LOW_RES_ITERATIONS = 4;
 
+// the light cache updates once per bounce, and few paths are longer than this
+const PATH_UPDATES = 8;
+
 const MAX_SAMPLE_ITERATIONS = 32;
 
 const SAMPLE_COUNT_READBACK_INTERVAL_MS = 250;
@@ -43,6 +46,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 	constructor( renderer, context ) {
 
 		super( renderer, context );
+		context.pathUpdates.value = PATH_UPDATES;
 
 		// options
 		this.globalSeed = 0;
