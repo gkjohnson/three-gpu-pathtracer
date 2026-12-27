@@ -2,7 +2,7 @@ import { StorageBufferAttribute } from 'three/webgpu';
 import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { contextProxy, wgslTagFn, wgslTagCode } from 'three-mesh-bvh/webgpu';
-import { rayDataStruct, slotListsStruct, SLOT_LIST_COUNT, SHADE_LIST } from './structs.js';
+import { rayDataStruct, intersectionResultStruct, slotListsStruct, SLOT_LIST_COUNT, SHADE_LIST, SORTED_LIST } from './structs.js';
 import { ifFeature } from '../../nodes/features.js';
 
 // Sorts the path slots by material graph so neighboring MaterialKernel threads run the same graph. A counting sort, as
@@ -18,8 +18,8 @@ export class SortByMaterialKernel extends ComputeKernel {
 			keyCount: uniform( 1, 'uint' ),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ).toReadOnly(),
+			rayIntersectionsStorage: storage( new StorageBufferAttribute( 1, 1 ), intersectionResultStruct ).toReadOnly(),
 			materialSortOffsets: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toAtomic(),
-			materialSortIndices: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ),
 			slotLists: storageStruct( new StorageBufferAttribute( 1, 1 ), slotListsStruct ),
 
 			globalId: globalId,
@@ -59,8 +59,7 @@ export class SortByMaterialKernel extends ComputeKernel {
 			var key = 0u;
 			${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
 				// medium walks and fog scatters have no material
-				let objectIndex = rayDataStorage[ index ].hit.objectIndex;
-				var isSurfaceHit = objectIndex >= 0;
+				var isSurfaceHit = true;
 				${ ifFeature( 'SUBSURFACE' )/* wgsl */`
 					isSurfaceHit = isSurfaceHit && rayDataStorage[ index ].walkPending == 0u;
 				` }
@@ -69,6 +68,7 @@ export class SortByMaterialKernel extends ComputeKernel {
 				` }
 				if ( isSurfaceHit ) {
 
+					let objectIndex = ${ params.rayIntersectionsStorage }[ u32( rayDataStorage[ index ].rayIntersectionIndex ) ].objectIndex;
 					let materialIndex = ${ objectsStorage }[ u32( objectIndex ) ].materialIndex;
 					key = u32( ${ materialsStorage }[ materialIndex ].graphIndex + 1 );
 
@@ -78,7 +78,7 @@ export class SortByMaterialKernel extends ComputeKernel {
 			${ pass === 'write' ? wgslTagCode/* wgsl */`
 
 				let position = atomicAdd( &${ params.materialSortOffsets }[ key ], 1u );
-				${ params.materialSortIndices }[ position ] = index;
+				${ params.slotLists }.slots[ ${ SORTED_LIST }u * listStride + position ] = index;
 
 			` : wgslTagCode/* wgsl */`
 
