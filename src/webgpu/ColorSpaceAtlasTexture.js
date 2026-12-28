@@ -65,13 +65,6 @@ export class ColorSpaceAtlasTexture {
 
 	}
 
-	// whether the texture is one the atlases' functions read
-	isAtlasTexture( texture ) {
-
-		return [ this.linearAtlas, this.srgbAtlas ].some( atlas => texture === atlas.texture || texture === atlas.textureInfo );
-
-	}
-
 	setTextures( renderer, textures ) {
 
 		const { linearAtlas, srgbAtlas } = this;

@@ -174,6 +174,15 @@ function skylineInsert( nodes, w, h, pageWidth, pageHeight ) {
 
 }
 
+// Creates a texture with one texel of packed info per texture
+function createTextureInfo( count ) {
+
+	const textureInfo = new DataTexture( new Uint32Array( count * 4 ), count, 1, RGBAIntegerFormat, UnsignedIntType );
+	textureInfo.isPathTracerAtlasTexture = true;
+	return textureInfo;
+
+}
+
 // Packs a set of textures into one or more atlas pages and exposes both the
 // packed texture and a Uint32Array of per-texture info ( atlas bounds + page )
 // suitable for upload as a uniform array.
@@ -214,9 +223,8 @@ export class AtlasTexture {
 			...options,
 		} );
 		this.texture.isArrayTexture = true;
-
-		// one texel of packed info per texture
-		this.textureInfo = new DataTexture( new Uint32Array( 4 ), 1, 1, RGBAIntegerFormat, UnsignedIntType );
+		this.texture.isPathTracerAtlasTexture = true;
+		this.textureInfo = createTextureInfo( 1 );
 
 		// the functions reading the atlas
 		this.textureInfoNode = texture( this.textureInfo );
@@ -393,7 +401,7 @@ export class AtlasTexture {
 		if ( this.textureInfo.image.width !== width ) {
 
 			this.textureInfo.dispose();
-			this.textureInfo = new DataTexture( new Uint32Array( width * 4 ), width, 1, RGBAIntegerFormat, UnsignedIntType );
+			this.textureInfo = createTextureInfo( width );
 			this.textureInfoNode.value = this.textureInfo;
 
 		}
