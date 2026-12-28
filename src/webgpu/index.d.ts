@@ -173,6 +173,21 @@ export class LightCache {
 
 }
 
+export interface SpatialLightCacheOptions {
+
+	capacity?: number;
+	refreshChance?: number;
+	minSamples?: number;
+	historyDecay?: number;
+
+}
+
+export class SpatialLightCache extends LightCache {
+
+	constructor( options?: SpatialLightCacheOptions );
+
+}
+
 // path tracer
 
 export interface SampleCounts {
