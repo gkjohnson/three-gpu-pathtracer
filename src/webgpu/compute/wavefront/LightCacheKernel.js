@@ -3,9 +3,9 @@ import { ComputeKernel } from '../ComputeKernel.js';
 import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { rngInit } from '../../nodes/random.wgsl.js';
-import { clampPathContributionFunc } from '../../nodes/utils.wgsl.js';
-import { ifLightCache } from '../../nodes/features.js';
-import { rayDataStruct, slotListsStruct, NO_PIXEL, SLOT_LIST_COUNT, TRACED_LIST } from './structs.js';
+import { ifFeature, ifLightCache } from '../../nodes/features.js';
+import { rayDataStruct, intersectionResultStruct, slotListsStruct, NO_PIXEL, SLOT_LIST_COUNT, TRACED_LIST } from './structs.js';
+import { getTraceHitFn } from './traceHit.wgsl.js';
 import { lightCacheRecordStruct, MAX_CACHE_SURFACES, MIN_CACHE_WEIGHT } from '../../nodes/structs.wgsl.js';
 
 // Reads and fills the light cache between LogicKernel and MaterialKernel. At a new hit it reads the cached light, and for a
@@ -19,6 +19,7 @@ export class LightCacheKernel extends ComputeKernel {
 
 			slotLists: storageStruct( new StorageBufferAttribute( 1, 1 ), slotListsStruct ),
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
+			rayIntersectionsStorage: storage( new StorageBufferAttribute( 1, 1 ), intersectionResultStruct ).toReadOnly(),
 			records: storage( new StorageBufferAttribute( 1, 1 ), lightCacheRecordStruct ),
 
 			globalId: globalId,
@@ -44,7 +45,7 @@ export class LightCacheKernel extends ComputeKernel {
 					let index = ${ params.slotLists }.slots[ ${ TRACED_LIST }u * listStride + globalId.x ];
 					let rayDataStorage = &${ params.rayDataStorage };
 					let records = &${ params.records };
-					let bounce = rayDataStorage[ index ].hit.bounce;
+					let bounce = rayDataStorage[ index ].bounce;
 
 					// a new path starts without records
 					let firstRecord = index * ${ MAX_CACHE_SURFACES }u;
@@ -57,6 +58,17 @@ export class LightCacheKernel extends ComputeKernel {
 
 					let isFinished = rayDataStorage[ index ].pixelIndex == ${ NO_PIXEL }u;
 
+					// medium walks and fog scatters aren't at a surface
+					var isSurfaceHit = ! isFinished;
+					var subsurfaceBounces = 0u;
+					${ ifFeature( 'SUBSURFACE' )/* wgsl */`
+						isSurfaceHit = isSurfaceHit && rayDataStorage[ index ].walkPending == 0u;
+						subsurfaceBounces = rayDataStorage[ index ].subsurfaceBounces;
+					` }
+					${ ifFeature( 'FOG' )/* wgsl */`
+						isSurfaceHit = isSurfaceHit && rayDataStorage[ index ].fogScatter == 0u;
+					` }
+
 					// finish the last hit's record, if MaterialKernel found its surface can be cached
 					let cacheReflectance = rayDataStorage[ index ].cacheReflectance;
 					rayDataStorage[ index ].cacheReflectance = 0u;
@@ -68,18 +80,21 @@ export class LightCacheKernel extends ComputeKernel {
 						let weight = throughput * rootReflectance * rootReflectance;
 						if ( records[ record ].cell != - 1 && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) ) ) {
 
-							// the surface's own emission isn't part of the light it reflects
-							let emission = ${ clampPathContributionFunc }( throughput * rayDataStorage[ index ].emission, bounce - 1u );
-							records[ record ].colorBefore = records[ record ].colorBefore + emission;
+							// include the surface's own emission, so subtracting "colorBefore" later keeps it out of the cache
+							records[ record ].colorBefore = records[ record ].colorBefore + rayDataStorage[ index ].emittedLight;
 							records[ record ].weight = weight;
 							surfaceCount ++;
 
-							// a path that ended at the surface, with a zeroed pdf, traced no ray from it
-							if ( rayDataStorage[ index ].scatterPdf > 0.0 ) {
+							// a path that ended at the surface, with a zeroed throughput, traced no ray from it
+							if ( any( rayDataStorage[ index ].throughputColor > vec3f( 0.0 ) ) ) {
 
-								// "hit.dist" isn't set when the path left the scene or scattered in fog
-								let hitNothing = isFinished || rayDataStorage[ index ].fogScatter != 0u;
-								let distance = select( rayDataStorage[ index ].hit.dist, - 1.0, hitNothing );
+								var distance = - 1.0;
+								if ( isSurfaceHit ) {
+
+									distance = ${ params.rayIntersectionsStorage }[ u32( rayDataStorage[ index ].rayIntersectionIndex ) ].dist;
+
+								}
+
 								${ addDistanceFn }( records[ record ].cell, distance );
 
 							}
@@ -101,16 +116,17 @@ export class LightCacheKernel extends ComputeKernel {
 
 						surfaceCount = 0u;
 
-					} else if ( rayDataStorage[ index ].walkPending == 0u && rayDataStorage[ index ].fogScatter == 0u ) {
+					} else if ( isSurfaceHit ) {
 
-						// a new surface hit. The struct is read from the buffer, not the pointer alias, which Safari fails to compile
-						let hit = ${ params.rayDataStorage }[ index ].hit;
+						// a new surface hit
+						let traceResult = ${ params.rayIntersectionsStorage }[ u32( rayDataStorage[ index ].rayIntersectionIndex ) ];
+						let hit = ${ getTraceHitFn }( traceResult, bounce );
 						let rayDistance = rayDataStorage[ index ].rayStart + hit.dist;
 						let position = rayDataStorage[ index ].origin + rayDataStorage[ index ].direction * rayDistance;
 
 						let pixelIndex = rayDataStorage[ index ].pixelIndex;
 						let indexUV = vec2u( pixelIndex >> 16, pixelIndex & 0xFFFF );
-						let rngIndex = bounce + rayDataStorage[ index ].alphaDepth + rayDataStorage[ index ].subsurfaceBounces;
+						let rngIndex = bounce + rayDataStorage[ index ].alphaDepth + subsurfaceBounces;
 						${ rngInit }( globalSeed, indexUV, rayDataStorage[ index ].sampleIndex, rngIndex );
 
 						let light = ${ getLightFn }( position, hit, rayDistance, rayDataStorage[ index ].misPdf );
@@ -124,9 +140,7 @@ export class LightCacheKernel extends ComputeKernel {
 
 						}
 
-						// passed to MaterialKernel in fields it fills in itself later
-						rayDataStorage[ index ].lightEvalColor = light.rgb;
-						rayDataStorage[ index ].lightEvalPdf = light.a;
+						rayDataStorage[ index ].cachedLight = light;
 
 					}
 
