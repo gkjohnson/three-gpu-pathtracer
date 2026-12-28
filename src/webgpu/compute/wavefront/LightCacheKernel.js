@@ -71,13 +71,12 @@ export class LightCacheKernel extends ComputeKernel {
 
 					// finish the last hit's record, if MaterialKernel found its surface can be cached
 					let cacheReflectance = rayDataStorage[ index ].cacheReflectance;
-					rayDataStorage[ index ].cacheReflectance = 0u;
-					if ( bounce > 0u && cacheReflectance != 0u && surfaceCount < ${ MAX_CACHE_SURFACES }u ) {
+					rayDataStorage[ index ].cacheReflectance = vec3f( 0.0 );
+					if ( bounce > 0u && any( cacheReflectance > vec3f( 0.0 ) ) && surfaceCount < ${ MAX_CACHE_SURFACES }u ) {
 
 						let record = firstRecord + surfaceCount;
 						let throughput = records[ record ].weight;
-						let rootReflectance = unpack4x8unorm( cacheReflectance ).rgb;
-						let weight = throughput * rootReflectance * rootReflectance;
+						let weight = throughput * cacheReflectance;
 						if ( records[ record ].cell != - 1 && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) ) ) {
 
 							// include the surface's own emission, so subtracting "colorBefore" later keeps it out of the cache

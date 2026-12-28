@@ -339,7 +339,7 @@ export class MaterialKernel extends ComputeKernel {
 
 								}
 
-								rayDataStorage[ index ].cacheReflectance = pack4x8unorm( vec4f( sqrt( reflectance.rgb ), 1.0 ) );
+								rayDataStorage[ index ].cacheReflectance = reflectance.rgb;
 								rayDataStorage[ index ].emittedLight = emittedLight;
 
 							}
