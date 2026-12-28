@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: Normal and bump maps lighting surfaces from behind.
 - WebGPUPathTracer: Emissive meshes and area lights close behind transmissive objects hidden with "visibleToShadowRays" being counted almost twice.
 - WebGPUPathTracer: "frameTime" counting time spent on the update before it, which kept the adaptive frame budget too low.
+- WebGPUPathTracer: NaN pixels with objects scaled to zero on an axis, which are now skipped.
 
 ## [0.0.31] - 2026.12.10
 ### Changed

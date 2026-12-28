@@ -465,11 +465,18 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 				fn transformRay( ray: ptr<function, ${ rayStruct }>, objectIndex: u32 ) -> bool {
 
 					let toLocal = ${ storage.objects }[ objectIndex ].inverseMatrixWorld;
-					ray.origin = ( toLocal * vec4f( ray.origin, 1.0 ) ).xyz;
-					ray.direction = ( toLocal * vec4f( ray.direction, 0.0 ) ).xyz;
+					let direction = ( toLocal * vec4f( ray.direction, 0.0 ) ).xyz;
 
-					let len = length( ray.direction );
-					ray.direction /= len;
+					// an object scaled to zero has no inverse, so the ray has no direction in its space and hits would be NaN
+					let len = length( direction );
+					if ( ! ( len > 0.0 ) ) {
+
+						return false;
+
+					}
+
+					ray.origin = ( toLocal * vec4f( ray.origin, 1.0 ) ).xyz;
+					ray.direction = direction / len;
 					${ scratchRayScalar } = 1.0 / len;
 					${ currentObjectIndex } = objectIndex;
 					return true;
