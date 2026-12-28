@@ -173,7 +173,16 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		// TODO: denoise the alpha with OIDN 2, as OIDN 3 does. oidn-webgpu's "denoiseAlpha" runs as a
 		// second pass, but its "_updatePasses" doesn't rebuild its shaders when the option changes
-		const pass = this.useAuxiliaryBuffers && aux ? this._denoiseAux( target, aux ) : this.denoise( target );
+		let pass;
+		if ( this.useAuxiliaryBuffers && aux ) {
+
+			pass = this._denoiseAux( target, aux );
+
+		} else {
+
+			pass = this.denoise( target );
+
+		}
 
 		// a failure, such as the weights failing to download, is reported once rather than every frame
 		pass.catch( error => {
@@ -536,8 +545,9 @@ export class OIDNDenoiser extends EventDispatcher {
 		}
 
 		// OIDN 3 writes the color's half floats, and OIDN 2 floats
+		const halfFloats = output.format === 'float16' ? 1 : 0;
 		device.queue.writeBuffer( this._paramsBuffer, 0, new Float32Array( [ fade ] ) );
-		device.queue.writeBuffer( this._paramsBuffer, 4, new Uint32Array( [ output.format === 'float16' ? 1 : 0 ] ) );
+		device.queue.writeBuffer( this._paramsBuffer, 4, new Uint32Array( [ halfFloats ] ) );
 
 		const bindGroup = device.createBindGroup( {
 			layout: this._resultPipeline.getBindGroupLayout( 0 ),

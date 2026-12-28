@@ -177,7 +177,15 @@ async function init() {
 
 function updateDenoiser() {
 
-	pathTracer.setDenoiser( params.denoise ? denoisers[ params.denoiser ] : null );
+	if ( params.denoise ) {
+
+		pathTracer.setDenoiser( denoisers[ params.denoiser ] );
+
+	} else {
+
+		pathTracer.setDenoiser( null );
+
+	}
 
 }
 
