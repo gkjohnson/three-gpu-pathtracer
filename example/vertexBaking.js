@@ -26,10 +26,8 @@ import { VertexLightBaker } from 'three-gpu-pathtracer/webgpu';
 
 const POINSETTIA_URL = 'https://raw.githubusercontent.com/gkjohnson/3d-demo-data/main/models/generated/poinsettia/scene.glb';
 
-const MODELS = {
-	'Poinsettia': loadPoinsettia,
-	'Torus Knot': createKnot,
-};
+const POINSETTIA = 'Poinsettia';
+const TORUS_KNOT = 'Torus Knot';
 
 const BOX_SIZE = 3;
 const CEILING_INTENSITY = 3;
@@ -38,7 +36,7 @@ const CEILING_INTENSITY = 3;
 const PLANT_SCALE = 4;
 
 const params = {
-	model: new URLSearchParams( window.location.search ).get( 'model' ) ?? 'Poinsettia',
+	model: new URLSearchParams( window.location.search ).get( 'model' ) ?? POINSETTIA,
 	view: 'baked',
 };
 
@@ -69,7 +67,15 @@ async function init() {
 	document.body.appendChild( renderer.domElement );
 
 	const model = createBox();
-	model.add( await MODELS[ params.model ]() );
+	if ( params.model === TORUS_KNOT ) {
+
+		model.add( createKnot() );
+
+	} else {
+
+		model.add( await loadPoinsettia() );
+
+	}
 
 	baker = new VertexLightBaker( renderer );
 	baker.maxSamples = 128;
@@ -102,7 +108,7 @@ async function init() {
 	new OrbitControls( camera, renderer.domElement );
 
 	const gui = new GUI();
-	gui.add( params, 'model', Object.keys( MODELS ) ).onChange( model => {
+	gui.add( params, 'model', [ POINSETTIA, TORUS_KNOT ] ).onChange( model => {
 
 		// reload the page with the model
 		window.location.search = new URLSearchParams( { model } );
