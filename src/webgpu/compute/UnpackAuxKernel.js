@@ -1,5 +1,5 @@
 import { ComputeKernel } from './ComputeKernel.js';
-import { textureStore, globalId } from 'three/tsl';
+import { textureStore, uniform, globalId } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { createAuxImageTarget, createAuxTarget } from './targets.js';
 import { unpackAuxAlbedoFn, unpackAuxNormalFn, AUX_LAYERS } from '../nodes/auxiliary.wgsl.js';
@@ -13,6 +13,9 @@ export class UnpackAuxKernel extends ComputeKernel {
 			auxTarget: textureStore( createAuxTarget() ).toReadOnly(),
 			albedoTarget: textureStore( createAuxImageTarget() ).toWriteOnly(),
 			normalTarget: textureStore( createAuxImageTarget() ).toWriteOnly(),
+
+			// 1 writes the normals in [-1,1] rather than [0,1]
+			signedNormals: uniform( 0, 'uint' ),
 			globalId: globalId,
 		};
 
@@ -33,8 +36,15 @@ export class UnpackAuxKernel extends ComputeKernel {
 
 				}
 
+				var normal = ${ unpackAuxNormalFn }( packed );
+				if ( ${ params.signedNormals } == 1u ) {
+
+					normal = normal * 2.0 - 1.0;
+
+				}
+
 				textureStore( ${ params.albedoTarget }, globalId.xy, vec4f( ${ unpackAuxAlbedoFn }( packed ), 1.0 ) );
-				textureStore( ${ params.normalTarget }, globalId.xy, vec4f( ${ unpackAuxNormalFn }( packed ), 1.0 ) );
+				textureStore( ${ params.normalTarget }, globalId.xy, vec4f( normal, 1.0 ) );
 
 			}
 		`;

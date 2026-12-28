@@ -1,6 +1,5 @@
 import { EventDispatcher, ExternalTexture } from 'three/webgpu';
 import { UnpackAuxKernel } from '../compute/UnpackAuxKernel.js';
-import { SignNormalsKernel } from '../compute/SignNormalsKernel.js';
 import { createAuxImageTarget } from '../compute/targets.js';
 
 /** @import { StorageArrayTexture, Texture, WebGPURenderer } from 'three/webgpu' */
@@ -145,10 +144,6 @@ export class OIDNDenoiser extends EventDispatcher {
 		this._albedoTarget = createAuxImageTarget( 'Denoiser Albedo' );
 		this._normalTarget = createAuxImageTarget( 'Denoiser Normal' );
 
-		// the signed normals OIDN 3 takes
-		this._signNormalsKernel = new SignNormalsKernel().setWorkgroupSize( 8, 8, 1 );
-		this._signedNormalTarget = createAuxImageTarget( 'Denoiser Signed Normal' );
-
 	}
 
 	/**
@@ -178,18 +173,10 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		// TODO: denoise the alpha with OIDN 2, as OIDN 3 does. oidn-webgpu's "denoiseAlpha" runs as a
 		// second pass, but its "_updatePasses" doesn't rebuild its shaders when the option changes
-		let albedo = null;
-		let normal = null;
-		if ( this.useAuxiliaryBuffers && aux ) {
-
-			this._unpackAux( aux );
-			albedo = this._albedoTarget;
-			normal = this._normalTarget;
-
-		}
+		const pass = this.useAuxiliaryBuffers && aux ? this._denoiseAux( target, aux ) : this.denoise( target );
 
 		// a failure, such as the weights failing to download, is reported once rather than every frame
-		this.denoise( target, albedo, normal ).catch( error => {
+		pass.catch( error => {
 
 			this._failed = true;
 			this.dispatchEvent( { type: 'error', error } );
@@ -202,8 +189,8 @@ export class OIDNDenoiser extends EventDispatcher {
 
 	/**
 	 * Runs a pass unless one is already running or finished. The optional albedo and normal
-	 * buffers guide the filter and select the guided model. Both hold [0,1] values, with normals
-	 * mapped so a flat normal is (0.5, 0.5, 1).
+	 * buffers guide the filter and select the guided model. The albedo is in [0,1], and the normals
+	 * are in [0,1] for OIDN 2, where a flat normal is (0.5, 0.5, 1), or [-1,1] for OIDN 3.
 	 *
 	 * @param {Texture} color - The path traced result, in linear HDR.
 	 * @param {Texture|null} albedo
@@ -211,15 +198,40 @@ export class OIDNDenoiser extends EventDispatcher {
 	 */
 	async denoise( color, albedo = null, normal = null ) {
 
+		const unet = await this._startPass( Boolean( albedo && normal ) );
+		if ( unet ) {
+
+			await this._runPass( unet, color, albedo, normal );
+
+		}
+
+	}
+
+	// runs a guided pass with the path tracer's auxiliary target
+	async _denoiseAux( color, aux ) {
+
+		const unet = await this._startPass( true );
+		if ( unet ) {
+
+			const signedNormals = unet.getRuntimeInfo().modelFamily === SPATIAL_MODEL_FAMILY;
+			this._unpackAux( aux, signedNormals );
+			await this._runPass( unet, color, this._albedoTarget, this._normalTarget );
+
+		}
+
+	}
+
+	// Marks a pass as running and loads its model. Returns null if a pass can't start, or was reset meanwhile
+	async _startPass( useAux ) {
+
 		if ( this._complete || this._running ) {
 
-			return;
+			return null;
 
 		}
 
 		this._running = true;
 
-		const useAux = Boolean( albedo && normal );
 		const requestId = ++ this._requestId;
 
 		let unet;
@@ -238,20 +250,20 @@ export class OIDNDenoiser extends EventDispatcher {
 		// bail if a reset or a newer call took over while the weights downloaded
 		if ( requestId !== this._requestId || ! this._running ) {
 
-			return;
+			return null;
 
 		}
+
+		return unet;
+
+	}
+
+	async _runPass( unet, color, albedo, normal ) {
 
 		const inputs = { color: this._getInput( color ) };
 
 		// the guided model needs both buffers, and the color only model must not be given them
-		if ( useAux ) {
-
-			if ( unet.getRuntimeInfo().modelFamily === SPATIAL_MODEL_FAMILY ) {
-
-				normal = this._signNormals( normal );
-
-			}
+		if ( albedo && normal ) {
 
 			inputs.albedo = this._getInput( albedo );
 			inputs.normal = this._getInput( normal );
@@ -341,7 +353,6 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		this.reset();
 		this._unpackAuxKernel.dispose();
-		this._signNormalsKernel.dispose();
 		this._paramsBuffer?.destroy();
 		this._paramsBuffer = null;
 		this._resultPipeline = null;
@@ -373,7 +384,7 @@ export class OIDNDenoiser extends EventDispatcher {
 
 	// Unpacks the path tracer's auxiliary target into albedo and normal textures, since oidn-webgpu
 	// reads every input as the same kind as the color texture
-	_unpackAux( aux ) {
+	_unpackAux( aux, signedNormals ) {
 
 		const { renderer, _unpackAuxKernel, _albedoTarget, _normalTarget } = this;
 		const { width, height } = aux.image;
@@ -384,21 +395,8 @@ export class OIDNDenoiser extends EventDispatcher {
 		_unpackAuxKernel.auxTarget = aux;
 		_unpackAuxKernel.albedoTarget = _albedoTarget;
 		_unpackAuxKernel.normalTarget = _normalTarget;
+		_unpackAuxKernel.signedNormals = signedNormals ? 1 : 0;
 		renderer.compute( _unpackAuxKernel.kernel, _unpackAuxKernel.getDispatchSize( width, height ) );
-
-	}
-
-	// maps normals from [0,1] to the [-1,1] OIDN 3 takes
-	_signNormals( normal ) {
-
-		const { renderer, _signNormalsKernel, _signedNormalTarget } = this;
-		const { width, height } = normal;
-
-		_signedNormalTarget.setSize( width, height );
-		_signNormalsKernel.normalTexture = normal;
-		_signNormalsKernel.signedTarget = _signedNormalTarget;
-		renderer.compute( _signNormalsKernel.kernel, _signNormalsKernel.getDispatchSize( width, height ) );
-		return _signedNormalTarget;
 
 	}
 
@@ -407,7 +405,6 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		this._albedoTarget.dispose();
 		this._normalTarget.dispose();
-		this._signedNormalTarget.dispose();
 
 	}
 
