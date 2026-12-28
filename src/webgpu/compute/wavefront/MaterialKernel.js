@@ -4,11 +4,11 @@ import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
 import { rngInit, rand1, rand2, RNG_INDEX_ALPHA_TEST, RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_MEDIUM_DIRECTION, RNG_INDEX_MEDIUM_DISTANCE } from '../../nodes/random.wgsl.js';
 import {
-	rayDataStruct, traceQueuedRayStruct, rayQueueStruct, slotListsStruct,
+	rayDataStruct, traceQueuedRayStruct, queuedShadowRayStruct, rayQueueStruct, shadowRayQueueStruct, slotListsStruct,
 	SLOT_LIST_COUNT, TRACED_LIST, SHADE_LIST,
 } from './structs.js';
 import {
-	mediumStruct, mediumStackStruct, addToMediumStackFn, removeFromMediumStackFn, getCombinedMediumFn, getSubsurfaceMediumFn,
+	addToMediumStackFn, removeFromMediumStackFn, getCombinedMediumFn, getSubsurfaceMediumFn,
 	isSubsurfaceMaterialFn, getShadowMediumStackFn, getShadowMediumDepthFn, sampleFogDistanceFn,
 } from '../../nodes/medium.wgsl.js';
 import { sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../../nodes/sampling.wgsl.js';
@@ -17,7 +17,7 @@ import { scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.w
 import { countBounceFn } from '../../nodes/bounceCounts.wgsl.js';
 import { isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
-import { ifFeature, ifLightCache } from '../../nodes/features.js';
+import { ifFeature, ifLightCache, ifMedium } from '../../nodes/features.js';
 
 // Pure material evaluation: live slots evaluate the vertex staged by LogicKernel, a surface or a scatter event in
 // fog, sample the next direction, and enqueue the next bounce ray plus the NEE shadow ray toward the light
@@ -31,7 +31,7 @@ export class MaterialKernel extends ComputeKernel {
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
 			rayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
-			shadowRayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
+			shadowRayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), shadowRayQueueStruct ),
 			slotLists: storageStruct( new StorageBufferAttribute( 1, 1 ), slotListsStruct ),
 			materialSortIndices: storage( new StorageBufferAttribute( 1, 1 ), 'uint' ).toReadOnly(),
 
@@ -58,19 +58,17 @@ export class MaterialKernel extends ComputeKernel {
 		const maxFogBounces = contextProxy( 'maxFogBounces' );
 
 		// Queues the NEE shadow ray toward the light LogicKernel selected, from the hit point and its normal ( zero in
-		// fog ), starting in the given media, and returns its index in the queue. A whole struct is written to the
-		// buffer, which Safari needs
+		// fog ), and returns its index in the queue. A whole struct is written to the buffer, which Safari needs
 		const queueShadowRayFn = wgslTagFn/* wgsl */`
-			fn queueShadowRay( input: ${ rayDataStruct }, hitPoint: vec3f, hitNormal: vec3f, stack: ${ mediumStackStruct } ) -> i32 {
+			fn queueShadowRay( input: ${ rayDataStruct }, hitPoint: vec3f, hitNormal: vec3f ) -> i32 {
 
 				var shadowRay: ${ rayStruct };
 				${ getShadowRayFn }( hitPoint, hitNormal, input.lightDirection, input.lightDist, &shadowRay );
 
-				var queuedRay: ${ traceQueuedRayStruct };
+				var queuedRay: ${ queuedShadowRayStruct };
 				queuedRay.origin = shadowRay.origin;
 				queuedRay.direction = shadowRay.direction;
 				queuedRay.maxDist = shadowRay.maxDist;
-				queuedRay.mediumDepth = ${ getShadowMediumDepthFn }( stack, queuedRay.maxDist );
 
 				let shadowIndex = atomicAdd( &${ params.shadowRayQueue }.length, 1u );
 				${ params.shadowRayQueue }.rays[ shadowIndex ] = queuedRay;
@@ -80,18 +78,21 @@ export class MaterialKernel extends ComputeKernel {
 		`;
 
 		// Queues the path's next segment to be traced, in fog up to a scatter distance sampled with the segment's own
-		// random sequence index, which LogicKernel resolves. A whole struct is written to the buffer, which Safari needs
+		// random sequence index, which LogicKernel resolves. The path's medium has to be up to date in the buffer. A whole
+		// struct is written to the buffer, which Safari needs
 		const queueRayFn = wgslTagFn/* wgsl */`
 			fn queueRay(
 				index: u32, input: ${ rayDataStruct }, origin: vec3f, direction: vec3f, rngIndex: u32, maxDist: f32,
-				medium: ${ mediumStruct }, throughput: vec3f, isCameraPath: u32,
+				throughput: vec3f, isCameraPath: u32,
 			) -> void {
 
 				let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
 				${ rngInit }( ${ params.globalSeed }, indexUV, input.sampleIndex, rngIndex );
 				var scatterDist = 0.0;
 				${ ifFeature( 'FOG' )/* wgsl */`
+					let medium = ${ params.rayDataStorage }[ index ].medium;
 					scatterDist = ${ sampleFogDistanceFn }( medium, throughput, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DISTANCE } ) );
+					${ params.rayDataStorage }[ index ].scatterDist = scatterDist;
 				` }
 
 				var queuedRay: ${ traceQueuedRayStruct };
@@ -103,7 +104,6 @@ export class MaterialKernel extends ComputeKernel {
 				let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );
 				${ params.rayQueue }.rays[ rayIndex ] = queuedRay;
 				${ params.rayDataStorage }[ index ].rayIntersectionIndex = i32( rayIndex );
-				${ params.rayDataStorage }[ index ].scatterDist = scatterDist;
 
 			}
 		`;
@@ -139,14 +139,23 @@ export class MaterialKernel extends ComputeKernel {
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
 				let input = ${ params.rayDataStorage }[ index ];
-				if ( input.walkPending == 0u ) {
+				var isWalking = false;
+				var subsurfaceBounces = 0u;
+				${ ifFeature( 'SUBSURFACE' )/* wgsl */`
+					isWalking = input.walkPending != 0u;
+					subsurfaceBounces = input.subsurfaceBounces;
+				` }
+				if ( ! isWalking ) {
 
 					// evaluate the vertex staged by LogicKernel. Paths still walking a medium have none
 					let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
-					${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth + input.subsurfaceBounces );
+					${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth + subsurfaceBounces );
 
-					// the medium the path is in, which the bsdf sample may enter or exit
-					var medium = input.medium;
+					// the medium the path is in, which the bsdf sample may enter or exit, and the volumes its shadow ray starts in
+					${ ifMedium/* wgsl */`
+						var medium = input.medium;
+						var shadowStack = medium.stack;
+					` }
 					var throughputColor = input.throughputColor;
 
 					// The vertex's next direction, its evaluation toward the light LogicKernel selected, and where the
@@ -158,12 +167,10 @@ export class MaterialKernel extends ComputeKernel {
 					var bounceOrigin = input.origin;
 					var shadowHitPoint = input.origin;
 					var shadowHitNormal = vec3f( 0.0 );
-					var shadowStack = medium.stack;
 					var emission = vec3f( 0.0 );
 					var minPdf = input.minPdf;
 					var isCameraPath = 0u;
 					var keepsScatterPdf = false;
-					var fogBounces = input.fogBounces;
 					var bounceCounts = input.bounceCounts;
 					var isTerminated = false;
 
@@ -178,8 +185,9 @@ export class MaterialKernel extends ComputeKernel {
 							scatterRec.direction = ${ sampleHenyeyGreensteinFn }( input.direction, medium.anisotropy, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DIRECTION } ) );
 							scatterRec.pdf = ${ henyeyGreensteinPdfFn }( dot( input.direction, scatterRec.direction ), medium.anisotropy );
 							scatterRec.color = vec3f( scatterRec.pdf );
-							isTerminated = fogBounces >= ${ maxFogBounces };
-							fogBounces ++;
+							isTerminated = input.fogBounces >= ${ maxFogBounces };
+							rayDataStorage[ index ].fogBounces = input.fogBounces + 1u;
+							rayDataStorage[ index ].fogScatter = 0u;
 
 						} else
 					` } {
@@ -198,7 +206,9 @@ export class MaterialKernel extends ComputeKernel {
 						let blurRoughness = sqrt( clamp( 1.0 - ${ filterGlossy } * input.minPdf, 0.0, 1.0 ) ) * 0.5;
 
 						var surface = ${ getSurfaceRecordFn }( objectInfo.materialIndex, objectInfo.color, vertexData, input.hit, view, blurRoughness );
-						let materialMedium = ${ getMaterialMediumFn }( objectInfo.materialIndex );
+						${ ifMedium/* wgsl */`
+							let materialMedium = ${ getMaterialMediumFn }( objectInfo.materialIndex );
+						` }
 
 						// a matte surface hit by the camera ray renders as a fully transparent, behind the lights its
 						// segment passed, which stay opaque: at this point the result holds only those light hits
@@ -254,23 +264,27 @@ export class MaterialKernel extends ComputeKernel {
 							` }
 
 							let alphaOrigin = ${ offsetRayOriginFunc }( vertexData.position.xyz, input.direction, input.hit.normal );
-							if ( medium.subsurface != 0u ) {
+							${ ifFeature( 'SUBSURFACE' )/* wgsl */`
+								if ( medium.subsurface != 0u ) {
 
-								// inside a medium, SubsurfaceKernel walks on past the surface, from the surface. No fog
-								// distance is sampled for a walked segment
-								rayDataStorage[ index ].walkPending = 1u;
-								rayDataStorage[ index ].origin = alphaOrigin;
-								rayDataStorage[ index ].rayStart = 0.0;
-								rayDataStorage[ index ].scatterDist = 0.0;
+									// inside a medium, SubsurfaceKernel walks on past the surface, from the surface. No fog
+									// distance is sampled for a walked segment
+									rayDataStorage[ index ].walkPending = 1u;
+									rayDataStorage[ index ].origin = alphaOrigin;
+									rayDataStorage[ index ].rayStart = 0.0;
+									${ ifFeature( 'FOG' )/* wgsl */`
+										rayDataStorage[ index ].scatterDist = 0.0;
+									` }
 
-							} else {
+								} else
+							` } {
 
 								// the origin advanced to the hit point, so the remaining budget shrinks by the distance already
 								// traced. The ray keeps its origin, and only the queued traversal starts past the surface
 								let maxDist = max( input.maxDist - input.hit.dist, 0.0 );
 								${ queueRayFn }(
-									index, input, alphaOrigin, input.direction, input.hit.bounce + input.alphaDepth + 1u + input.subsurfaceBounces,
-									maxDist, medium, throughputColor, input.isCameraPath,
+									index, input, alphaOrigin, input.direction, input.hit.bounce + input.alphaDepth + 1u + subsurfaceBounces,
+									maxDist, throughputColor, input.isCameraPath,
 								);
 								rayDataStorage[ index ].rayStart = input.rayStart + input.hit.dist;
 								rayDataStorage[ index ].maxDist = maxDist;
@@ -339,7 +353,10 @@ export class MaterialKernel extends ComputeKernel {
 
 						// the previous vertex's light sample already passed a surface hidden from shadow rays, so this one
 						// skips lights behind it. Camera rays have no previous light sample
-						let isMISWeighted = input.hit.bounce > 0u && input.mediumScattered == 0u;
+						var isMISWeighted = input.hit.bounce > 0u;
+						${ ifFeature( 'SUBSURFACE' )/* wgsl */`
+							isMISWeighted = isMISWeighted && input.mediumScattered == 0u;
+						` }
 						let isShadowHidden = isMISWeighted && objectInfo.visibleToShadowRays == 0u;
 						let skipsLight = isShadowHidden && dot( input.lightDirection, input.hit.normal ) < 0.0;
 
@@ -351,10 +368,12 @@ export class MaterialKernel extends ComputeKernel {
 							lightEvalPdf = evalRec.pdf;
 							shadowHitPoint = vertexData.position.xyz;
 							shadowHitNormal = input.hit.normal;
-							shadowStack = ${ getShadowMediumStackFn }(
-								medium.stack, objectInfo.materialIndex, input.hit.side, ! materialMedium.volume,
-								input.direction, input.lightDirection, input.hit.normal,
-							);
+							${ ifMedium/* wgsl */`
+								shadowStack = ${ getShadowMediumStackFn }(
+									medium.stack, objectInfo.materialIndex, input.hit.side, ! materialMedium.volume,
+									input.direction, input.lightDirection, input.hit.normal,
+								);
+							` }
 
 						}
 
@@ -391,32 +410,34 @@ export class MaterialKernel extends ComputeKernel {
 						minPdf = min( input.minPdf, scatterRec.pdf );
 
 						// refracting through a volume's surface enters or exits it
-						if ( isTransmissive && materialMedium.volume ) {
+						${ ifMedium/* wgsl */`
+							if ( isTransmissive && materialMedium.volume ) {
 
-							var stack = medium.stack;
-							if ( input.hit.side > 0.0 ) {
+								var stack = medium.stack;
+								if ( input.hit.side > 0.0 ) {
 
-								${ addToMediumStackFn }( &stack, objectInfo.materialIndex );
+									${ addToMediumStackFn }( &stack, objectInfo.materialIndex );
 
-							} else {
+								} else {
 
-								${ removeFromMediumStackFn }( &stack, objectInfo.materialIndex );
+									${ removeFromMediumStackFn }( &stack, objectInfo.materialIndex );
+
+								}
+
+								// a subsurface volume isn't on the stack, refracting into one starts a walk through it
+								medium = ${ getCombinedMediumFn }( stack );
+								if ( input.hit.side > 0.0 && ${ isSubsurfaceMaterialFn }( objectInfo.materialIndex ) ) {
+
+									medium = ${ getSubsurfaceMediumFn }( objectInfo.materialIndex );
+									medium.stack = stack;
+
+								}
+
+								// a whole struct is written to the buffer, not through the pointer alias, which Safari fails to compile
+								${ params.rayDataStorage }[ index ].medium = medium;
 
 							}
-
-							// a subsurface volume isn't on the stack, refracting into one starts a walk through it
-							medium = ${ getCombinedMediumFn }( stack );
-							if ( input.hit.side > 0.0 && ${ isSubsurfaceMaterialFn }( objectInfo.materialIndex ) ) {
-
-								medium = ${ getSubsurfaceMediumFn }( objectInfo.materialIndex );
-								medium.stack = stack;
-
-							}
-
-							// a whole struct is written to the buffer, not through the pointer alias, which Safari fails to compile
-							${ params.rayDataStorage }[ index ].medium = medium;
-
-						}
+						` }
 
 						bounceOrigin = ${ offsetRayOriginFunc }( vertexData.position.xyz, scatterRec.direction, input.hit.normal );
 
@@ -454,10 +475,10 @@ export class MaterialKernel extends ComputeKernel {
 					rayDataStorage[ index ].isCameraPath = isCameraPath;
 					rayDataStorage[ index ].emission = emission;
 					rayDataStorage[ index ].hit.bounce = newBounce;
-					rayDataStorage[ index ].fogBounces = fogBounces;
 					rayDataStorage[ index ].bounceCounts = bounceCounts;
-					rayDataStorage[ index ].mediumScattered = 0u;
-					rayDataStorage[ index ].fogScatter = 0u;
+					${ ifFeature( 'SUBSURFACE' )/* wgsl */`
+						rayDataStorage[ index ].mediumScattered = 0u;
+					` }
 
 					// the NEE shadow ray below still resolves the vertex's direct light, so only
 					// the bounce segment is skipped for finished paths. Inside a medium, SubsurfaceKernel walks it
@@ -467,17 +488,21 @@ export class MaterialKernel extends ComputeKernel {
 						rayDataStorage[ index ].direction = scatterRec.direction;
 						rayDataStorage[ index ].rayStart = 0.0;
 						rayDataStorage[ index ].maxDist = 0.0;
-						if ( medium.subsurface != 0u ) {
+						${ ifFeature( 'SUBSURFACE' )/* wgsl */`
+							if ( medium.subsurface != 0u ) {
 
-							// no fog distance is sampled for a walked segment
-							rayDataStorage[ index ].walkPending = 1u;
-							rayDataStorage[ index ].scatterDist = 0.0;
+								// no fog distance is sampled for a walked segment
+								rayDataStorage[ index ].walkPending = 1u;
+								${ ifFeature( 'FOG' )/* wgsl */`
+									rayDataStorage[ index ].scatterDist = 0.0;
+								` }
 
-						} else {
+							} else
+						` } {
 
 							${ queueRayFn }(
-								index, input, bounceOrigin, scatterRec.direction, newBounce + input.alphaDepth + input.subsurfaceBounces,
-								0.0, medium, throughputColor * scatterRec.color / scatterRec.pdf, isCameraPath,
+								index, input, bounceOrigin, scatterRec.direction, newBounce + input.alphaDepth + subsurfaceBounces,
+								0.0, throughputColor * scatterRec.color / scatterRec.pdf, isCameraPath,
 							);
 
 						}
@@ -489,7 +514,13 @@ export class MaterialKernel extends ComputeKernel {
 
 						rayDataStorage[ index ].lightEvalColor = lightEvalColor;
 						rayDataStorage[ index ].lightEvalPdf = lightEvalPdf;
-						rayDataStorage[ index ].shadowRayIntersectionIndex = ${ queueShadowRayFn }( input, shadowHitPoint, shadowHitNormal, shadowStack );
+
+						let shadowIndex = ${ queueShadowRayFn }( input, shadowHitPoint, shadowHitNormal );
+						rayDataStorage[ index ].shadowRayIntersectionIndex = shadowIndex;
+						${ ifMedium/* wgsl */`
+							let shadowRays = &${ params.shadowRayQueue }.rays;
+							shadowRays[ shadowIndex ].mediumDepth = ${ getShadowMediumDepthFn }( shadowStack, shadowRays[ shadowIndex ].maxDist );
+						` }
 
 					} else {
 

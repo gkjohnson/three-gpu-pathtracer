@@ -14,7 +14,7 @@ import {
 import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sampleFogDistanceFn } from '../../nodes/medium.wgsl.js';
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
-import { ifFeature } from '../../nodes/features.js';
+import { ifFeature, ifMedium } from '../../nodes/features.js';
 
 // queue entries a free slot tries before waiting for the next round
 const PIXEL_QUEUE_POP_ATTEMPTS = 4;
@@ -175,25 +175,29 @@ export class CameraRayKernel extends ComputeKernel {
 				record.isCameraPath = 1u;
 				record.maxDist = ray.maxDist;
 				record.shadowRayIntersectionIndex = - 1;
-				record.dispersionWavelength = - ${ sampleDispersionWavelengthFunc }( ${ rand1 }( ${ RNG_INDEX_DISPERSION_WAVELENGTH } ) );
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					record.dispersionWavelength = - ${ sampleDispersionWavelengthFunc }( ${ rand1 }( ${ RNG_INDEX_DISPERSION_WAVELENGTH } ) );
+				` }
 
 				// the medium the camera ray starts in
-				var cameraStack = ${ getEmptyMediumStackFn }();
-				if ( ${ cameraInVolume } != 0u ) {
+				${ ifMedium/* wgsl */`
+					var cameraStack = ${ getEmptyMediumStackFn }();
+					if ( ${ cameraInVolume } != 0u ) {
 
-					cameraStack = ${ getMediumStackAtPointFn }( ray.origin );
+						cameraStack = ${ getMediumStackAtPointFn }( ray.origin );
 
-				}
+					}
 
-				record.medium = ${ getCombinedMediumFn }( cameraStack );
+					record.medium = ${ getCombinedMediumFn }( cameraStack );
+				` }
 
 				${ rngInit }( globalSeed, indexUV, samples, 0u );
 
 				var scatterDist = 0.0;
 				${ ifFeature( 'FOG' )/* wgsl */`
 					scatterDist = ${ sampleFogDistanceFn }( record.medium, record.throughputColor, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DISTANCE } ) );
+					record.scatterDist = scatterDist;
 				` }
-				record.scatterDist = scatterDist;
 
 				// queue the ray to be traced, in fog up to the scatter distance, as a whole struct like MaterialKernel
 				var queuedRay: ${ traceQueuedRayStruct };

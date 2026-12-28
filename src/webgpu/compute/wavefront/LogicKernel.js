@@ -19,7 +19,7 @@ import {
 	NO_PIXEL, SLOT_LIST_COUNT, TRACED_LIST, SHADE_LIST,
 } from './structs.js';
 import { getMediumSegmentWeightFn } from '../../nodes/medium.wgsl.js';
-import { ifFeature, ifLightCache } from '../../nodes/features.js';
+import { ifFeature, ifLightCache, ifMedium } from '../../nodes/features.js';
 import { SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 
 // Path logic over the persistent slot pool: resolves the previous frame's shadow and bounce trace
@@ -97,8 +97,13 @@ export class LogicKernel extends ComputeKernel {
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
 				let input = ${ params.rayDataStorage }[ index ];
+				var subsurfaceBounces = 0u;
+				${ ifFeature( 'SUBSURFACE' )/* wgsl */`
+					subsurfaceBounces = input.subsurfaceBounces;
+				` }
+
 				let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
-				${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth + input.subsurfaceBounces );
+				${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth + subsurfaceBounces );
 
 				var resultColor = input.resultColor;
 				var throughputColor = input.throughputColor;
@@ -146,7 +151,13 @@ export class LogicKernel extends ComputeKernel {
 
 				}
 
-				let isWalking = ! isTerminated && input.walkPending != 0u;
+				var isWalking = false;
+				var mediumScattered = false;
+				${ ifFeature( 'SUBSURFACE' )/* wgsl */`
+					isWalking = ! isTerminated && input.walkPending != 0u;
+					mediumScattered = input.mediumScattered != 0u;
+				` }
+
 				if ( isWalking ) {
 
 					// the walk hasn't reached a surface yet, so there's no hit to stage. Clear what was
@@ -165,18 +176,22 @@ export class LogicKernel extends ComputeKernel {
 
 					// the segment's medium weight. In fog it scatters at its sampled distance unless a surface is nearer, a
 					// vertex staged like a surface hit
-					throughputColor *= ${ getMediumSegmentWeightFn }( input.medium, throughputColor, input.scatterDist, surfaceDist );
+					var scatterDist = 0.0;
 					var segmentDist = surfaceDist;
 					var didHit = didHitSurface;
 					${ ifFeature( 'FOG' )/* wgsl */`
-						let isFogScatter = input.scatterDist > 0.0 && input.scatterDist < surfaceDist;
-						segmentDist = select( surfaceDist, input.scatterDist, isFogScatter );
+						scatterDist = input.scatterDist;
+						let isFogScatter = scatterDist > 0.0 && scatterDist < surfaceDist;
+						segmentDist = select( surfaceDist, scatterDist, isFogScatter );
 						didHit = didHitSurface || isFogScatter;
+					` }
+					${ ifMedium/* wgsl */`
+						throughputColor *= ${ getMediumSegmentWeightFn }( input.medium, throughputColor, scatterDist, surfaceDist );
 					` }
 
 					// MIS weights against the light sampling at the vertex this segment left. Camera segments have none,
 					// and neither do scatter events in a subsurface walk
-					let isMISWeighted = ${ misEnabled } != 0u && input.hit.bounce > 0u && input.mediumScattered == 0u;
+					let isMISWeighted = ${ misEnabled } != 0u && input.hit.bounce > 0u && ! mediumScattered;
 
 					// forward hits on area lights along the traced segment, which starts "rayStart" along the ray
 					let segmentLightHits = ${ getLightHitsFn }( input.origin, input.direction, input.rayStart, input.rayStart + segmentDist, throughputColor, input.misPdf, isMISWeighted, input.hit.bounce, input.misOrigin );
@@ -202,7 +217,7 @@ export class LogicKernel extends ComputeKernel {
 						${ ifFeature( 'FOG' )/* wgsl */`
 							if ( isFogScatter ) {
 
-								position = input.origin + input.direction * ( input.rayStart + input.scatterDist );
+								position = input.origin + input.direction * ( input.rayStart + scatterDist );
 								rayDataStorage[ index ].origin = position;
 
 							}
