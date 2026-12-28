@@ -1,6 +1,5 @@
 import {
 	MeshBasicMaterial,
-	MeshBasicNodeMaterial,
 	RenderTarget,
 	NoToneMapping,
 	QuadMesh,
@@ -8,13 +7,10 @@ import {
 	Color,
 	Matrix3,
 	DataTexture,
-	Texture,
 	RGBAIntegerFormat,
 	UnsignedIntType,
-	SRGBColorSpace,
-	NoColorSpace,
 } from 'three/webgpu';
-import { texture, vec4, sRGBTransferOETF } from 'three/tsl';
+import { texture } from 'three/tsl';
 import { sampleTexelFunc, getTextureSizeFunc } from './nodes/utils.wgsl.js';
 import { getTextureHash } from '../core/utils/sceneUpdateUtils.js';
 
@@ -178,6 +174,15 @@ function skylineInsert( nodes, w, h, pageWidth, pageHeight ) {
 
 }
 
+// Creates a texture with one texel of packed info per texture
+function createTextureInfo( count ) {
+
+	const textureInfo = new DataTexture( new Uint32Array( count * 4 ), count, 1, RGBAIntegerFormat, UnsignedIntType );
+	textureInfo.isPathTracerAtlasTexture = true;
+	return textureInfo;
+
+}
+
 // Packs a set of textures into one or more atlas pages and exposes both the
 // packed texture and a Uint32Array of per-texture info ( atlas bounds + page )
 // suitable for upload as a uniform array.
@@ -218,9 +223,8 @@ export class AtlasTexture {
 			...options,
 		} );
 		this.texture.isArrayTexture = true;
-
-		// one texel of packed info per texture
-		this.textureInfo = new DataTexture( new Uint32Array( 4 ), 1, 1, RGBAIntegerFormat, UnsignedIntType );
+		this.texture.isPathTracerAtlasTexture = true;
+		this.textureInfo = createTextureInfo( 1 );
 
 		// the functions reading the atlas
 		this.textureInfoNode = texture( this.textureInfo );
@@ -231,12 +235,6 @@ export class AtlasTexture {
 		this.placements = [];
 		this.quadMesh = new QuadMesh( new MeshBasicMaterial() );
 		this.quadMesh.material.blending = NoBlending;
-
-		// draws sRGB render target textures, which their format decodes, encoded back to sRGB
-		this.srgbMap = texture( new Texture() );
-		this.srgbQuadMesh = new QuadMesh( new MeshBasicNodeMaterial() );
-		this.srgbQuadMesh.material.blending = NoBlending;
-		this.srgbQuadMesh.material.colorNode = vec4( sRGBTransferOETF( this.srgbMap.rgb ), this.srgbMap.a );
 
 	}
 
@@ -311,7 +309,6 @@ export class AtlasTexture {
 		this.renderTarget.dispose();
 		this.textureInfo.dispose();
 		this.quadMesh.material.dispose();
-		this.srgbQuadMesh.material.dispose();
 
 	}
 
@@ -404,7 +401,7 @@ export class AtlasTexture {
 		if ( this.textureInfo.image.width !== width ) {
 
 			this.textureInfo.dispose();
-			this.textureInfo = new DataTexture( new Uint32Array( width * 4 ), width, 1, RGBAIntegerFormat, UnsignedIntType );
+			this.textureInfo = createTextureInfo( width );
 			this.textureInfoNode.value = this.textureInfo;
 
 		}
@@ -430,7 +427,7 @@ export class AtlasTexture {
 
 	_renderTextures( renderer, textures, placements ) {
 
-		const { quadMesh, srgbQuadMesh, srgbMap, renderTarget, width, height } = this;
+		const { quadMesh, renderTarget, width, height } = this;
 
 		// Save previous renderer state
 		const prevRenderTarget = renderer.getRenderTarget();
@@ -476,17 +473,8 @@ export class AtlasTexture {
 				texture.matrixAutoUpdate = false;
 				texture.channel = 0;
 
-				if ( texture.colorSpace === SRGBColorSpace ) {
-
-					srgbMap.value = texture;
-					srgbQuadMesh.render( renderer );
-
-				} else {
-
-					quadMesh.material.map = texture;
-					quadMesh.render( renderer );
-
-				}
+				quadMesh.material.map = texture;
+				quadMesh.render( renderer );
 
 				texture.matrixAutoUpdate = prevAutoUpdate;
 				texture.matrix.copy( _prevMatrix );
@@ -499,11 +487,6 @@ export class AtlasTexture {
 				clone.matrixAutoUpdate = false;
 				clone.matrix.identity();
 				clone.channel = 0;
-				if ( clone.colorSpace === SRGBColorSpace ) {
-
-					clone.colorSpace = NoColorSpace;
-
-				}
 
 				quadMesh.material.map = clone;
 				quadMesh.render( renderer );
@@ -518,7 +501,6 @@ export class AtlasTexture {
 		renderTarget.viewport.set( 0, 0, width, height );
 		renderTarget.scissor.set( 0, 0, width, height );
 		quadMesh.material.map = null;
-		srgbMap.value = null;
 		renderer.setClearColor( _prevClearColor, prevClearAlpha );
 		renderer.setScissorTest( prevScissorTest );
 		renderer.autoClear = prevAutoClear;
