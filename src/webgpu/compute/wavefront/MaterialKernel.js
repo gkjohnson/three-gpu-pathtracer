@@ -47,6 +47,7 @@ export class MaterialKernel extends ComputeKernel {
 		const isAuxSurfaceFn = contextProxyFn( 'shadingModel.fns.isAuxSurface' );
 		const isMatteFn = contextProxyFn( 'shadingModel.fns.isMatte' );
 		const getReflectanceFn = contextProxyFn( 'shadingModel.fns.getReflectance' );
+		const getUnshadowedLightFn = contextProxyFn( 'lightsInfo.getUnshadowedLight' );
 		const objectsStorage = contextProxy( 'bvhData.storage.objects' );
 
 		const filterGlossy = contextProxy( 'filterGlossy' );
@@ -58,9 +59,10 @@ export class MaterialKernel extends ComputeKernel {
 		const maxFogBounces = contextProxy( 'maxFogBounces' );
 
 		// Queues the NEE shadow ray toward the light LogicKernel selected, from the hit point and its normal ( zero in
-		// fog ), and returns its index in the queue. A whole struct is written to the buffer, which Safari needs
+		// fog ), with the light it adds to the path, and returns its index in the queue. A whole struct is written to the
+		// buffer, which Safari needs
 		const queueShadowRayFn = wgslTagFn/* wgsl */`
-			fn queueShadowRay( input: ${ rayDataStruct }, hitPoint: vec3f, hitNormal: vec3f ) -> i32 {
+			fn queueShadowRay( index: u32, input: ${ rayDataStruct }, hitPoint: vec3f, hitNormal: vec3f, light: vec4f ) -> i32 {
 
 				var shadowRay: ${ rayStruct };
 				${ getShadowRayFn }( hitPoint, hitNormal, input.lightDirection, input.lightDist, &shadowRay );
@@ -69,6 +71,8 @@ export class MaterialKernel extends ComputeKernel {
 				queuedRay.origin = shadowRay.origin;
 				queuedRay.direction = shadowRay.direction;
 				queuedRay.maxDist = shadowRay.maxDist;
+				queuedRay.slot = index;
+				queuedRay.light = light;
 
 				let shadowIndex = atomicAdd( &${ params.shadowRayQueue }.length, 1u );
 				${ params.shadowRayQueue }.rays[ shadowIndex ] = queuedRay;
@@ -218,8 +222,6 @@ export class MaterialKernel extends ComputeKernel {
 							rayDataStorage[ index ].resultColor = vec4f( input.resultColor.rgb, select( 0.0, 1.0, input.cameraHitLight != 0u ) );
 							rayDataStorage[ index ].throughputColor = vec3f( 0.0 );
 							rayDataStorage[ index ].emission = vec3f( 0.0 );
-							rayDataStorage[ index ].lightPdf = 0.0;
-							rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 							return;
 
 						}
@@ -236,8 +238,6 @@ export class MaterialKernel extends ComputeKernel {
 
 								rayDataStorage[ index ].throughputColor = vec3f( 0.0 );
 								rayDataStorage[ index ].emission = vec3f( 0.0 );
-								rayDataStorage[ index ].lightPdf = 0.0;
-								rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 								return;
 
 							}
@@ -297,8 +297,6 @@ export class MaterialKernel extends ComputeKernel {
 							rayDataStorage[ index ].alphaDepth = input.alphaDepth + 1u;
 							rayDataStorage[ index ].emission = vec3f( 0.0 );
 							rayDataStorage[ index ].scatterColor = vec3f( input.scatterPdf );
-							rayDataStorage[ index ].lightPdf = 0.0;
-							rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 							return;
 
 						}
@@ -324,9 +322,7 @@ export class MaterialKernel extends ComputeKernel {
 							let reflectance = ${ getReflectanceFn }( surface, view );
 							if ( any( reflectance > vec3f( 0.0 ) ) ) {
 
-								// LightCacheKernel passes the cached light in these fields, with an alpha of 0 for none
-								let cachedLight = vec4f( input.lightEvalColor, input.lightEvalPdf );
-								if ( cachedLight.a > 0.0 ) {
+								if ( input.cachedLight.a > 0.0 ) {
 
 									// the denoiser's albedo and normal, if no surface before this one filled them
 									if ( unpack4x8unorm( input.auxAlbedo ).a == 0.0 ) {
@@ -337,11 +333,9 @@ export class MaterialKernel extends ComputeKernel {
 									}
 
 									// a zeroed pdf terminates the path
-									rayDataStorage[ index ].emission = emission + reflectance * cachedLight.rgb / PI;
+									rayDataStorage[ index ].emission = emission + reflectance * input.cachedLight.rgb / PI;
 									rayDataStorage[ index ].scatterPdf = 0.0;
 									rayDataStorage[ index ].hit.bounce = input.hit.bounce + 1u;
-									rayDataStorage[ index ].lightPdf = 0.0;
-									rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 									return;
 
 								}
@@ -512,20 +506,15 @@ export class MaterialKernel extends ComputeKernel {
 					// enqueue the shadow ray toward the light LogicKernel selected
 					if ( input.lightPdf > 0.0 && lightEvalPdf > 0.0 ) {
 
-						rayDataStorage[ index ].lightEvalColor = lightEvalColor;
-						rayDataStorage[ index ].lightEvalPdf = lightEvalPdf;
-
-						let shadowIndex = ${ queueShadowRayFn }( input, shadowHitPoint, shadowHitNormal );
-						rayDataStorage[ index ].shadowRayIntersectionIndex = shadowIndex;
+						let light = ${ getUnshadowedLightFn }(
+							input.lightPdf, input.lightEmission, input.lightType, lightEvalColor, lightEvalPdf,
+							throughputColor, newBounce, ${ maxBounces },
+						);
+						let shadowIndex = ${ queueShadowRayFn }( index, input, shadowHitPoint, shadowHitNormal, light );
 						${ ifMedium/* wgsl */`
 							let shadowRays = &${ params.shadowRayQueue }.rays;
 							shadowRays[ shadowIndex ].mediumDepth = ${ getShadowMediumDepthFn }( shadowStack, shadowRays[ shadowIndex ].maxDist );
 						` }
-
-					} else {
-
-						rayDataStorage[ index ].lightPdf = 0.0;
-						rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 
 					}
 

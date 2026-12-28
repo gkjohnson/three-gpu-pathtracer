@@ -17,7 +17,7 @@ import { CopyBufferKernel } from './compute/CopyBufferKernel.js';
 import { BeginPassKernel } from './compute/wavefront/BeginPassKernel.js';
 import { ListSlotsKernel } from './compute/wavefront/ListSlotsKernel.js';
 import {
-	rayDataStruct, traceQueuedRayStruct, queuedShadowRayStruct, intersectionResultStruct, shadowTraceResultStruct,
+	rayDataStruct, traceQueuedRayStruct, queuedShadowRayStruct, intersectionResultStruct,
 	RAY_QUEUE_HEADER, MEDIUM_QUEUE_HEADER, PIXEL_QUEUE_HEADER, SLOT_LISTS_HEADER, SHADE_LIST_LENGTH, SLOT_LIST_COUNT,
 } from './compute/wavefront/structs.js';
 import { PathTracerBackend } from './PathTracerBackend.js';
@@ -68,10 +68,9 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.materialSortIndices = null;
 		this.materialSortOffsets = null;
 
-		// per-queue-slot trace results, indexed by the ray's position in its queue. The ray results also
-		// hold the hits of medium walks, filled from the back
+		// the trace results, indexed by the ray's position in its queue. They also hold the hits of medium
+		// walks, filled from the back
 		this.rayIntersectionsStorage = null;
-		this.shadowRayIntersectionsStorage = null;
 
 		// where each path stores its light in the light cache, if there is one
 		this.lightCacheRecords = null;
@@ -163,7 +162,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.materialSortIndices?.dispose();
 		this.materialSortOffsets?.dispose();
 		this.rayIntersectionsStorage?.dispose();
-		this.shadowRayIntersectionsStorage?.dispose();
 		this.lightCacheRecords?.dispose();
 		this.mediumQueue?.dispose();
 		this.pixelQueue?.dispose();
@@ -238,9 +236,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		const rayIntersectionsStorage = new GPUStorageBufferAttribute( count, intersectionResultStruct.getLength() );
 		rayIntersectionsStorage.name = 'Ray Intersections';
 
-		const shadowRayIntersectionsStorage = new GPUStorageBufferAttribute( count, shadowTraceResultStruct.getLength() );
-		shadowRayIntersectionsStorage.name = 'Shadow Ray Intersections';
-
 		const materialSortIndices = new GPUStorageBufferAttribute( count, 1 );
 		materialSortIndices.name = 'Material Sort Indices';
 
@@ -267,7 +262,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.shadowRayQueue?.dispose();
 		this.materialSortIndices?.dispose();
 		this.rayIntersectionsStorage?.dispose();
-		this.shadowRayIntersectionsStorage?.dispose();
 		this.mediumQueue?.dispose();
 		this.slotLists?.dispose();
 
@@ -277,7 +271,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.shadowRayQueue = shadowRayQueue;
 		this.materialSortIndices = materialSortIndices;
 		this.rayIntersectionsStorage = rayIntersectionsStorage;
-		this.shadowRayIntersectionsStorage = shadowRayIntersectionsStorage;
 		this.mediumQueue = mediumQueue;
 		this.rayCount = count;
 
@@ -499,7 +492,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				this.renderer.compute( shadowDispatchConverter.kernel, [ 1, 1, 1 ] );
 
 				traceShadowRayKernel.shadowRayQueue = this.shadowRayQueue;
-				traceShadowRayKernel.shadowRayIntersectionsStorage = this.shadowRayIntersectionsStorage;
+				traceShadowRayKernel.rayDataStorage = this.rayDataStorage;
 				this.renderer.compute( traceShadowRayKernel.kernel, shadowDispatchConverter.outputDispatch );
 
 				// Step 2: walk the paths inside media for a capped number of steps
@@ -532,11 +525,10 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				logicKernel.accumulateAux = this.auxTarget ? 1 : 0;
 				logicKernel.lowResMode = this.lowResMode ? 1 : 0;
 
-				// Step 3: resolve the trace results — accumulate NEE / emission / env, terminate
+				// Step 3: resolve the trace results — accumulate emission / env, terminate
 				// finished paths into the output, and pick the next NEE light for each live path
 				logicKernel.rayDataStorage = this.rayDataStorage;
 				logicKernel.rayIntersectionsStorage = this.rayIntersectionsStorage;
-				logicKernel.shadowRayIntersectionsStorage = this.shadowRayIntersectionsStorage;
 				logicKernel.slotLists = this.slotLists;
 
 				// runs over the traced list and fills the shade list

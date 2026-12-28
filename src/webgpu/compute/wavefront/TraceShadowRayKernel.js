@@ -1,13 +1,13 @@
 import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { storage, storageStruct, globalId } from 'three/tsl';
-import { contextProxy, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { contextProxy, contextProxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { getShadowTransmittanceFn } from '../../nodes/medium.wgsl.js';
 import { ifMedium } from '../../nodes/features.js';
-import { queuedShadowRayStruct, shadowTraceResultStruct, shadowRayQueueStruct } from './structs.js';
+import { rayDataStruct, queuedShadowRayStruct, shadowRayQueueStruct } from './structs.js';
 
-// Pure BVH traversal over the queued shadow rays. Uses an any-hit traversal without face culling that
-// passes partially transparent surfaces and fog volume boundaries, accumulating the light they block.
+// Traces the queued shadow rays and adds the light they let through to their paths. Uses an any-hit traversal without
+// face culling that passes partially transparent surfaces and fog volume boundaries, accumulating the light they block.
 export class TraceShadowRayKernel extends ComputeKernel {
 
 	constructor( ) {
@@ -15,19 +15,20 @@ export class TraceShadowRayKernel extends ComputeKernel {
 		const params = {
 
 			shadowRayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), shadowRayQueueStruct ),
-			shadowRayIntersectionsStorage: storage( new StorageBufferAttribute( 1, 1 ), shadowTraceResultStruct ),
+			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
 
 			globalId: globalId,
 		};
 
 		const raycastOutput = contextProxy( 'bvhData.fns.raycastFirstHit.outputType' );
 		const raycastShadowFn = contextProxy( 'bvhData.fns.raycastShadow' );
+		const getDirectLightFn = contextProxyFn( 'lightsInfo.getDirectLight' );
 
 		const fn = wgslTagFn /* wgsl */`
 
 			fn compute( globalId: vec3u ) -> void {
 
-				let shadowRayIntersectionsStorage = &${ params.shadowRayIntersectionsStorage };
+				let rayDataStorage = &${ params.rayDataStorage };
 
 				let index = globalId.x;
 				if ( index >= atomicLoad( &${ params.shadowRayQueue }.length ) ) {
@@ -41,14 +42,23 @@ export class TraceShadowRayKernel extends ComputeKernel {
 				let ray = Ray( queuedRay.origin, queuedRay.direction, queuedRay.maxDist );
 				var hitResult: ${ raycastOutput };
 				let occluded = ${ raycastShadowFn }( ray, &hitResult );
-				shadowRayIntersectionsStorage[ index ].objectIndex = select( - 1, i32( hitResult.objectIndex ), occluded );
-				shadowRayIntersectionsStorage[ index ].skippedOcclusion = hitResult.skippedOcclusion;
+				if ( occluded ) {
+
+					return;
+
+				}
 
 				var mediumDepth = hitResult.fogDepth;
 				${ ifMedium/* wgsl */`
 					mediumDepth += queuedRay.mediumDepth;
 				` }
-				shadowRayIntersectionsStorage[ index ].transmittance = ${ getShadowTransmittanceFn }( mediumDepth, hitResult.occlusion );
+
+				let transmittance = ${ getShadowTransmittanceFn }( mediumDepth, hitResult.occlusion );
+
+				// MaterialKernel already advanced the bounce to the shadow ray's depth
+				let bounce = rayDataStorage[ queuedRay.slot ].hit.bounce;
+				let directLight = ${ getDirectLightFn }( queuedRay.light, transmittance, hitResult.skippedOcclusion, bounce );
+				rayDataStorage[ queuedRay.slot ].resultColor += vec4f( directLight, 0.0 );
 
 			}
 		`;

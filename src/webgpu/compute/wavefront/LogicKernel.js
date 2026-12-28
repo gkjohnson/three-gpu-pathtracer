@@ -15,15 +15,15 @@ import {
 import { LIGHT_FAR_DISTANCE } from '../../nodes/lights.wgsl.js';
 import { scatterRecordStruct } from '../../nodes/structs.wgsl.js';
 import {
-	rayDataStruct, intersectionResultStruct, shadowTraceResultStruct, slotListsStruct,
+	rayDataStruct, intersectionResultStruct, slotListsStruct,
 	NO_PIXEL, SLOT_LIST_COUNT, TRACED_LIST, SHADE_LIST,
 } from './structs.js';
 import { getMediumSegmentWeightFn } from '../../nodes/medium.wgsl.js';
 import { ifFeature, ifLightCache, ifMedium } from '../../nodes/features.js';
 import { SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 
-// Path logic over the persistent slot pool: resolves the previous frame's shadow and bounce trace
-// results, accumulates emission and NEE / forward MIS contributions, terminates finished paths into
+// Path logic over the persistent slot pool: resolves the previous frame's bounce trace
+// results, accumulates emission and forward MIS contributions, terminates finished paths into
 // the output, and samples the next NEE light for MaterialKernel. Touches no BVH data.
 export class LogicKernel extends ComputeKernel {
 
@@ -47,7 +47,6 @@ export class LogicKernel extends ComputeKernel {
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
 			rayIntersectionsStorage: storage( new StorageBufferAttribute( 1, 1 ), intersectionResultStruct ),
-			shadowRayIntersectionsStorage: storage( new StorageBufferAttribute( 1, 1 ), shadowTraceResultStruct ),
 
 			globalId: globalId,
 		};
@@ -64,7 +63,6 @@ export class LogicKernel extends ComputeKernel {
 		const maxBounces = contextProxy( 'maxBounces' );
 
 		// analytic scene lights pulled off the lightsInfo provider (LightsInfoNode)
-		const getDirectLightFn = contextProxyFn( 'lightsInfo.getDirectLight' );
 		const getLightHitsFn = contextProxyFn( 'lightsInfo.getLightHits' );
 		const getEnvironmentPdfFn = contextProxyFn( 'lightsInfo.getEnvironmentPdf' );
 		const getEmissiveHitWeightFn = contextProxyFn( 'lightsInfo.getEmissiveHitWeight' );
@@ -83,7 +81,6 @@ export class LogicKernel extends ComputeKernel {
 
 				let rayDataStorage = &${ params.rayDataStorage };
 				let rayIntersectionsStorage = &${ params.rayIntersectionsStorage };
-				let shadowRayIntersectionsStorage = &${ params.shadowRayIntersectionsStorage };
 				let listStride = arrayLength( &${ params.slotLists }.slots ) / ${ SLOT_LIST_COUNT }u;
 
 				// past the end of the traced list
@@ -111,24 +108,6 @@ export class LogicKernel extends ComputeKernel {
 				// added last, since a camera ray miss overwrites the pixel with the background
 				var lightHitColor = vec3f( 0.0 );
 				var cameraHitLight = input.cameraHitLight != 0u;
-
-				// resolve the previous surface's NEE shadow ray (pre-scatter throughput). The index
-				// is negative when no shadow ray was enqueued last frame
-				if ( input.shadowRayIntersectionIndex >= 0 && input.lightPdf > 0.0 ) {
-
-					let shadowHit = ${ params.shadowRayIntersectionsStorage }[ u32( input.shadowRayIntersectionIndex ) ];
-					let occluded = shadowHit.objectIndex >= 0;
-					if ( ! occluded ) {
-
-						let directLight = ${ getDirectLightFn }(
-							input.lightPdf, input.lightEmission, input.lightType, input.lightEvalColor, input.lightEvalPdf,
-							shadowHit.transmittance, shadowHit.skippedOcclusion, throughputColor, input.hit.bounce, ${ maxBounces },
-						);
-						resultColor += vec4f( directLight, 0.0 );
-
-					}
-
-				}
 
 				// emission gathered at the previous surface (pre-scatter throughput). Found light clamps
 				// at the depth of the segment that found it, as in Cycles, so one less than the current
@@ -163,8 +142,6 @@ export class LogicKernel extends ComputeKernel {
 					// the walk hasn't reached a surface yet, so there's no hit to stage. Clear what was
 					// resolved and let SubsurfaceKernel accumulate the walk's weight
 					rayDataStorage[ index ].emission = vec3f( 0.0 );
-					rayDataStorage[ index ].lightPdf = 0.0;
-					rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 					rayDataStorage[ index ].scatterColor = vec3f( 1.0 );
 					rayDataStorage[ index ].scatterPdf = 1.0;
 

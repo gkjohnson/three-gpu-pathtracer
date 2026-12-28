@@ -42,17 +42,13 @@ export const rayDataStruct = new ContextStructTypeNode( context => {
 		lightEmission: 'vec3f',
 		lightDist: 'float',
 
-		lightEvalColor: 'vec3f',
-		lightEvalPdf: 'float',
-
-		rayIntersectionIndex: 'int',
-		shadowRayIntersectionIndex: 'int',
-		lightType: 'int',
-
 		// the scatter pdf light hits are MIS weighted with and where that scatter left from, kept from the previous vertex
 		// through surfaces hidden from shadow rays
 		misOrigin: 'vec3f',
 		misPdf: 'float',
+
+		rayIntersectionIndex: 'int',
+		lightType: 'int',
 
 		// alpha test pass throughs, counted separately from the bounce count, and how far along the ray they
 		// moved the start of its traversal. The ray keeps the origin it scattered from
@@ -117,6 +113,9 @@ export const rayDataStruct = new ContextStructTypeNode( context => {
 		// the reflectance of the vertex's surface, as square roots in 8 bits, or zero if it isn't stored
 		members.cacheReflectance = 'uint';
 
+		// the light LightCacheKernel found at the hit, with an alpha of 0 for none
+		members.cachedLight = 'vec4f';
+
 	}
 
 	if ( isMediumUsed( context ) ) {
@@ -141,7 +140,7 @@ export const traceQueuedRayStruct = new StructTypeNode( {
 
 }, 'TraceQueuedRay' );
 
-// A shadow ray queued for TraceShadowRayKernel
+// A shadow ray queued for TraceShadowRayKernel, which adds its light to its path slot
 export const queuedShadowRayStruct = new ContextStructTypeNode( context => {
 
 	const members = {
@@ -150,6 +149,10 @@ export const queuedShadowRayStruct = new ContextStructTypeNode( context => {
 		maxDist: 'float',
 
 		direction: 'vec3f',
+		slot: 'uint',
+
+		// the light it adds if nothing blocks it, from "getUnshadowedLight"
+		light: 'vec4f',
 
 	};
 
@@ -181,20 +184,6 @@ export const intersectionResultStruct = new StructTypeNode( {
 	indices: 'vec4u',
 
 }, 'TraceResult' );
-
-// Shadow ray trace result, written by TraceShadowRayKernel at the ray's queue index and consumed by
-// LogicKernel the following frame. objectIndex >= 0 encodes an occluded light.
-export const shadowTraceResultStruct = new StructTypeNode( {
-
-	// the light let through by the partially transparent surfaces and the volumes passed
-	transmittance: 'vec3f',
-
-	objectIndex: 'int',
-
-	// the share of bsdf rays the skipped faces would stop, whose light weight moves to the light sample
-	skippedOcclusion: 'float',
-
-}, 'ShadowTraceResult' );
 
 // The queues are each one buffer bound with "storageStruct", their length or counters ahead of their elements. The
 // length is always the first word, where QueueLengthToDispatchKernel reads it, and "*_QUEUE_HEADER" is the words

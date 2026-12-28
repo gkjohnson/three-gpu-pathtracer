@@ -123,9 +123,7 @@ export class LightCacheKernel extends ComputeKernel {
 
 						}
 
-						// passed to MaterialKernel in fields it fills in itself later
-						rayDataStorage[ index ].lightEvalColor = light.rgb;
-						rayDataStorage[ index ].lightEvalPdf = light.a;
+						rayDataStorage[ index ].cachedLight = light;
 
 					}
 
