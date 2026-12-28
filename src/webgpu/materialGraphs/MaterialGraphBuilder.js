@@ -162,7 +162,8 @@ function isSampledFromAtlas( texture ) {
 		! texture.isDataArrayTexture &&
 		! texture.isArrayTexture &&
 		! texture.isDepthTexture &&
-		! texture.isStorageTexture;
+		! texture.isStorageTexture &&
+		! texture.isPathTracerAtlasTexture;
 
 }
 
@@ -220,9 +221,7 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 		// the graphs' atlas textures are sampled through their descriptor, so their bindings stay in this builder, unused.
 		// The atlas and its texture info, which the samples read, are internal textures bound in the kernel
 		const { kernelBuilder } = this;
-		const { textureAtlas } = kernelBuilder.getContext().shadingModel;
-		const isPathTracerAtlas = node.value === textureAtlas.texture || node.value === textureAtlas.textureInfo;
-		if ( node.isTextureNode && ! isPathTracerAtlas && isSampledFromAtlas( node.value ) ) {
+		if ( node.isTextureNode && isSampledFromAtlas( node.value ) ) {
 
 			return super.getUniformFromNode( node, type, shaderStage, name );
 
@@ -243,7 +242,7 @@ class MaterialGraphBuilder extends WGSLNodeBuilder {
 		}
 
 		// TODO: the shading model's "sampleTexel" and atlas could be passed in with the material graphs rather than read
-		// from the kernel's context, here and in "getUniformFromNode"
+		// from the kernel's context
 		const { shadingModel } = this.kernelBuilder.getContext();
 		const descriptorUniform = this.materialGraphs.getDescriptorUniform( texture );
 		return shadingModel.fns.sampleTexel( expression( uvSnippet, 'vec2' ), descriptorUniform, float( 0 ) ).build( this, 'vec4' );

@@ -1,4 +1,4 @@
-import { wgslFn, sRGBTransferEOTF, expression } from 'three/tsl';
+import { wgslFn, sampler } from 'three/tsl';
 import { scatterRecordStruct } from './structs.wgsl.js';
 import { wgslTagFn, contextProxy } from 'three-mesh-bvh/webgpu';
 
@@ -334,8 +334,6 @@ export const getTextureSizeFunc = ( textureInfo, name = 'getTextureSize' ) => wg
 `;
 
 // Builds sampleTexel, sampling a texture from the atlas with its "*Map" descriptor
-// TODO: reference "sRGBTransferEOTF" by name once three-mesh-bvh supports layout TSL functions in templates
-// (gkjohnson/three-mesh-bvh#1031)
 export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => wgslTagFn/* wgsl */ `
 
 	fn ${ name }( uv: vec2f, packed: i32, lod: f32 ) -> vec4f {
@@ -344,7 +342,6 @@ export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => w
 		let wrapS    = ( packed >> 25 ) & 0x3;
 		let wrapT    = ( packed >> 27 ) & 0x3;
 		let nearest  = ( packed >> 29 ) & 0x1;
-		let srgb     = ( packed >> 30 ) & 0x1;
 
 		// look up the texture's rect and page within the atlas
 		let info   = textureLoad( ${ textureInfo }, vec2i( texIndex, 0 ), 0 );
@@ -361,21 +358,24 @@ export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => w
 		if ( nearest == 1 ) {
 
 			let tileTexel = clamp( vec2i( wrappedUv * size ), vec2i( 0 ), vec2i( size ) - vec2i( 1 ) );
-			var texel = textureLoad( ${ atlas }, vec2i( offset ) + tileTexel, page, 0 );
-			if ( srgb == 1 ) {
-
-				texel = vec4f( ${ sRGBTransferEOTF( expression( 'texel.rgb', 'vec3' ) ) }, texel.a );
-
-			}
-
-			return texel;
+			return textureLoad( ${ atlas }, vec2i( offset ) + tileTexel, page, 0 );
 
 		} else {
+
+			// at least half a texel inside the tile, hardware filtering only reads the tile's own texels
+			let position = wrappedUv * size;
+			let isInside = all( position == clamp( position, vec2f( 0.5 ), size - vec2f( 0.5 ) ) );
+			if ( isInside ) {
+
+				let atlasUv = ( offset + position ) / vec2f( textureDimensions( ${ atlas } ) );
+				return textureSampleLevel( ${ atlas }, ${ sampler( atlas ) }, atlasUv, page, 0.0 );
+
+			}
 
 			// The tile's neighbors in the atlas are unrelated textures, so hardware
 			// filtering cannot supply the taps that fall outside it. Filter here instead
 			// and resolve each tap through the wrap mode.
-			let texelPos = wrappedUv * size - vec2f( 0.5 );
+			let texelPos = position - vec2f( 0.5 );
 			let basePos = floor( texelPos );
 			let base = vec2i( basePos );
 			let f = texelPos - basePos;
@@ -387,19 +387,10 @@ export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => w
 			let y1 = ${ wrapTexelIndexFunc }( base.y + 1, intSize.y, wrapT );
 
 			let tile = vec2i( offset );
-			var c00 = textureLoad( ${ atlas }, tile + vec2i( x0, y0 ), page, 0 );
-			var c10 = textureLoad( ${ atlas }, tile + vec2i( x1, y0 ), page, 0 );
-			var c01 = textureLoad( ${ atlas }, tile + vec2i( x0, y1 ), page, 0 );
-			var c11 = textureLoad( ${ atlas }, tile + vec2i( x1, y1 ), page, 0 );
-			if ( srgb == 1 ) {
-
-				c00 = vec4f( ${ sRGBTransferEOTF( expression( 'c00.rgb', 'vec3' ) ) }, c00.a );
-				c10 = vec4f( ${ sRGBTransferEOTF( expression( 'c10.rgb', 'vec3' ) ) }, c10.a );
-				c01 = vec4f( ${ sRGBTransferEOTF( expression( 'c01.rgb', 'vec3' ) ) }, c01.a );
-				c11 = vec4f( ${ sRGBTransferEOTF( expression( 'c11.rgb', 'vec3' ) ) }, c11.a );
-
-			}
-
+			let c00 = textureLoad( ${ atlas }, tile + vec2i( x0, y0 ), page, 0 );
+			let c10 = textureLoad( ${ atlas }, tile + vec2i( x1, y0 ), page, 0 );
+			let c01 = textureLoad( ${ atlas }, tile + vec2i( x0, y1 ), page, 0 );
+			let c11 = textureLoad( ${ atlas }, tile + vec2i( x1, y1 ), page, 0 );
 			return mix(
 				mix( c00, c10, f.x ),
 				mix( c01, c11, f.x ),
