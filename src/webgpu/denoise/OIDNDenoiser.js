@@ -1,11 +1,12 @@
-import { EventDispatcher, ExternalTexture } from 'three/webgpu';
+import { EventDispatcher } from 'three/webgpu';
 import { UnpackAuxKernel } from '../compute/UnpackAuxKernel.js';
 import { createAuxImageTarget } from '../compute/targets.js';
+import { DenoisedTexture } from './DenoisedTexture.js';
 
-/** @import { StorageArrayTexture, Texture, WebGPURenderer } from 'three/webgpu' */
+/** @import { ExternalTexture, StorageArrayTexture, Texture, WebGPURenderer } from 'three/webgpu' */
 
 // the "modelFamily" oidn-webgpu reports for OIDN 3's spatial model
-const SPATIAL_MODEL_FAMILY = 'oidn-3-viewport-spatial';
+const OIDN_3_SPATIAL = 'oidn-3-viewport-spatial';
 
 /**
  * Fired when a pass started by `update` fails, such as the weights failing to download. No other pass
@@ -15,7 +16,8 @@ const SPATIAL_MODEL_FAMILY = 'oidn-3-viewport-spatial';
  */
 
 /**
- * Fired as each tile of a pass finishes, with the fraction of the pass done.
+ * Fired as each tile of a pass finishes, with the fraction of the pass done. OIDN 3 denoises the image
+ * in one go, so it only fires at the end.
  * @event OIDNDenoiser#progress
  * @property {number} progress
  */
@@ -45,7 +47,7 @@ export class OIDNDenoiser extends EventDispatcher {
 	 */
 	get texture() {
 
-		return this._texture;
+		return this._result.texture;
 
 	}
 
@@ -67,7 +69,7 @@ export class OIDNDenoiser extends EventDispatcher {
 	 */
 	get running() {
 
-		return this._running;
+		return this._abortController !== null;
 
 	}
 
@@ -125,24 +127,22 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		this.renderer = null;
 
-		this._texture = null;
-		this._running = false;
-		this._complete = false;
+		// the running pass, or null
 		this._abortController = null;
-		this._requestId = 0;
+		this._complete = false;
 
 		// set when a pass started by "update" fails, so the render loop doesn't start another until a reset
 		this._failed = false;
-		this._unets = { aux: null, color: null };
 
-		this._resultPipeline = null;
-		this._paramsBuffer = null;
-		this._rawTexture = null;
+		// a promise per model, loaded on first use
+		this._unets = { aux: null, color: null };
 
 		// the albedo and normal unpacked from the path tracer's auxiliary target for a pass
 		this._unpackAuxKernel = new UnpackAuxKernel().setWorkgroupSize( 8, 8, 1 );
 		this._albedoTarget = createAuxImageTarget( 'Denoiser Albedo' );
 		this._normalTarget = createAuxImageTarget( 'Denoiser Normal' );
+
+		this._result = new DenoisedTexture();
 
 	}
 
@@ -156,8 +156,7 @@ export class OIDNDenoiser extends EventDispatcher {
 	}
 
 	/**
-	 * Unpacks the auxiliary buffers the path tracer accumulated and starts a pass. Safe to call
-	 * every frame.
+	 * Starts a pass with the auxiliary buffers the path tracer accumulated. Safe to call every frame.
 	 *
 	 * @param {Texture} target - The path traced result, in linear HDR.
 	 * @param {StorageArrayTexture|null} aux - The packed auxiliary buffers, see "auxiliary.wgsl.js".
@@ -165,34 +164,28 @@ export class OIDNDenoiser extends EventDispatcher {
 	 */
 	update( target, aux = null ) {
 
-		if ( this._complete || this._running || this._failed ) {
+		if ( this._failed ) {
 
-			return this._texture;
+			return this.texture;
 
 		}
 
-		// TODO: denoise the alpha with OIDN 2, as OIDN 3 does. oidn-webgpu's "denoiseAlpha" runs as a
-		// second pass, but its "_updatePasses" doesn't rebuild its shaders when the option changes
-		let pass;
-		if ( this.useAuxiliaryBuffers && aux ) {
+		const images = { color: target };
+		if ( this.useAuxiliaryBuffers ) {
 
-			pass = this._denoiseAux( target, aux );
-
-		} else {
-
-			pass = this.denoise( target );
+			images.aux = aux;
 
 		}
 
 		// a failure, such as the weights failing to download, is reported once rather than every frame
-		pass.catch( error => {
+		this._runPass( images ).catch( error => {
 
 			this._failed = true;
 			this.dispatchEvent( { type: 'error', error } );
 
 		} );
 
-		return this._texture;
+		return this.texture;
 
 	}
 
@@ -207,131 +200,7 @@ export class OIDNDenoiser extends EventDispatcher {
 	 */
 	async denoise( color, albedo = null, normal = null ) {
 
-		const unet = await this._startPass( Boolean( albedo && normal ) );
-		if ( unet ) {
-
-			await this._runPass( unet, color, albedo, normal );
-
-		}
-
-	}
-
-	// runs a guided pass with the path tracer's auxiliary target
-	async _denoiseAux( color, aux ) {
-
-		const unet = await this._startPass( true );
-		if ( unet ) {
-
-			const signedNormals = unet.getRuntimeInfo().modelFamily === SPATIAL_MODEL_FAMILY;
-			this._unpackAux( aux, signedNormals );
-			await this._runPass( unet, color, this._albedoTarget, this._normalTarget );
-
-		}
-
-	}
-
-	// Marks a pass as running and loads its model. Returns null if a pass can't start, or was reset meanwhile
-	async _startPass( useAux ) {
-
-		if ( this._complete || this._running ) {
-
-			return null;
-
-		}
-
-		this._running = true;
-
-		const requestId = ++ this._requestId;
-
-		let unet;
-		try {
-
-			unet = await this._initUNet( useAux );
-
-		} catch ( error ) {
-
-			// leaving "running" set would stall every later pass
-			this._running = false;
-			throw error;
-
-		}
-
-		// bail if a reset or a newer call took over while the weights downloaded
-		if ( requestId !== this._requestId || ! this._running ) {
-
-			return null;
-
-		}
-
-		return unet;
-
-	}
-
-	async _runPass( unet, color, albedo, normal ) {
-
-		const inputs = { color: this._getInput( color ) };
-
-		// the guided model needs both buffers, and the color only model must not be given them
-		if ( albedo && normal ) {
-
-			inputs.albedo = this._getInput( albedo );
-			inputs.normal = this._getInput( normal );
-
-		}
-
-		const abortController = new AbortController();
-		this._abortController = abortController;
-
-		const { fadeDuration } = this;
-		const { signal } = abortController;
-
-		try {
-
-			const { output } = await unet.denoise( inputs, {
-				signal,
-
-				// pace the parts to display frames so the path tracer keeps rendering between them
-				scheduling: 'animation-frame',
-
-				progress: ( { output, index, count } ) => {
-
-					// the output is seeded with the raw color, so copying per part shows a progressive wipe
-					if ( fadeDuration === 0 ) {
-
-						this._updateTexture( inputs.color, output, 1 );
-
-					}
-
-					this.dispatchEvent( { type: 'progress', progress: ( index + 1 ) / count } );
-
-				},
-			} );
-
-			if ( fadeDuration > 0 ) {
-
-				await this._fadeIn( inputs.color, output, fadeDuration, signal );
-
-			}
-
-		} catch ( error ) {
-
-			// a reset aborts the pass and has already cleared the state
-			if ( abortController.signal.aborted ) {
-
-				return;
-
-			}
-
-			this._running = false;
-			this._abortController = null;
-			throw error;
-
-		}
-
-		this._running = false;
-		this._complete = true;
-		this._abortController = null;
-		this._disposeAuxImages();
+		await this._runPass( { color, albedo, normal } );
 
 	}
 
@@ -343,28 +212,19 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		this._abortController?.abort();
 		this._abortController = null;
-
-		this._texture?.dispose();
-		this._texture = null;
-
-		this._rawTexture?.destroy();
-		this._rawTexture = null;
-
-		this._disposeAuxImages();
-
-		this._running = false;
 		this._complete = false;
 		this._failed = false;
+
+		this._result.clear();
+		this._disposeAuxImages();
 
 	}
 
 	dispose() {
 
 		this.reset();
+		this._result.dispose();
 		this._unpackAuxKernel.dispose();
-		this._paramsBuffer?.destroy();
-		this._paramsBuffer = null;
-		this._resultPipeline = null;
 
 		// the networks hold the weights on the GPU, and a load may still be in flight
 		for ( const key in this._unets ) {
@@ -376,61 +236,81 @@ export class OIDNDenoiser extends EventDispatcher {
 
 	}
 
-	// describes a three.js texture for oidn-webgpu
-	_getInput( texture ) {
+	// Runs a pass from start to finish, guided by either an "albedo" and "normal" or the path tracer's
+	// packed "aux" target
+	async _runPass( { color, albedo = null, normal = null, aux = null } ) {
 
-		// three only holds a WebGPU texture for a three texture once it has been initialized
-		const { renderer } = this;
-		renderer.initTexture( texture );
+		if ( this.running || this.complete ) {
 
-		// without a format OIDN 3 takes the texture as floats, which need twice the memory
-		const { width, height } = texture;
-		const data = renderer.backend.get( texture ).texture;
-		const format = data.format.endsWith( '16float' ) ? 'float16' : 'float32';
-		return { data, width, height, format };
+			return;
 
-	}
+		}
 
-	// Unpacks the path tracer's auxiliary target into albedo and normal textures, since oidn-webgpu
-	// reads every input as the same kind as the color texture
-	_unpackAux( aux, signedNormals ) {
+		const abortController = new AbortController();
+		const { signal } = abortController;
+		this._abortController = abortController;
 
-		const { renderer, _unpackAuxKernel, _albedoTarget, _normalTarget } = this;
-		const { width, height } = aux.image;
+		try {
 
-		_albedoTarget.setSize( width, height );
-		_normalTarget.setSize( width, height );
+			const isGuided = Boolean( aux || ( albedo && normal ) );
+			const unet = await this._loadUNet( isGuided );
+			signal.throwIfAborted();
 
-		_unpackAuxKernel.auxTarget = aux;
-		_unpackAuxKernel.albedoTarget = _albedoTarget;
-		_unpackAuxKernel.normalTarget = _normalTarget;
-		_unpackAuxKernel.signedNormals = signedNormals ? 1 : 0;
-		renderer.compute( _unpackAuxKernel.kernel, _unpackAuxKernel.getDispatchSize( width, height ) );
+			if ( aux ) {
 
-	}
+				this._unpackAux( aux, unet );
+				albedo = this._albedoTarget;
+				normal = this._normalTarget;
 
-	// the unpacked images only live for a pass
-	_disposeAuxImages() {
+			}
 
-		this._albedoTarget.dispose();
-		this._normalTarget.dispose();
+			const inputs = { color: this._getInput( color ) };
+			if ( isGuided ) {
+
+				inputs.albedo = this._getInput( albedo );
+				inputs.normal = this._getInput( normal );
+
+			}
+
+			await this._denoiseInputs( unet, inputs, signal );
+			this._complete = true;
+
+		} catch ( error ) {
+
+			// a reset isn't a failure
+			if ( ! signal.aborted ) {
+
+				throw error;
+
+			}
+
+		} finally {
+
+			// a reset has already cleaned up, and another pass may be running since
+			if ( ! signal.aborted ) {
+
+				this._abortController = null;
+				this._disposeAuxImages();
+
+			}
+
+		}
 
 	}
 
 	// loads each model once, with concurrent calls sharing the same promise
-	_initUNet( aux ) {
+	_loadUNet( isGuided ) {
 
-		const key = aux ? 'aux' : 'color';
+		const key = isGuided ? 'aux' : 'color';
 		if ( ! this._unets[ key ] ) {
 
 			this._unets[ key ] = ( async () => {
 
-				const device = this.renderer.backend.device;
-				const url = aux ? this.auxWeightsUrl : this.colorWeightsUrl;
-
+				const { device } = this.renderer.backend;
+				const url = isGuided ? this.auxWeightsUrl : this.colorWeightsUrl;
 				if ( ! url ) {
 
-					throw new Error( `OIDNDenoiser: no ${ aux ? 'auxWeightsUrl' : 'colorWeightsUrl' } was provided.` );
+					throw new Error( `OIDNDenoiser: no ${ key }WeightsUrl was provided.` );
 
 				}
 
@@ -444,9 +324,93 @@ export class OIDNDenoiser extends EventDispatcher {
 
 	}
 
-	// fades the texture from the raw color to the denoised output
+	// Unpacks the path tracer's auxiliary target into albedo and normal textures, since oidn-webgpu
+	// reads every input as the same kind as the color texture
+	_unpackAux( aux, unet ) {
+
+		const { renderer, _unpackAuxKernel, _albedoTarget, _normalTarget } = this;
+		const { width, height } = aux.image;
+
+		_albedoTarget.setSize( width, height );
+		_normalTarget.setSize( width, height );
+
+		// OIDN 3 takes normals in [-1,1], and OIDN 2 in [0,1]
+		const isOIDN3 = unet.getRuntimeInfo().modelFamily === OIDN_3_SPATIAL;
+
+		_unpackAuxKernel.auxTarget = aux;
+		_unpackAuxKernel.albedoTarget = _albedoTarget;
+		_unpackAuxKernel.normalTarget = _normalTarget;
+		_unpackAuxKernel.signedNormals = isOIDN3 ? 1 : 0;
+		renderer.compute( _unpackAuxKernel.kernel, _unpackAuxKernel.getDispatchSize( width, height ) );
+
+	}
+
+	// the unpacked images only live for a pass
+	_disposeAuxImages() {
+
+		this._albedoTarget.dispose();
+		this._normalTarget.dispose();
+
+	}
+
+	// describes a three.js texture for oidn-webgpu
+	_getInput( texture ) {
+
+		// three only creates the WebGPU texture once it has been initialized
+		const { renderer } = this;
+		renderer.initTexture( texture );
+
+		// half floats halve the memory OIDN 3 uses, and OIDN 2 ignores the format
+		return {
+			data: renderer.backend.get( texture ).texture,
+			width: texture.width,
+			height: texture.height,
+			format: 'float16',
+		};
+
+	}
+
+	// Runs the network and shows its output, either tile by tile or faded in at the end
+	// TODO: denoise the alpha with OIDN 2, as OIDN 3 does. oidn-webgpu's "denoiseAlpha" runs as a
+	// second pass, but its "_updatePasses" doesn't rebuild its shaders when the option changes
+	async _denoiseInputs( unet, inputs, signal ) {
+
+		const { fadeDuration } = this;
+		const { device } = this.renderer.backend;
+		const color = inputs.color.data;
+
+		const { output } = await unet.denoise( inputs, {
+			signal,
+
+			// pace the tiles to display frames so the path tracer keeps rendering between them
+			scheduling: 'animation-frame',
+
+			progress: ( { output, index, count } ) => {
+
+				// the tiles that aren't done yet hold the noisy color
+				if ( fadeDuration === 0 ) {
+
+					this._result.write( device, color, output, 1 );
+
+				}
+
+				this.dispatchEvent( { type: 'progress', progress: ( index + 1 ) / count } );
+
+			},
+		} );
+
+		if ( fadeDuration > 0 ) {
+
+			await this._fadeIn( color, output, fadeDuration, signal );
+
+		}
+
+	}
+
+	// fades from the noisy color to the denoised output
 	async _fadeIn( color, output, duration, signal ) {
 
+		const { device } = this.renderer.backend;
 		const startTime = performance.now();
 		let fade = 0;
 		while ( fade < 1 ) {
@@ -455,117 +419,9 @@ export class OIDNDenoiser extends EventDispatcher {
 			signal.throwIfAborted();
 
 			fade = Math.min( ( performance.now() - startTime ) / duration, 1 );
-			this._updateTexture( color, output, fade );
+			this._result.write( device, color, output, fade );
 
 		}
-
-	}
-
-	// Mixes the raw color and the denoiser's packed output buffer into a sampleable texture, using a
-	// compute pass since copyBufferToTexture requires 256 byte row alignment.
-	// TODO: remove the copy once oidn-webgpu can write into a caller-provided storage texture.
-	_updateTexture( color, output, fade ) {
-
-		const { width, height } = output;
-		const device = this.renderer.backend.device;
-
-		if ( ! this._resultPipeline ) {
-
-			const module = device.createShaderModule( {
-				code: /* wgsl */`
-					struct Params {
-						fade : f32,
-						halfFloats : u32,
-					};
-
-					@group( 0 ) @binding( 0 ) var<storage, read> src : array<u32>;
-					@group( 0 ) @binding( 1 ) var dst : texture_storage_2d<rgba16float, write>;
-					@group( 0 ) @binding( 2 ) var color : texture_2d<f32>;
-					@group( 0 ) @binding( 3 ) var<uniform> params : Params;
-
-					fn readPixel( index : u32 ) -> vec4f {
-
-						if ( params.halfFloats == 1u ) {
-
-							let i = index * 2u;
-							return vec4f( unpack2x16float( src[ i ] ), unpack2x16float( src[ i + 1u ] ) );
-
-						}
-
-						let i = index * 4u;
-						return bitcast<vec4f>( vec4u( src[ i ], src[ i + 1u ], src[ i + 2u ], src[ i + 3u ] ) );
-
-					}
-
-					@compute @workgroup_size( 8, 8 )
-					fn main( @builtin( global_invocation_id ) gid : vec3u ) {
-
-						let dims = textureDimensions( dst );
-						if ( gid.x >= dims.x || gid.y >= dims.y ) {
-
-							return;
-
-						}
-
-						let raw = textureLoad( color, gid.xy, 0 );
-						let denoised = readPixel( gid.y * dims.x + gid.x );
-						textureStore( dst, gid.xy, mix( raw, denoised, params.fade ) );
-
-					}
-				`,
-			} );
-
-			this._resultPipeline = device.createComputePipeline( {
-				layout: 'auto',
-				compute: { module, entryPoint: 'main' },
-			} );
-
-			this._paramsBuffer = device.createBuffer( {
-				size: 8,
-				usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-			} );
-
-		}
-
-		if ( ! this._rawTexture || this._rawTexture.width !== width || this._rawTexture.height !== height ) {
-
-			this._rawTexture?.destroy();
-			this._rawTexture = device.createTexture( {
-				size: [ width, height ],
-				format: 'rgba16float',
-				usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-			} );
-
-			// ExternalTexture lets three sample a gpu texture it did not create. It has no image
-			// behind it, so its size is set explicitly or "texture.width" reports zero.
-			this._texture?.dispose();
-			this._texture = new ExternalTexture( this._rawTexture );
-			this._texture.image = { width, height };
-
-		}
-
-		// OIDN 3 writes the color's half floats, and OIDN 2 floats
-		const halfFloats = output.format === 'float16' ? 1 : 0;
-		device.queue.writeBuffer( this._paramsBuffer, 0, new Float32Array( [ fade ] ) );
-		device.queue.writeBuffer( this._paramsBuffer, 4, new Uint32Array( [ halfFloats ] ) );
-
-		const bindGroup = device.createBindGroup( {
-			layout: this._resultPipeline.getBindGroupLayout( 0 ),
-			entries: [
-				{ binding: 0, resource: { buffer: output.data } },
-				{ binding: 1, resource: this._rawTexture.createView() },
-				{ binding: 2, resource: color.data.createView() },
-				{ binding: 3, resource: { buffer: this._paramsBuffer } },
-			],
-		} );
-
-		const encoder = device.createCommandEncoder();
-		const pass = encoder.beginComputePass();
-		pass.setPipeline( this._resultPipeline );
-		pass.setBindGroup( 0, bindGroup );
-		pass.dispatchWorkgroups( Math.ceil( width / 8 ), Math.ceil( height / 8 ) );
-		pass.end();
-		device.queue.submit( [ encoder.finish() ] );
 
 	}
 
