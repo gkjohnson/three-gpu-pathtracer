@@ -2,8 +2,8 @@ import { SRGBColorSpace } from 'three/webgpu';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { AtlasTexture } from './AtlasTexture.js';
 
-// The materials' textures. sRGB textures have their own atlas so the hardware decodes them before filtering
-export class MaterialAtlas {
+// An atlas per color space. sRGB textures have their own so the hardware decodes them before filtering
+export class ColorSpaceAtlasTexture {
 
 	get pageCount() {
 

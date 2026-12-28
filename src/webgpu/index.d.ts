@@ -196,7 +196,7 @@ export interface AtlasTexture {
 
 }
 
-export interface MaterialAtlas {
+export interface ColorSpaceAtlasTexture {
 
 	readonly linearAtlas: AtlasTexture;
 	readonly srgbAtlas: AtlasTexture;
@@ -260,7 +260,7 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	readonly lowResTarget: Texture;
 	readonly lowResMode: boolean;
 	readonly compiling: boolean;
-	readonly textureAtlas: MaterialAtlas;
+	readonly textureAtlas: ColorSpaceAtlasTexture;
 
 	getSampleCountsAsync(): Promise<SampleCounts>;
 	setMultipleImportanceSampling( value: boolean ): void;

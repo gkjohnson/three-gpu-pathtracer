@@ -3,7 +3,7 @@ import { RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFil
 import { storage } from 'three/tsl';
 import { wgslTagFn, proxyFn, contextProxy } from 'three-mesh-bvh/webgpu';
 import { NodeProxyObject } from '../nodes/NodeProxyObject.js';
-import { MaterialAtlas } from '../MaterialAtlas.js';
+import { ColorSpaceAtlasTexture } from '../ColorSpaceAtlasTexture.js';
 import { rand2, RNG_INDEX_SCATTER_DIRECTION } from '../nodes/random.wgsl.js';
 import { diffuseDirectionFunc } from '../nodes/sampling.wgsl.js';
 import { hitRecordStruct, scatterRecordStruct, materialMediumStruct, SCATTER_DIFFUSE } from '../nodes/structs.wgsl.js';
@@ -76,7 +76,7 @@ export class ShadingModel {
 			isMatte: null,
 			getReflectance: null,
 		}, proxyFn );
-		this.textureAtlas = new MaterialAtlas();
+		this.textureAtlas = new ColorSpaceAtlasTexture();
 		this.features = new MaterialFeatures();
 		this.materials = [];
 		this.materialsMap = new Map();

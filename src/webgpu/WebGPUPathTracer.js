@@ -24,7 +24,7 @@ import { TRANSMISSIVE_BACKGROUND_OVERLAY, RANDOM_SOBOL } from './constants.js';
 import { FILTER_GLOSSY_DISABLED } from './nodes/material.wgsl.js';
 import { createOutputTarget } from './compute/targets.js';
 /** @import { Camera, Scene, Texture, WebGPURenderer } from 'three/webgpu' */
-/** @import { MaterialAtlas } from './MaterialAtlas.js' */
+/** @import { ColorSpaceAtlasTexture } from './ColorSpaceAtlasTexture.js' */
 /** @import { OIDNDenoiser } from './denoise/OIDNDenoiser.js' */
 /** @import { FSRUpscaler } from './upscale/FSRUpscaler.js' */
 /** @import { ShadingModel } from './shadingModels/ShadingModel.js' */
@@ -795,7 +795,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * The atlases every scene texture is packed into for the kernels to sample, one for sRGB textures and one for the rest.
-	 * @type {MaterialAtlas}
+	 * @type {ColorSpaceAtlasTexture}
 	 * @readonly
 	 */
 	get textureAtlas() {
