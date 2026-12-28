@@ -436,6 +436,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		// the first pass starts each slot on the pixel at its index, and the later ones take pixels from the queue
 		let firstPass = true;
+		let usedPixelQueue = false;
 		while ( true ) {
 
 			// the iterations that spend the budget over the paths in flight, which the pixels left to sample limit once
@@ -456,8 +457,22 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				// before LogicKernel resizes the pool
 				const spawnCount = Math.min( this.rayCount, pixelCount );
 
+				// with a slot for every pixel, each keeps sampling the pixel at its index. The queue only spreads the pixels
+				// over fewer slots, and rebuilding it takes a full resolution pass
+				const slotPerPixel = this.rayCount >= pixelCount;
+				if ( slotPerPixel && usedPixelQueue ) {
+
+					// drop the pixels left in the queue, which could be active by the time a smaller pool uses it again
+					zeroDispatchKernel.target = this.pixelQueue;
+					this.renderer.compute( zeroDispatchKernel.kernel, [ PIXEL_QUEUE_HEADER ] );
+					usedPixelQueue = false;
+
+				}
+
 				// rebuild the pixel queue once the slots have popped all of it
-				if ( ! firstPass ) {
+				if ( ! firstPass && ! slotPerPixel ) {
+
+					usedPixelQueue = true;
 
 					pixelQueueRebuildDispatchKernel.targetDimensions.copy( targetDimensions );
 					this.renderer.compute( pixelQueueRebuildDispatchKernel.kernel, [ 1, 1, 1 ] );
@@ -477,6 +492,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				cameraRayKernel.sampleCountTarget = this.sampleCountTarget;
 				cameraRayKernel.rayCount = spawnCount;
 				cameraRayKernel.firstPass = Number( firstPass );
+				cameraRayKernel.slotPerPixel = Number( slotPerPixel );
 				cameraRayKernel.targetDimensions.copy( targetDimensions );
 				this.renderer.compute( cameraRayKernel.kernel, cameraRayKernel.getDispatchSize( spawnCount, 1, 1 ) );
 				firstPass = false;

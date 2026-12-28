@@ -34,6 +34,9 @@ export class CameraRayKernel extends ComputeKernel {
 			// whether this is the first pass after a reset
 			firstPass: uniform( 0, 'uint' ),
 
+			// whether every pixel has its own slot, which samples it again and again without the pixel queue
+			slotPerPixel: uniform( 0, 'uint' ),
+
 			sampleCountTarget: textureStore( createSampleCountTarget() ).toReadWrite(),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
@@ -55,6 +58,7 @@ export class CameraRayKernel extends ComputeKernel {
 				targetDimensions: vec2u,
 				rayCount: u32,
 				firstPass: u32,
+				slotPerPixel: u32,
 
 				globalId: vec3u
 			) -> void {
@@ -91,30 +95,47 @@ export class CameraRayKernel extends ComputeKernel {
 
 				} else {
 
-					// pop from the front of the queue, then the back, until a pixel takes a sample
+					// take the slot's own pixel, or pop from the front of the queue, then the back, until a pixel takes a sample
 					let frontCount = atomicLoad( &${ params.pixelQueue }.frontCount );
 					let backCount = atomicLoad( &${ params.pixelQueue }.backCount );
-					for ( var attempt = 0u; attempt < ${ PIXEL_QUEUE_POP_ATTEMPTS }u; attempt ++ ) {
+					let attempts = select( ${ PIXEL_QUEUE_POP_ATTEMPTS }u, 1u, slotPerPixel != 0u );
+					for ( var attempt = 0u; attempt < attempts; attempt ++ ) {
 
-						var queueIndex = atomicAdd( &${ params.pixelQueue }.frontCursor, 1u );
-						if ( queueIndex >= frontCount ) {
+						if ( slotPerPixel != 0u ) {
 
-							let backIndex = atomicAdd( &${ params.pixelQueue }.backCursor, 1u );
-							if ( backIndex >= backCount ) {
+							indexUV = vec2u( index % targetDimensions.x, index / targetDimensions.x );
+							pixelIndex = ( indexUV.x << 16 ) | indexUV.y;
 
-								break;
+						} else {
+
+							var queueIndex = atomicAdd( &${ params.pixelQueue }.frontCursor, 1u );
+							if ( queueIndex >= frontCount ) {
+
+								let backIndex = atomicAdd( &${ params.pixelQueue }.backCursor, 1u );
+								if ( backIndex >= backCount ) {
+
+									break;
+
+								}
+
+								queueIndex = arrayLength( &${ params.pixelQueue }.pixels ) - 1u - backIndex;
 
 							}
 
-							queueIndex = arrayLength( &${ params.pixelQueue }.pixels ) - 1u - backIndex;
+							pixelIndex = ${ params.pixelQueue }.pixels[ queueIndex ];
+							indexUV = vec2u( pixelIndex >> 16, pixelIndex & 0xFFFF );
 
 						}
 
-						pixelIndex = ${ params.pixelQueue }.pixels[ queueIndex ];
-						indexUV = vec2u( pixelIndex >> 16, pixelIndex & 0xFFFF );
+						// skip the pixel if another slot took it from the queue before the pool grew
+						let combinedField = textureLoad( ${ params.sampleCountTarget }, indexUV ).r;
+						if ( slotPerPixel != 0u && ( combinedField & ${ SAMPLE_ACTIVE_FLAG }u ) != 0u ) {
+
+							break;
+
+						}
 
 						// skip the pixel if it has hit the sample limit
-						let combinedField = textureLoad( ${ params.sampleCountTarget }, indexUV ).r;
 						samples = ( ${ SAMPLE_COUNT_MASK }u & combinedField );
 						if ( ${ maxSamples } != 0u && samples >= ${ maxSamples } ) {
 

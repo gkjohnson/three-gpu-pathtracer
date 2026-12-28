@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: "renderSample" queues up to three calls' work on the GPU, and calls past that add no samples.
 - WebGPUPathTracer: The wavefront's paths only hold the data the scene's materials need, which uses less memory and renders faster.
 - WebGPUPathTracer: Textures are filtered with hardware samplers where possible, which renders slightly faster.
+- WebGPUPathTracer: The wavefront skips the pixel queue when there is a path slot for every pixel, which renders faster.
 
 ### Fixed
 - WebGPUPathTracer: Scenes with a FogVolumeNodeMaterial crashing.
