@@ -8,21 +8,20 @@ export const ifContext = isUsed => ( tokens, ...args ) => {
 
 };
 
-// returns whether the shading model uses any of the features. The context needs the shading model
-export const isFeatureUsed = ( ...features ) => ( { shadingModel } ) => features.some( feature => shadingModel.features.isUsed( feature ) );
-
-// returns whether paths can be inside a medium: an absorbing, fog or subsurface volume
-export const isMediumUsed = isFeatureUsed( 'TRANSMISSION', 'FOG', 'SUBSURFACE' );
-
-// returns whether there's a light cache
-export const isLightCacheUsed = ( { lightCache } ) => lightCache !== null;
-
 // kernel code that's only compiled in when the shading model uses the feature, like the WebGL "FEATURE_*" defines,
 // e.g. ${ ifFeature( 'FOG' )/* wgsl */`if ( materialMedium.fogVolume ) { ... }` }. The kernel context needs the shading model
-export const ifFeature = feature => ifContext( isFeatureUsed( feature ) );
+export const ifFeature = feature => ifContext( ( { shadingModel } ) => shadingModel.features.isUsed( feature ) );
+
+// returns whether paths can be inside a medium: an absorbing, fog or subsurface volume
+export const isMediumUsed = ( { shadingModel } ) => {
+
+	const { features } = shadingModel;
+	return features.isUsed( 'TRANSMISSION' ) || features.isUsed( 'FOG' ) || features.isUsed( 'SUBSURFACE' );
+
+};
 
 // code that's only included when paths can be inside a medium
 export const ifMedium = ifContext( isMediumUsed );
 
 // code that's only included with a light cache
-export const ifLightCache = ifContext( isLightCacheUsed );
+export const ifLightCache = ifContext( ( { lightCache } ) => lightCache !== null );

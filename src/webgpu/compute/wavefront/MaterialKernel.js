@@ -86,10 +86,10 @@ export class MaterialKernel extends ComputeKernel {
 				throughput: vec3f, isCameraPath: u32,
 			) -> void {
 
+				let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
+				${ rngInit }( ${ params.globalSeed }, indexUV, input.sampleIndex, rngIndex );
 				var scatterDist = 0.0;
 				${ ifFeature( 'FOG' )/* wgsl */`
-					let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
-					${ rngInit }( ${ params.globalSeed }, indexUV, input.sampleIndex, rngIndex );
 					let medium = ${ params.rayDataStorage }[ index ].medium;
 					scatterDist = ${ sampleFogDistanceFn }( medium, throughput, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DISTANCE } ) );
 					${ params.rayDataStorage }[ index ].scatterDist = scatterDist;

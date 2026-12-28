@@ -2,14 +2,11 @@ import { StructTypeNode } from 'three/webgpu';
 import { mediumStruct } from '../../nodes/medium.wgsl.js';
 import { hitRecordStruct } from '../../nodes/structs.wgsl.js';
 import { ContextStructTypeNode } from '../../nodes/ContextStructTypeNode.js';
-import { isFeatureUsed, isLightCacheUsed, isMediumUsed } from '../../nodes/features.js';
+import { isMediumUsed } from '../../nodes/features.js';
 
 // Persistent per-path-slot state. One slot per in-flight path, holding everything needed to resolve
-// the previous frame's trace results and stage the next bounce. Members only some scenes need are left out of the others
-export const rayDataStruct = new ContextStructTypeNode( {
-
-	// the path's last surface hit
-	hit: hitRecordStruct.name,
+// the previous frame's trace results and stage the next bounce.
+const rayDataMembers = {
 
 	throughputColor: 'vec3f',
 	sampleIndex: 'uint',
@@ -58,44 +55,77 @@ export const rayDataStruct = new ContextStructTypeNode( {
 	// the camera segment's maximum trace distance, carried across alpha pass throughs
 	maxDist: 'float',
 
-	// the path's hero wavelength, negative until its reconstruction weight is applied at the
-	// first dispersive interaction
-	dispersionWavelength: { type: 'float', isUsed: isFeatureUsed( 'TRANSMISSION' ) },
-
 	// the first scatter's albedo and normal, 8 bits per channel, for the denoiser's auxiliary buffers
 	auxAlbedo: 'uint',
 	auxNormal: 'uint',
 
-	// scatter events taken in subsurface walks, and in fog, each counted separately from the bounce count
-	subsurfaceBounces: { type: 'uint', isUsed: isFeatureUsed( 'SUBSURFACE' ) },
-	fogBounces: { type: 'uint', isUsed: isFeatureUsed( 'FOG' ) },
-
 	// the diffuse, glossy and transmission bounces taken, 8 bits each, for their own limits. See "bounceCounts.wgsl.js"
 	bounceCounts: 'uint',
-
-	// whether SubsurfaceKernel walks the path's next segment, cleared once the walk reaches a surface or ends
-	walkPending: { type: 'uint', isUsed: isFeatureUsed( 'SUBSURFACE' ) },
-
-	// whether the staged segment starts at a subsurface scatter event, where no light is sampled
-	mediumScattered: { type: 'uint', isUsed: isFeatureUsed( 'SUBSURFACE' ) },
-
-	// whether the staged hit is a scatter event in fog at "origin" rather than a surface
-	fogScatter: { type: 'uint', isUsed: isFeatureUsed( 'FOG' ) },
 
 	// whether the camera ray passed a light, which stays opaque against a transparent background or matte surface
 	cameraHitLight: 'uint',
 
-	// the scatter distance sampled for the queued segment in fog, which it's traced up to, or zero outside of fog
-	scatterDist: { type: 'float', isUsed: isFeatureUsed( 'FOG' ) },
-
 	// the MIS weight of the staged hit's emission against sampling it as a light from the previous vertex
 	emissionWeight: 'float',
 
-	// the reflectance of the vertex's surface for the light cache, as square roots in 8 bits, or zero if it isn't stored
-	cacheReflectance: { type: 'uint', isUsed: isLightCacheUsed },
+};
 
-	// the medium the path is in, here to share the buffer under the storage buffer limit
-	medium: { type: mediumStruct.name, isUsed: isMediumUsed },
+// The path's last surface hit, nested first, then the members every scene needs and those only some features need,
+// ordered to leave the fewest gaps
+export const rayDataStruct = new ContextStructTypeNode( context => {
+
+	const { shadingModel, lightCache } = context;
+	const { features } = shadingModel;
+	const members = { hit: hitRecordStruct.name, ...rayDataMembers };
+	if ( features.isUsed( 'TRANSMISSION' ) ) {
+
+		// the path's hero wavelength, negative until its reconstruction weight is applied at the
+		// first dispersive interaction
+		members.dispersionWavelength = 'float';
+
+	}
+
+	if ( features.isUsed( 'FOG' ) ) {
+
+		// scatter events taken in fog, counted separately from the bounce count
+		members.fogBounces = 'uint';
+
+		// whether the staged hit is a scatter event in fog at "origin" rather than a surface
+		members.fogScatter = 'uint';
+
+		// the scatter distance sampled for the queued segment in fog, which it's traced up to, or zero outside of fog
+		members.scatterDist = 'float';
+
+	}
+
+	if ( features.isUsed( 'SUBSURFACE' ) ) {
+
+		// scatter events taken in subsurface walks, counted separately from the bounce count
+		members.subsurfaceBounces = 'uint';
+
+		// whether SubsurfaceKernel walks the path's next segment, cleared once the walk reaches a surface or ends
+		members.walkPending = 'uint';
+
+		// whether the staged segment starts at a subsurface scatter event, where no light is sampled
+		members.mediumScattered = 'uint';
+
+	}
+
+	if ( lightCache !== null ) {
+
+		// the reflectance of the vertex's surface, as square roots in 8 bits, or zero if it isn't stored
+		members.cacheReflectance = 'uint';
+
+	}
+
+	if ( isMediumUsed( context ) ) {
+
+		// the medium the path is in, here to share the buffer under the storage buffer limit
+		members.medium = mediumStruct.name;
+
+	}
+
+	return members;
 
 }, 'RayData', [ hitRecordStruct, mediumStruct ] );
 
@@ -111,15 +141,25 @@ export const traceQueuedRayStruct = new StructTypeNode( {
 }, 'TraceQueuedRay' );
 
 // A shadow ray queued for TraceShadowRayKernel
-export const queuedShadowRayStruct = new ContextStructTypeNode( {
+export const queuedShadowRayStruct = new ContextStructTypeNode( context => {
 
-	origin: 'vec3f',
-	maxDist: 'float',
+	const members = {
 
-	direction: 'vec3f',
+		origin: 'vec3f',
+		maxDist: 'float',
 
-	// the optical depth of the media the ray starts in
-	mediumDepth: { type: 'vec3f', isUsed: isMediumUsed },
+		direction: 'vec3f',
+
+	};
+
+	if ( isMediumUsed( context ) ) {
+
+		// the optical depth of the media the ray starts in
+		members.mediumDepth = 'vec3f';
+
+	}
+
+	return members;
 
 }, 'QueuedShadowRay' );
 

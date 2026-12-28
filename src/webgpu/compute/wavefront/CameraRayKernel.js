@@ -191,9 +191,10 @@ export class CameraRayKernel extends ComputeKernel {
 					record.medium = ${ getCombinedMediumFn }( cameraStack );
 				` }
 
+				${ rngInit }( globalSeed, indexUV, samples, 0u );
+
 				var scatterDist = 0.0;
 				${ ifFeature( 'FOG' )/* wgsl */`
-					${ rngInit }( globalSeed, indexUV, samples, 0u );
 					scatterDist = ${ sampleFogDistanceFn }( record.medium, record.throughputColor, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DISTANCE } ) );
 					record.scatterDist = scatterDist;
 				` }
