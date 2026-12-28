@@ -6,77 +6,78 @@ import { isMediumUsed } from '../../nodes/features.js';
 
 // Persistent per-path-slot state. One slot per in-flight path, holding everything needed to resolve
 // the previous frame's trace results and stage the next bounce.
-const rayDataMembers = {
-
-	throughputColor: 'vec3f',
-	sampleIndex: 'uint',
-
-	resultColor: 'vec4f',
-
-	emission: 'vec3f',
-	scatterPdf: 'float',
-
-	scatterColor: 'vec3f',
-
-	// the smallest scatter pdf seen along the path, for the glossy filter
-	minPdf: 'float',
-
-	origin: 'vec3f',
-
-	// whether the path still shows what the camera sees, with only transmissive scatters so far
-	isCameraPath: 'uint',
-
-	direction: 'vec3f',
-	pixelIndex: 'uint',
-
-	lightDirection: 'vec3f',
-	lightPdf: 'float',
-
-	lightEmission: 'vec3f',
-	lightDist: 'float',
-
-	lightEvalColor: 'vec3f',
-	lightEvalPdf: 'float',
-
-	rayIntersectionIndex: 'int',
-	shadowRayIntersectionIndex: 'int',
-	lightType: 'int',
-
-	// the scatter pdf light hits are MIS weighted with and where that scatter left from, kept from the previous vertex
-	// through surfaces hidden from shadow rays
-	misOrigin: 'vec3f',
-	misPdf: 'float',
-
-	// alpha test pass throughs, counted separately from the bounce count, and how far along the ray they
-	// moved the start of its traversal. The ray keeps the origin it scattered from
-	alphaDepth: 'uint',
-	rayStart: 'float',
-
-	// the camera segment's maximum trace distance, carried across alpha pass throughs
-	maxDist: 'float',
-
-	// the first scatter's albedo and normal, 8 bits per channel, for the denoiser's auxiliary buffers
-	auxAlbedo: 'uint',
-	auxNormal: 'uint',
-
-	// the diffuse, glossy and transmission bounces taken, 8 bits each, for their own limits. See "bounceCounts.wgsl.js"
-	bounceCounts: 'uint',
-
-	// whether the camera ray passed a light, which stays opaque against a transparent background or matte surface
-	cameraHitLight: 'uint',
-
-	// the MIS weight of the staged hit's emission against sampling it as a light from the previous vertex
-	emissionWeight: 'float',
-
-};
-
-// The path's last surface hit, nested first, then the members every scene needs and those only some features need,
-// ordered to leave the fewest gaps
 export const rayDataStruct = new ContextStructTypeNode( context => {
 
 	const { shadingModel, lightCache } = context;
 	const { features } = shadingModel;
-	const members = { hit: hitRecordStruct.name, ...rayDataMembers };
+	const members = {
+
+		// the path's last surface hit
+		hit: hitRecordStruct.name,
+
+		throughputColor: 'vec3f',
+		sampleIndex: 'uint',
+
+		resultColor: 'vec4f',
+
+		emission: 'vec3f',
+		scatterPdf: 'float',
+
+		scatterColor: 'vec3f',
+
+		// the smallest scatter pdf seen along the path, for the glossy filter
+		minPdf: 'float',
+
+		origin: 'vec3f',
+
+		// whether the path still shows what the camera sees, with only transmissive scatters so far
+		isCameraPath: 'uint',
+
+		direction: 'vec3f',
+		pixelIndex: 'uint',
+
+		lightDirection: 'vec3f',
+		lightPdf: 'float',
+
+		lightEmission: 'vec3f',
+		lightDist: 'float',
+
+		lightEvalColor: 'vec3f',
+		lightEvalPdf: 'float',
+
+		rayIntersectionIndex: 'int',
+		shadowRayIntersectionIndex: 'int',
+		lightType: 'int',
+
+		// the scatter pdf light hits are MIS weighted with and where that scatter left from, kept from the previous vertex
+		// through surfaces hidden from shadow rays
+		misOrigin: 'vec3f',
+		misPdf: 'float',
+
+		// alpha test pass throughs, counted separately from the bounce count, and how far along the ray they
+		// moved the start of its traversal. The ray keeps the origin it scattered from
+		alphaDepth: 'uint',
+		rayStart: 'float',
+
+		// the camera segment's maximum trace distance, carried across alpha pass throughs
+		maxDist: 'float',
+
+		// the first scatter's albedo and normal, 8 bits per channel, for the denoiser's auxiliary buffers
+		auxAlbedo: 'uint',
+		auxNormal: 'uint',
+
+		// the diffuse, glossy and transmission bounces taken, 8 bits each, for their own limits. See "bounceCounts.wgsl.js"
+		bounceCounts: 'uint',
+
+		// whether the camera ray passed a light, which stays opaque against a transparent background or matte surface
+		cameraHitLight: 'uint',
+
+		// the MIS weight of the staged hit's emission against sampling it as a light from the previous vertex
+		emissionWeight: 'float',
+
+	};
+
+	// members only some scenes need, ordered to leave the fewest gaps
 	if ( features.isUsed( 'TRANSMISSION' ) ) {
 
 		// the path's hero wavelength, negative until its reconstruction weight is applied at the
