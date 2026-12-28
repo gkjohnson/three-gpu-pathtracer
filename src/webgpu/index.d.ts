@@ -196,6 +196,14 @@ export interface AtlasTexture {
 
 }
 
+export interface ColorSpaceAtlasTexture {
+
+	readonly linearAtlas: AtlasTexture;
+	readonly srgbAtlas: AtlasTexture;
+	readonly pageCount: number;
+
+}
+
 export interface DebugBoundsOptions {
 
 	displayTLAS?: boolean;
@@ -252,7 +260,7 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	readonly lowResTarget: Texture;
 	readonly lowResMode: boolean;
 	readonly compiling: boolean;
-	readonly textureAtlas: AtlasTexture;
+	readonly textureAtlas: ColorSpaceAtlasTexture;
 
 	getSampleCountsAsync(): Promise<SampleCounts>;
 	setMultipleImportanceSampling( value: boolean ): void;

@@ -2,6 +2,7 @@ import { StorageBufferAttribute } from 'three/webgpu';
 import { storage, storageStruct, globalId } from 'three/tsl';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { ifFeature } from '../../nodes/features.js';
 import { rayDataStruct, mediumQueueStruct, slotListsStruct, SLOT_LIST_COUNT, SHADE_LIST } from './structs.js';
 
 // Gathers the path slots walking a medium for SubsurfaceKernel's dispatch. Separate from MaterialKernel, which
@@ -33,12 +34,14 @@ export class QueueMediumWalksKernel extends ComputeKernel {
 				}
 
 				let index = ${ params.slotLists }.slots[ ${ SHADE_LIST }u * listStride + globalId.x ];
-				if ( rayDataStorage[ index ].walkPending != 0u && rayDataStorage[ index ].hit.objectIndex >= 0 ) {
+				${ ifFeature( 'SUBSURFACE' )/* wgsl */`
+					if ( rayDataStorage[ index ].walkPending != 0u ) {
 
-					let queueIndex = atomicAdd( &${ params.mediumQueue }.length, 1u );
-					${ params.mediumQueue }.slots[ queueIndex ] = index;
+						let queueIndex = atomicAdd( &${ params.mediumQueue }.length, 1u );
+						${ params.mediumQueue }.slots[ queueIndex ] = index;
 
-				}
+					}
+				` }
 
 			}
 		`;
