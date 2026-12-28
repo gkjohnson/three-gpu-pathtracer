@@ -243,12 +243,11 @@ export class OIDNDenoiser extends EventDispatcher {
 		}
 
 		const inputs = { color: this._getInput( color ) };
-		const isSpatial = unet.getRuntimeInfo().modelFamily === SPATIAL_MODEL_FAMILY;
 
 		// the guided model needs both buffers, and the color only model must not be given them
 		if ( useAux ) {
 
-			if ( isSpatial ) {
+			if ( unet.getRuntimeInfo().modelFamily === SPATIAL_MODEL_FAMILY ) {
 
 				normal = this._signNormals( normal );
 
@@ -287,20 +286,9 @@ export class OIDNDenoiser extends EventDispatcher {
 				},
 			} );
 
-			// OIDN 3 doesn't report its parts
-			if ( isSpatial ) {
-
-				this.dispatchEvent( { type: 'progress', progress: 1 } );
-
-			}
-
 			if ( fadeDuration > 0 ) {
 
 				await this._fadeIn( inputs.color, output, fadeDuration, signal );
-
-			} else {
-
-				this._updateTexture( inputs.color, output, 1 );
 
 			}
 
