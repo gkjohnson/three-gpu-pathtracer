@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: `DirectionalLight.radius`, the angular radius of the light's disk in radians, for soft shadows.
 - WebGPUPathTracer: "maxDiffuseBounces", "maxGlossyBounces" and "maxTransmissiveBounces", limiting each kind of bounce within "maxBounces", as in Cycles.
 - WebGPUPathTracer: Thin walled scattering, like leaves or paper, following "KHR_materials_scatter", with `MeshPhysicalMaterial.scatterStrengthMap` and `multiscatterColorMap`.
+- WebGPUPathTracer: Support for `MeshPhysicalMaterial.retroreflectivity`, with a `retroreflectivityMap`, following "KHR_materials_retroreflection".
 
 ### Changed
 - WebGPUPathTracer: Requires three.js r188. Frame times are measured with three's GPUTimer, so the renderer no longer needs `trackTimestamp`.
@@ -18,10 +19,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: Each wavefront pass starts new paths and traces before resolving them, so the first pass after a camera move no longer goes unused and the low resolution preview renders the same image in one pass fewer.
 - WebGPUPathTracer: "maxBounces" defaults to 12 rather than 15, with 4 diffuse, 4 glossy and 12 transmission bounces, as in Cycles' defaults.
 - OIDNDenoiser: Requires "oidn-webgpu" 0.7.1. Takes "loadDenoiser" in place of the deprecated "initUNetFromURL", and the "maxTileSize" and "dynamicTile" options are removed since the library now sizes its own tiles.
+- OIDNDenoiser: The denoised image fades in over "fadeDuration" once it's finished, rather than appearing tile by tile. Set it to 0 for the tiles.
 - WebGPUPathTracer: Surfaces read only the material fields they use rather than copying the whole material, which renders slightly faster.
 - WebGPUPathTracer: The wavefront's first pass after a camera move starts its paths without the pixel queue.
 - WebGPUPathTracer: The wavefront no longer keeps CPU copies of its GPU buffers, which saves up to roughly 200 MB of memory.
 - WebGPUPathTracer: The wavefront kernels run only over the path slots with work, kept in lists, which renders faster.
+- WebGPUPathTracer: "renderSample" queues up to three calls' work on the GPU, and calls past that add no samples.
+- WebGPUPathTracer: The wavefront's paths only hold the data the scene's materials need, which uses less memory and renders faster.
+- WebGPUPathTracer: Textures are filtered with hardware samplers where possible, which renders slightly faster.
+- WebGPUPathTracer: Simpler Sobol sampling code, which compiles faster.
 
 ### Fixed
 - WebGPUPathTracer: Scenes with a FogVolumeNodeMaterial crashing.
@@ -36,6 +42,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: "useMegakernel" resetting the bounce limits.
 - WebGPUPathTracer: The megakernel's low resolution preview fading out before every tile has rendered, leaving empty tiles after a reset.
 - WebGPUPathTracer: Normal and bump maps lighting surfaces from behind.
+- WebGPUPathTracer: Emissive meshes and area lights close behind transmissive objects hidden with "visibleToShadowRays" being counted almost twice.
+- WebGPUPathTracer: "frameTime" counting time spent on the update before it, which kept the adaptive frame budget too low.
 
 ## [0.0.31] - 2026.12.10
 ### Changed

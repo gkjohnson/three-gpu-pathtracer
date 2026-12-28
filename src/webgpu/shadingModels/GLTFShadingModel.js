@@ -156,6 +156,21 @@ export class GLTFShadingModel extends ShadingModel {
 		} );
 
 		const surfaceRecordStruct = structs.surfaceRecord;
+
+		// The single scatter albedo of a specular lobe with a tinted f0. The table holds the albedo at the
+		// ior's f0, and the Schlick albedo is linear in f0, so the tinted albedo slides from it toward the
+		// conductor albedo, "energySS", at f0 = 1
+		const getTintedEnergyFn = wgslTagFn/* wgsl */`
+
+			fn getTintedEnergy( surf: ${ surfaceRecordStruct }, tintedF0: vec3f, NdotV: f32, roughness: f32, energySS: f32 ) -> vec3f {
+
+				let iorEnergySS = ${ this.turquinTexture.sampleDielectricFn }( NdotV, roughness, surf.ior );
+				return iorEnergySS + ( tintedF0 - surf.f0 ) * ( energySS - iorEnergySS ) / ( 1.0 - surf.f0 );
+
+			}
+
+		`;
+
 		const bsdfEvalFunc = wgslTagFn/* wgsl */`
 
 			// The material is organized as one scoped block per lobe in cascade order - clearcoat,
@@ -301,7 +316,7 @@ export class GLTFShadingModel extends ShadingModel {
 
 							// the raw single scatter lobe scaled by the glass compensation boost rather
 							// than the opaque dielectric boost
-							let specular = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.H, alpha );
+							let specular = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.specularH, alpha );
 							let dielectricSpecular = specular * glassBoost;
 
 							let reflection = dielectricSpecular * fresnel.reflectance;
@@ -326,7 +341,7 @@ export class GLTFShadingModel extends ShadingModel {
 					// of their projected alpha over the view azimuth, which is the base roughness when isotropic
 					let compensationRoughness = sqrt( sqrt( 0.5 * dot( alpha, alpha ) ) );
 					let energySS = max( ${ this.turquinTexture.sampleConductorFn }( NdotV, compensationRoughness ), 1e-5 );
-					let specular = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.H, alpha );
+					let specular = ${ this.specularBrdf }( ctx.V, ctx.L, ctx.specularH, alpha );
 
 					// metallic with the multiscatter comp
 					let metallicBoost = 1.0 + surf.color * ( 1.0 - energySS ) / energySS;
@@ -368,10 +383,8 @@ export class GLTFShadingModel extends ShadingModel {
 					let dielectric = dielectricSpecular * dielectricReflectance;
 
 					// The energy the specular interface takes from the layers below, at the lobe's specular color
-					// and intensity. The table holds the albedo at the ior's f0, and the Schlick albedo is linear
-					// in f0, so the tinted albedo slides from it toward the conductor albedo at f0 = 1
-					let iorEnergySS = ${ this.turquinTexture.sampleDielectricFn }( NdotV, compensationRoughness, surf.ior );
-					let tintedEnergySS = iorEnergySS + ( dielectricF0 - surf.f0 ) * ( energySS - iorEnergySS ) / ( 1.0 - surf.f0 );
+					// and intensity
+					let tintedEnergySS = ${ getTintedEnergyFn }( surf, dielectricF0, NdotV, compensationRoughness, energySS );
 					let fresnelEnergySS = surf.specularIntensity * tintedEnergySS * dielectricBoost;
 
 					if ( NdotL > 0.0 ) {
@@ -477,6 +490,9 @@ export class GLTFShadingModel extends ShadingModel {
 
 					wh = ${ ggxDirectionFunc }( wo, alpha, directionUV );
 					wi = - normalize( reflect( wo, wh ) );
+					${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
+						wi = select( wi, vec3f( - wi.xy, wi.z ), surf.isRetroreflective );
+					` }
 
 				} else
 				// without transmission the specular "else" chains onto the diffuse "if"
@@ -502,6 +518,9 @@ export class GLTFShadingModel extends ShadingModel {
 						if ( doReflect ) {
 
 							wi = - normalize( reflect( wo, wh ) );
+							${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
+								wi = select( wi, vec3f( - wi.xy, wi.z ), surf.isRetroreflective );
+							` }
 
 						} else if ( ${ isMatchedIorFunc }( surf.eta ) ) {
 
@@ -640,6 +659,17 @@ export class GLTFShadingModel extends ShadingModel {
 
 				}
 
+				// A retroreflective surface reflects as if the light were turned halfway around the normal, so the highlight
+				// is on the light's own side. Only the specular and glass reflections use this half vector.
+				var specularWh = wh;
+				${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
+					if ( surf.isRetroreflective && ! isTransmission ) {
+
+						specularWh = normalize( wo + vec3f( - wi.xy, wi.z ) );
+
+					}
+				` }
+
 				// the view direction in the clearcoat's frame, or the base frame's without clearcoat
 				var woClearcoat = wo;
 				${ ifFeature( 'CLEARCOAT' )/* wgsl */`
@@ -679,7 +709,7 @@ export class GLTFShadingModel extends ShadingModel {
 					let alphaT = mix( alphaB, 1.0, surf.anisotropy * surf.anisotropy );
 					let alpha = vec2( alphaT, alphaB );
 
-					result.pdf += weights.specular * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
+					result.pdf += weights.specular * ${ ggxReflectionAdjustedPDFFunc }( wo, specularWh, alpha );
 
 				}
 
@@ -694,12 +724,12 @@ export class GLTFShadingModel extends ShadingModel {
 
 						// the glass lobe selects reflection or refraction by the facet fresnel so
 						// each side carries the corresponding share of the transmission pdf
-						let fresnelCosine = select( dot( wo, wh ), wo.z, surf.thinWall );
+						let fresnelCosine = select( dot( wo, specularWh ), wo.z, surf.thinWall );
 						let fresnel = ${ this.transmissionFresnel }( fresnelCosine, surf );
 
 						if ( wi.z > 0.0 ) {
 
-							result.pdf += weights.transmission * fresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, wh, alpha );
+							result.pdf += weights.transmission * fresnel.reflectProbability * ${ ggxReflectionAdjustedPDFFunc }( wo, specularWh, alpha );
 
 						} else if ( matchedIor ) {
 
@@ -751,7 +781,8 @@ export class GLTFShadingModel extends ShadingModel {
 				ctx.V = wo;
 				ctx.L = wi;
 				ctx.H = wh;
-				ctx.VdotH = saturate( dot( wo, wh ) );
+				ctx.specularH = specularWh;
+				ctx.VdotH = saturate( dot( wo, specularWh ) );
 
 				// evaluate the bsdf for the direction
 				result.color = ${ bsdfEvalFunc }( ctx, surf ) * abs( wi.z );
@@ -794,6 +825,36 @@ export class GLTFShadingModel extends ShadingModel {
 			fn isMatte( surf: ${ surfaceRecordStruct } ) -> bool {
 
 				return surf.matte;
+
+			}
+
+		`;
+
+		fns.getReflectance = wgslTagFn/* wgsl */`
+
+			fn getReflectance( surf: ${ surfaceRecordStruct }, view: vec3f ) -> vec3f {
+
+				// the cached light only covers one side of the surface
+				if ( surf.transmission > 0.0 ) {
+
+					return vec3f( 0.0 );
+
+				}
+
+				let NdotV = saturate( dot( surf.normal, view ) );
+				let energySS = max( ${ this.turquinTexture.sampleConductorFn }( NdotV, surf.roughness ), 1e-5 );
+
+				// the specular layer reflects its share, and the base color the rest
+				let dielectricF0 = min( surf.f0 * surf.specularColor, vec3f( 1.0 ) );
+				let dielectricBoost = 1.0 + surf.f0 * ( 1.0 - energySS ) / energySS;
+				let dielectricEnergy = ${ getTintedEnergyFn }( surf, dielectricF0, NdotV, surf.roughness, energySS );
+				let specular = surf.specularIntensity * dielectricEnergy * dielectricBoost;
+				let dielectric = mix( surf.color, vec3f( 1.0 ), specular );
+
+				// metals only have the specular layer
+				let metallicBoost = 1.0 + surf.color * ( 1.0 - energySS ) / energySS;
+				let metallic = ${ getTintedEnergyFn }( surf, surf.color, NdotV, surf.roughness, energySS ) * metallicBoost;
+				return mix( dielectric, metallic, surf.metalness );
 
 			}
 
@@ -858,6 +919,12 @@ export class GLTFShadingModel extends ShadingModel {
 		if ( this.getField( material, 'transmission', 0.0 ) > 0.0 || material.transmissionNode ) {
 
 			features.setUsed( 'TRANSMISSION' );
+
+		}
+
+		if ( this.getField( material, 'retroreflectivity', 0.0 ) > 0.0 ) {
+
+			features.setUsed( 'RETROREFLECTION' );
 
 		}
 
@@ -1224,6 +1291,14 @@ export class GLTFShadingModel extends ShadingModel {
 
 			// multiscatterColorMap transform - offset 308
 			index += this.writeTextureMatrixToArray( m, 'multiscatterColorMap', floatArray, index );
+
+			// retroreflectivity - offset 320
+			floatArray[ index ++ ] = this.getField( m, 'retroreflectivity', 0.0 );
+			intArray[ index ++ ] = this.getTextureDescriptor( m, 'retroreflectivityMap' );
+			index += 2; // padding for mat3 alignment
+
+			// retroreflectivityMap transform - offset 324
+			index += this.writeTextureMatrixToArray( m, 'retroreflectivityMap', floatArray, index );
 
 		}
 

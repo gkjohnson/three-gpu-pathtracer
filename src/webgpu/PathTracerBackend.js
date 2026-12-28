@@ -1,5 +1,4 @@
 import { StorageBufferAttribute, GPUTimer } from 'three/webgpu';
-import { uniform } from 'three/tsl';
 import { ZeroOutKernel } from './compute/ZeroOutKernel.js';
 import { createAuxTarget, createOutputTarget, createSampleCountTarget } from './compute/targets.js';
 import { AUX_LAYERS } from './nodes/auxiliary.wgsl.js';
@@ -22,33 +21,20 @@ const COMPILE_COMPLETE = 1;
 
 export class PathTracerBackend {
 
-	constructor( renderer ) {
+	constructor( renderer, context ) {
 
 		this.renderer = renderer;
-		this.maxBounces = 12;
+
+		// the backend's kernels, and what they read with "contextProxy"
+		this.kernels = [];
+		this.context = context;
 
 		// how much work a single update dispatches, in path slots. Lower values keep frames
 		// responsive on slower hardware; the unit is resolution independent.
 		this.frameBudget = 250000;
 
-		this.maxTransparentBounces = 15;
-		this.maxDiffuseBounces = 4;
-		this.maxGlossyBounces = 4;
-		this.maxTransmissiveBounces = 12;
-		this.maxSubsurfaceBounces = 256;
-		this.maxFogBounces = 0;
 		this.lowResMode = false;
 		this.stableNoise = true;
-
-		// whether camera rays may start inside a volume
-		this.cameraInVolume = true;
-
-		// the light clamping values, shared with the kernels through their context
-		this.clampDirect = uniform( 0 );
-		this.clampIndirect = uniform( 10 );
-
-		// stop taking samples once a pixel reaches this count. zero means no limit.
-		this.maxSamples = 0;
 
 		// whether the kernels are compiling, during which nothing renders
 		this.compiling = false;
@@ -59,9 +45,8 @@ export class PathTracerBackend {
 		this._renderTask = null;
 		this._compileState = new WeakMap();
 
-		// the dispatches in the current update, and whether a measurement is still reading back
-		this._dispatchCount = 0;
-		this._timingFrame = false;
+		// when the last timed update ended on the gpu
+		this._lastUpdateEnd = 0;
 
 		// times the updates
 		this.gpuTimer = new GPUTimer( renderer );
@@ -107,56 +92,13 @@ export class PathTracerBackend {
 
 		}
 
-		this.reset();
-
-	}
-
-	setRandom( random ) {
-
-	}
-
-	setBVHData( data ) {
-
-	}
-
-	setTextures( textures ) {
-
-	}
-
-	setShadingModel( shadingModel ) {
-
-	}
-
-	// the camera uniforms the material graphs read
-	setCameraUniforms( cameraUniforms ) {
-
-	}
-
-	setFilterGlossy( value ) {
-
-	}
-
-	setClamping( direct, indirect ) {
-
-		this.clampDirect.value = direct;
-		this.clampIndirect.value = indirect;
-		this.reset();
-
-	}
-
-	setLightsInfo( lightsInfo ) {
-
-	}
-
-	setBackgroundInfo( backgroundInfo ) {
-
 	}
 
 	// Compiles the kernels asynchronously, with "compiling" set until they're ready, so the first dispatch
 	// doesn't block on a synchronous compile. Called every frame before rendering.
-	compileKernels( kernels ) {
+	compileKernels() {
 
-		const { renderer, _compileState } = this;
+		const { renderer, kernels, _compileState } = this;
 
 		// three.js <= r185 has no async compute compile
 		if ( ! renderer.compileComputeAsync || this._renderTask ) {
@@ -191,10 +133,11 @@ export class PathTracerBackend {
 
 	}
 
-	// Rebuild the render task after a shader-generating function changes.
+	// Rebuild the render task and kernels after the context changes.
 	rebuild() {
 
 		this._renderTask = null;
+		this.kernels.forEach( kernel => kernel.needsUpdate = true );
 
 	}
 
@@ -257,10 +200,9 @@ export class PathTracerBackend {
 
 		}
 
-		// time this update unless the last measurement is still reading back
+		// every update is timed, since each one's time is measured from the end of the last
 		const { gpuTimer } = this;
-		const timed = this.canMeasureFrameTime() && ! this._timingFrame;
-		this._dispatchCount = 0;
+		const timed = this.canMeasureFrameTime();
 		if ( timed ) {
 
 			gpuTimer.begin();
@@ -271,10 +213,10 @@ export class PathTracerBackend {
 		const work = this._renderTask.next().value;
 		const timerResult = timed ? gpuTimer.end() : null;
 
-		// an update that dispatched nothing, such as one waiting on kernels to compile, isn't kept
-		if ( timed && this._dispatchCount > 0 ) {
+		// an update that dispatched nothing, such as once every pixel is finished, isn't kept
+		if ( timed && work > 0 ) {
 
-			this._measureFrameTime( timerResult.then( result => result ? result.delta : null ), work );
+			this._measureFrameTime( timerResult, work );
 
 		}
 
@@ -287,31 +229,22 @@ export class PathTracerBackend {
 
 	}
 
-	// Dispatches a kernel, counting it for the update's timing
-	dispatch( kernel, dispatchSize ) {
-
-		this.renderer.compute( kernel.kernel, dispatchSize );
-		this._dispatchCount ++;
-
-	}
-
-	// Reads the gpu time of an update, a promise of milliseconds or null, into "timing"
-	async _measureFrameTime( frameTimePromise, work ) {
+	// Reads the gpu time of an update from its GPUTimer result into "timing"
+	async _measureFrameTime( timerResult, work ) {
 
 		// what the update ran with, read before the readback since it may change meanwhile
 		const { timing, frameBudget } = this;
 
-		this._timingFrame = true;
-		const frameTime = await frameTimePromise;
-		this._timingFrame = false;
-
-		if ( frameTime === null ) {
+		const result = await timerResult;
+		if ( result === null ) {
 
 			return;
 
 		}
 
-		timing.frameTime = frameTime;
+		// the gpu starts an update while the last one is still finishing, so that overlap isn't counted
+		timing.frameTime = result.end - Math.max( result.start, this._lastUpdateEnd );
+		this._lastUpdateEnd = result.end;
 		timing.frameBudget = frameBudget;
 		timing.frameWork = work;
 		timing.count ++;
@@ -356,6 +289,7 @@ export class PathTracerBackend {
 			sampleCountersStorage,
 			primeSampleCountersKernel,
 			tallySampleCountsKernel,
+			context,
 		} = this;
 
 		if ( ! renderer.initialized || this.lowResMode ) {
@@ -369,7 +303,7 @@ export class PathTracerBackend {
 
 		tallySampleCountsKernel.counters = sampleCountersStorage;
 		tallySampleCountsKernel.sampleCountTarget = sampleCountTarget;
-		tallySampleCountsKernel.maxSamples = this.maxSamples;
+		tallySampleCountsKernel.maxSamples = context.maxSamples.value;
 		renderer.compute(
 			tallySampleCountsKernel.kernel,
 			tallySampleCountsKernel.getDispatchSize( sampleCountTarget.width, sampleCountTarget.height ),
@@ -442,6 +376,7 @@ export class PathTracerBackend {
 
 	dispose() {
 
+		this.kernels.forEach( kernel => kernel.dispose() );
 		this.outputTarget.dispose();
 		this.sampleCountTarget.dispose();
 		this.sampleCountClearKernel.dispose();

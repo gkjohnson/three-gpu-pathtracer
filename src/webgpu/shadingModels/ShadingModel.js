@@ -3,7 +3,7 @@ import { RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFil
 import { storage } from 'three/tsl';
 import { wgslTagFn, proxyFn, contextProxy } from 'three-mesh-bvh/webgpu';
 import { NodeProxyObject } from '../nodes/NodeProxyObject.js';
-import { AtlasTexture } from '../AtlasTexture.js';
+import { ColorSpaceAtlasTexture } from '../ColorSpaceAtlasTexture.js';
 import { rand2, RNG_INDEX_SCATTER_DIRECTION } from '../nodes/random.wgsl.js';
 import { diffuseDirectionFunc } from '../nodes/sampling.wgsl.js';
 import { hitRecordStruct, scatterRecordStruct, materialMediumStruct, SCATTER_DIFFUSE } from '../nodes/structs.wgsl.js';
@@ -74,9 +74,10 @@ export class ShadingModel {
 			applyDispersion: null,
 			isAuxSurface: null,
 			isMatte: null,
+			getReflectance: null,
 			getLightScale: null,
 		}, proxyFn );
-		this.textureAtlas = new AtlasTexture();
+		this.textureAtlas = new ColorSpaceAtlasTexture();
 		this.features = new MaterialFeatures();
 		this.materials = [];
 		this.materialsMap = new Map();
@@ -139,6 +140,8 @@ export class ShadingModel {
 	 * - "fns.isAuxSurface": ( surface, scatter ) -> bool, whether the denoiser's guides show the surface rather than
 	 *   what it reflects or transmits. Defaults to true.
 	 * - "fns.isMatte": ( surface ) -> bool, whether the surface renders transparent to the camera. Defaults to false.
+	 * - "fns.getReflectance": ( surface, view ) -> vec3f, the share of the light arriving from all around that the surface
+	 *   reflects toward "view", for light caches. Zero for surfaces that can't use one, such as glass.
 	 * - "fns.getLightScale": ( lightIndex, bounce ) -> f32, how much of a light's intensity reaches the path's vertex at
 	 *   "bounce", 0 being the first one the camera sees. The index is the light's among the scene's lights, which doesn't
 	 *   include emissive meshes or the environment. A light scaled to 0 is never sampled. Defaults to 1.
@@ -288,6 +291,16 @@ export class ShadingModel {
 
 		`;
 
+		fns.getReflectance = wgslTagFn/* wgsl */`
+
+			fn getReflectance( surf: ${ structs.surfaceRecord }, view: vec3f ) -> vec3f {
+
+				return surf.color;
+
+			}
+
+		`;
+
 		fns.getLightScale = wgslTagFn/* wgsl */`
 
 			fn getLightScale( lightIndex: u32, bounce: u32 ) -> f32 {
@@ -324,7 +337,8 @@ export class ShadingModel {
 	}
 
 	/**
-	 * Marks the features a material uses with "features.setUsed". The base model supports none.
+	 * Marks the features a material uses with "features.setUsed". The base model supports none. Paths only track the
+	 * medium they're in with "TRANSMISSION", "FOG" or "SUBSURFACE".
 	 */
 	detectFeatures( /* material, features */ ) {
 
@@ -392,12 +406,15 @@ export class ShadingModel {
 	 */
 	addTexture( texture ) {
 
-		const { textures, texturesMap } = this;
+		const { textures, texturesMap, textureAtlas } = this;
 		const key = getTextureKey( texture );
 
 		if ( ! texturesMap.has( key ) ) {
 
-			texturesMap.set( key, textures.length );
+			// the texture's number in its atlas, like "sRGB texture 1"
+			const atlas = textureAtlas.getAtlas( texture );
+			const atlasTextures = textures.filter( t => textureAtlas.getAtlas( t ) === atlas );
+			texturesMap.set( key, atlasTextures.length );
 			textures.push( texture );
 
 		}

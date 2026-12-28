@@ -24,6 +24,7 @@ import {
 import { constants, hitRecordStruct, surfaceRecordStruct, transmissionFresnelStruct } from './structs.wgsl.js';
 import { wgslTagFn, contextProxy, contextProxyFn } from 'three-mesh-bvh/webgpu';
 import { ifFeature } from './features.js';
+import { rand1, RNG_INDEX_RETROREFLECTION } from './random.wgsl.js';
 
 const evaluateMaterialGraph = /* @__PURE__ */ contextProxyFn( 'shadingModel.materialGraphs.evaluateFn' );
 
@@ -406,6 +407,20 @@ export const getSurfaceRecordFunc = ( {
 			specularIntensity *= texColor.a;
 
 		}
+
+		${ ifFeature( 'RETROREFLECTION' )/* wgsl */`
+			var retroreflectivity = material.retroreflectivity;
+			if ( material.retroreflectivityMap != -1 ) {
+
+				let uvPrime = ${ materialsStorage }[ materialIndex ].retroreflectivityMapTransform * vec3f( ${ getUvFromChannel }( vertexData, material.retroreflectivityMap ), 1 );
+				retroreflectivity *= ${ sampleTexel }( uvPrime.xy, material.retroreflectivityMap, 0 ).r;
+
+			}
+
+			// each hit is fully retroreflective or not at all, which averages out to the blend
+			// TODO: this could evaluate both reflections and blend them instead, for less noise at partial values
+			surf.isRetroreflective = ${ rand1 }( ${ RNG_INDEX_RETROREFLECTION } ) < retroreflectivity;
+		` }
 
 		// without anisotropy the strength stays zero and the frame follows the normal
 		${ ifFeature( 'ANISOTROPY' )/* wgsl */`

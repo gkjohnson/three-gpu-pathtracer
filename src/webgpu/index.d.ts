@@ -12,9 +12,11 @@ declare module 'three' {
 
 	}
 
-	// scattering in volumes and through thin walled surfaces from "KHR_materials_scatter"
+	// scattering in volumes and through thin walled surfaces from "KHR_materials_scatter", and the texture of
+	// "KHR_materials_retroreflection"
 	export interface MeshPhysicalMaterial {
 
+		retroreflectivityMap?: Texture | null;
 		scatterStrength?: number;
 		scatterStrengthMap?: Texture | null;
 		multiscatterColor?: Color;
@@ -128,6 +130,7 @@ export interface OIDNDenoiserOptions {
 	auxWeightsUrl: string;
 	colorWeightsUrl?: string;
 	useAuxiliaryBuffers?: boolean;
+	fadeDuration?: number;
 
 }
 
@@ -146,6 +149,7 @@ export class OIDNDenoiser extends EventDispatcher<OIDNDenoiserEventMap> {
 	auxWeightsUrl: string;
 	colorWeightsUrl: string | undefined;
 	useAuxiliaryBuffers: boolean;
+	fadeDuration: number;
 
 	readonly texture: ExternalTexture | null;
 	readonly complete: boolean;
@@ -155,6 +159,16 @@ export class OIDNDenoiser extends EventDispatcher<OIDNDenoiserEventMap> {
 	update( target: Texture, aux?: StorageArrayTexture | null ): Texture | null;
 	denoise( color: Texture, albedo?: Texture | null, normal?: Texture | null ): Promise<void>;
 	reset(): void;
+	dispose(): void;
+
+}
+
+// light caches
+
+export class LightCache {
+
+	reset( renderer: WebGPURenderer, sceneChanged: boolean ): void;
+	update( renderer: WebGPURenderer ): void;
 	dispose(): void;
 
 }
@@ -178,6 +192,14 @@ export interface AtlasTexture {
 	readonly texture: Texture;
 	readonly width: number;
 	readonly height: number;
+	readonly pageCount: number;
+
+}
+
+export interface ColorSpaceAtlasTexture {
+
+	readonly linearAtlas: AtlasTexture;
+	readonly srgbAtlas: AtlasTexture;
 	readonly pageCount: number;
 
 }
@@ -238,12 +260,13 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	readonly lowResTarget: Texture;
 	readonly lowResMode: boolean;
 	readonly compiling: boolean;
-	readonly textureAtlas: AtlasTexture;
+	readonly textureAtlas: ColorSpaceAtlasTexture;
 
 	getSampleCountsAsync(): Promise<SampleCounts>;
 	setMultipleImportanceSampling( value: boolean ): void;
 	setDenoiser( denoiser: OIDNDenoiser | null ): void;
 	setUpscaler( upscaler: FSRUpscaler | null ): void;
+	setLightCache( lightCache: LightCache | null ): void;
 
 	setScene( scene: Scene, camera: Camera ): Promise<void>;
 	setBVHWorker( WorkerConstructor: ( new () => BVHWorker & { dispose(): void } ) | null ): void;
@@ -257,7 +280,7 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	updateEnvironment(): void;
 	updateLights(): void;
 
-	reset(): void;
+	reset( sceneChanged?: boolean ): void;
 	renderSample(): void;
 	renderTo( target?: RenderTarget | null, options?: { output?: 'beauty' | 'accumulated', resize?: boolean } ): void;
 	renderDebugBounds( options?: DebugBoundsOptions ): void;

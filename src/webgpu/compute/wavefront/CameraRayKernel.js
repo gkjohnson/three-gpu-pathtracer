@@ -3,7 +3,7 @@ import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { createSampleCountTarget } from '../targets.js';
 import { uniform, storage, storageStruct, textureStore, globalId } from 'three/tsl';
-import { contextProxyFn, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { contextProxy, contextProxyFn, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import {
 	rngInit, rand1, rand2, RNG_INDEX_RAY_JITTER, RNG_INDEX_DISPERSION_WAVELENGTH, RNG_INDEX_MEDIUM_DISTANCE,
 } from '../../nodes/random.wgsl.js';
@@ -14,7 +14,7 @@ import {
 import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sampleFogDistanceFn } from '../../nodes/medium.wgsl.js';
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
-import { ifFeature } from '../../nodes/features.js';
+import { ifFeature, ifMedium } from '../../nodes/features.js';
 
 // queue entries a free slot tries before waiting for the next round
 const PIXEL_QUEUE_POP_ATTEMPTS = 4;
@@ -29,11 +29,7 @@ export class CameraRayKernel extends ComputeKernel {
 		const params = {
 			globalSeed: uniform( 0, 'uint' ),
 			targetDimensions: uniform( new Vector2() ),
-			maxSamples: uniform( 0, 'uint' ),
 			rayCount: uniform( 0, 'uint' ),
-
-			// whether camera rays may start inside a volume
-			cameraInVolume: uniform( 1, 'uint' ),
 
 			// whether this is the first pass after a reset
 			firstPass: uniform( 0, 'uint' ),
@@ -48,16 +44,16 @@ export class CameraRayKernel extends ComputeKernel {
 			globalId: globalId,
 		};
 
-		const getCameraRayFn = contextProxyFn( 'bvhData.fns.getCameraRay' );
+		const getCameraRayFn = contextProxyFn( 'camera.getCameraRay' );
+		const maxSamples = contextProxy( 'maxSamples' );
+		const cameraInVolume = contextProxy( 'cameraInVolume' );
 
 		const fn = wgslTagFn/* wgsl */`
 
 			fn compute(
 				globalSeed: u32,
 				targetDimensions: vec2u,
-				maxSamples: u32,
 				rayCount: u32,
-				cameraInVolume: u32,
 				firstPass: u32,
 
 				globalId: vec3u
@@ -88,7 +84,7 @@ export class CameraRayKernel extends ComputeKernel {
 					${ rngInit }( globalSeed, indexUV, samples, 0 );
 					hasPixel = ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray );
 
-				} else if ( rayDataStorage[ index ].hit.objectIndex >= 0 ) {
+				} else if ( rayDataStorage[ index ].pixelIndex != ${ NO_PIXEL }u ) {
 
 					// the slot's path hasn't ended
 					return;
@@ -120,7 +116,7 @@ export class CameraRayKernel extends ComputeKernel {
 						// skip the pixel if it has hit the sample limit
 						let combinedField = textureLoad( ${ params.sampleCountTarget }, indexUV ).r;
 						samples = ( ${ SAMPLE_COUNT_MASK }u & combinedField );
-						if ( maxSamples != 0u && samples >= maxSamples ) {
+						if ( ${ maxSamples } != 0u && samples >= ${ maxSamples } ) {
 
 							continue;
 
@@ -139,9 +135,9 @@ export class CameraRayKernel extends ComputeKernel {
 						// will never take a sample
 						// TODO: mark declined pixels with their own flag rather than a fake sample count, and let the
 						// camera say whether a pixel is declined for good or only for this sample
-						if ( maxSamples != 0u ) {
+						if ( ${ maxSamples } != 0u ) {
 
-							textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ( combinedField & ~${ SAMPLE_COUNT_MASK }u ) | maxSamples ) );
+							textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ( combinedField & ~${ SAMPLE_COUNT_MASK }u ) | ${ maxSamples } ) );
 
 						}
 
@@ -153,8 +149,6 @@ export class CameraRayKernel extends ComputeKernel {
 				if ( ! hasPixel ) {
 
 					rayDataStorage[ index ].pixelIndex = ${ NO_PIXEL }u;
-					rayDataStorage[ index ].hit.objectIndex = - 1;
-					rayDataStorage[ index ].shadowRayIntersectionIndex = - 1;
 					return;
 
 				}
@@ -168,36 +162,34 @@ export class CameraRayKernel extends ComputeKernel {
 				record.direction = ray.direction;
 				record.pixelIndex = pixelIndex;
 				record.sampleIndex = samples;
-
-				// no surface hit yet
-				record.hit.objectIndex = - 1;
 				record.throughputColor = vec3f( 1.0 );
 				record.resultColor = vec4f( 0.0, 0.0, 0.0, 1.0 );
-				record.scatterColor = vec3f( 1.0 );
-				record.scatterPdf = 1.0;
 				record.minPdf = 1.0;
 				record.isCameraPath = 1u;
 				record.maxDist = ray.maxDist;
-				record.shadowRayIntersectionIndex = - 1;
-				record.dispersionWavelength = - ${ sampleDispersionWavelengthFunc }( ${ rand1 }( ${ RNG_INDEX_DISPERSION_WAVELENGTH } ) );
+				${ ifFeature( 'TRANSMISSION' )/* wgsl */`
+					record.dispersionWavelength = - ${ sampleDispersionWavelengthFunc }( ${ rand1 }( ${ RNG_INDEX_DISPERSION_WAVELENGTH } ) );
+				` }
 
 				// the medium the camera ray starts in
-				var cameraStack = ${ getEmptyMediumStackFn }();
-				if ( cameraInVolume != 0u ) {
+				${ ifMedium/* wgsl */`
+					var cameraStack = ${ getEmptyMediumStackFn }();
+					if ( ${ cameraInVolume } != 0u ) {
 
-					cameraStack = ${ getMediumStackAtPointFn }( ray.origin );
+						cameraStack = ${ getMediumStackAtPointFn }( ray.origin );
 
-				}
+					}
 
-				record.medium = ${ getCombinedMediumFn }( cameraStack );
+					record.medium = ${ getCombinedMediumFn }( cameraStack );
+				` }
 
 				${ rngInit }( globalSeed, indexUV, samples, 0u );
 
 				var scatterDist = 0.0;
 				${ ifFeature( 'FOG' )/* wgsl */`
 					scatterDist = ${ sampleFogDistanceFn }( record.medium, record.throughputColor, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DISTANCE } ) );
+					record.scatterDist = scatterDist;
 				` }
-				record.scatterDist = scatterDist;
 
 				// queue the ray to be traced, in fog up to the scatter distance, as a whole struct like MaterialKernel
 				var queuedRay: ${ traceQueuedRayStruct };

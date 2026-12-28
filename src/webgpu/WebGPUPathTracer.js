@@ -21,12 +21,14 @@ import { getLights } from '../core/utils/sceneUpdateUtils.js';
 import { GLTFShadingModel } from './shadingModels/GLTFShadingModel.js';
 import { expandByNearPlane } from '../utils/nearPlaneBounds.js';
 import { TRANSMISSIVE_BACKGROUND_OVERLAY, RANDOM_SOBOL } from './constants.js';
+import { FILTER_GLOSSY_DISABLED } from './nodes/material.wgsl.js';
 import { createOutputTarget } from './compute/targets.js';
 /** @import { Camera, Scene, Texture, WebGPURenderer } from 'three/webgpu' */
-/** @import { AtlasTexture } from './AtlasTexture.js' */
+/** @import { ColorSpaceAtlasTexture } from './ColorSpaceAtlasTexture.js' */
 /** @import { OIDNDenoiser } from './denoise/OIDNDenoiser.js' */
 /** @import { FSRUpscaler } from './upscale/FSRUpscaler.js' */
 /** @import { ShadingModel } from './shadingModels/ShadingModel.js' */
+/** @import { LightCache } from './lightCache/LightCache.js' */
 
 /**
  * @typedef {Object} SampleCounts
@@ -63,6 +65,10 @@ const BUDGET_WINDOW = 16;
 const BUDGET_CHANGE_THRESHOLD = 1.15;
 const BUDGET_MAX_STEP = 2;
 const MIN_FRAME_BUDGET = 4096;
+
+// The most "renderSample" calls queued on the gpu. Work that isn't drawn to the canvas otherwise piles up, which delays
+// the next frame that is
+const MAX_QUEUED_UPDATES = 3;
 
 // the options the mesh geometry bvhs are built with and how many workers build them at once
 const MESH_BVH_OPTIONS = { strategy: SAH, targetLeafSize: 5 };
@@ -383,6 +389,8 @@ function getArrayCameraRayFn( arrayCamera ) {
  *   "KHR_materials_scatter" glTF extension. A material with a thickness scatters inside its volume. A thin walled one,
  *   like a leaf or paper, scatters its transmission diffusely through the surface, forward or back by the anisotropy,
  *   and is rendered from both sides. The scatter maps only apply to thin walled materials.
+ * - `MeshPhysicalMaterial.retroreflectivityMap` (red channel): multiplies three.js' `retroreflectivity`, following
+ *   "KHR_materials_retroreflection".
  * - `Light.visibleToCameraRays`: whether camera rays see the light's surface.
  * - `SpotLight.radius`: the size of the light, for soft shadows.
  * - `DirectionalLight.radius`: the angular radius of the light's disk in radians, for soft shadows.
@@ -399,13 +407,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxBounces() {
 
-		return this._pathTracer.maxBounces;
+		return this._context.maxBounces.value;
 
 	}
 
 	set maxBounces( v ) {
 
-		this._pathTracer.maxBounces = v;
+		this._context.maxBounces.value = v;
 		this.reset();
 
 	}
@@ -448,13 +456,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxTransparentBounces() {
 
-		return this._pathTracer.maxTransparentBounces;
+		return this._context.maxTransparentBounces.value;
 
 	}
 
 	set maxTransparentBounces( v ) {
 
-		this._pathTracer.maxTransparentBounces = v;
+		this._context.maxTransparentBounces.value = v;
 		this.reset();
 
 	}
@@ -466,13 +474,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxDiffuseBounces() {
 
-		return this._pathTracer.maxDiffuseBounces;
+		return this._context.maxDiffuseBounces.value;
 
 	}
 
 	set maxDiffuseBounces( v ) {
 
-		this._pathTracer.maxDiffuseBounces = v;
+		this._context.maxDiffuseBounces.value = v;
 		this.reset();
 
 	}
@@ -485,13 +493,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxGlossyBounces() {
 
-		return this._pathTracer.maxGlossyBounces;
+		return this._context.maxGlossyBounces.value;
 
 	}
 
 	set maxGlossyBounces( v ) {
 
-		this._pathTracer.maxGlossyBounces = v;
+		this._context.maxGlossyBounces.value = v;
 		this.reset();
 
 	}
@@ -504,13 +512,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxTransmissiveBounces() {
 
-		return this._pathTracer.maxTransmissiveBounces;
+		return this._context.maxTransmissiveBounces.value;
 
 	}
 
 	set maxTransmissiveBounces( v ) {
 
-		this._pathTracer.maxTransmissiveBounces = v;
+		this._context.maxTransmissiveBounces.value = v;
 		this.reset();
 
 	}
@@ -523,13 +531,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxSubsurfaceBounces() {
 
-		return this._pathTracer.maxSubsurfaceBounces;
+		return this._context.maxSubsurfaceBounces.value;
 
 	}
 
 	set maxSubsurfaceBounces( v ) {
 
-		this._pathTracer.maxSubsurfaceBounces = v;
+		this._context.maxSubsurfaceBounces.value = v;
 		this.reset();
 
 	}
@@ -543,13 +551,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxFogBounces() {
 
-		return this._pathTracer.maxFogBounces;
+		return this._context.maxFogBounces.value;
 
 	}
 
 	set maxFogBounces( v ) {
 
-		this._pathTracer.maxFogBounces = v;
+		this._context.maxFogBounces.value = v;
 		this.reset();
 
 	}
@@ -563,13 +571,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get maxSamples() {
 
-		return this._pathTracer.maxSamples;
+		return this._context.maxSamples.value;
 
 	}
 
 	set maxSamples( v ) {
 
-		this._pathTracer.maxSamples = v;
+		this._context.maxSamples.value = v;
 
 		// the settle point moved, so a finished pass may need to run again against a longer
 		// render. The accumulated samples are still valid, but the pixels finished need measuring again
@@ -586,7 +594,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	get complete() {
 
 		const denoiser = this._denoiser;
-		return this._lastSampleCounts.finished >= 1 && ( ! denoiser || denoiser.complete );
+		return ! this._resetPending && this._lastSampleCounts.finished >= 1 && ( ! denoiser || denoiser.complete );
 
 	}
 
@@ -599,9 +607,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		const pathTracer = this._pathTracer;
 
-		this._flushReset();
-
-		// written in place. reset swaps in a new object so a late measurement can't overwrite it.
+		// written in place. Starting over swaps in a new object so a late measurement can't overwrite it.
 		const counts = this._lastSampleCounts;
 		const measured = await pathTracer.getSampleCountsAsync();
 
@@ -628,16 +634,15 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get transmissiveBackground() {
 
-		return this._transmissiveBackground;
+		return this._context.transmissiveBackground.value;
 
 	}
 
 	set transmissiveBackground( v ) {
 
-		if ( this._transmissiveBackground !== v ) {
+		if ( this.transmissiveBackground !== v ) {
 
-			this._transmissiveBackground = v;
-			this._pathTracer.setTransmissiveBackground( v );
+			this._context.transmissiveBackground.value = v;
 			this.reset();
 
 		}
@@ -662,7 +667,10 @@ export class WebGPUPathTracer extends EventDispatcher {
 		if ( this._filterGlossyFactor !== v ) {
 
 			this._filterGlossyFactor = v;
-			this._pathTracer.setFilterGlossy( v );
+
+			// the kernels take the inverted threshold, mirroring Cycles
+			this._context.filterGlossy.value = v === 0 ? FILTER_GLOSSY_DISABLED : 1 / v;
+			this.reset();
 
 		}
 
@@ -676,13 +684,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get multipleImportanceSampling() {
 
-		return this._multipleImportanceSampling;
+		return this._context.misEnabled.value === 1;
 
 	}
 
 	set multipleImportanceSampling( v ) {
 
-		if ( this._multipleImportanceSampling !== v ) {
+		if ( this.multipleImportanceSampling !== v ) {
 
 			this.setMultipleImportanceSampling( v );
 
@@ -698,17 +706,17 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get clampDirect() {
 
-		return this._clampDirect;
+		return this._context.clampDirect.value;
 
 	}
 
 	set clampDirect( v ) {
 
 		v = Math.max( 0, v );
-		if ( this._clampDirect !== v ) {
+		if ( this.clampDirect !== v ) {
 
-			this._clampDirect = v;
-			this._pathTracer.setClamping( v, this._clampIndirect );
+			this._context.clampDirect.value = v;
+			this.reset();
 
 		}
 
@@ -723,17 +731,17 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	get clampIndirect() {
 
-		return this._clampIndirect;
+		return this._context.clampIndirect.value;
 
 	}
 
 	set clampIndirect( v ) {
 
 		v = Math.max( 0, v );
-		if ( this._clampIndirect !== v ) {
+		if ( this.clampIndirect !== v ) {
 
-			this._clampIndirect = v;
-			this._pathTracer.setClamping( this._clampDirect, v );
+			this._context.clampIndirect.value = v;
+			this.reset();
 
 		}
 
@@ -786,8 +794,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
-	 * The atlas every scene texture is packed into for the kernels to sample.
-	 * @type {AtlasTexture}
+	 * The atlases every scene texture is packed into for the kernels to sample, one for sRGB textures and one for the rest.
+	 * @type {ColorSpaceAtlasTexture}
 	 * @readonly
 	 */
 	get textureAtlas() {
@@ -808,26 +816,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const previous = this._pathTracer;
 
 		previous.dispose();
-		this._pathTracer = value ? new MegaKernelPathTracer( this._renderer ) : new WaveFrontPathTracer( this._renderer );
-		this._pathTracer.maxSamples = previous.maxSamples;
-		this._pathTracer.maxBounces = previous.maxBounces;
-		this._pathTracer.maxTransparentBounces = previous.maxTransparentBounces;
-		this._pathTracer.maxDiffuseBounces = previous.maxDiffuseBounces;
-		this._pathTracer.maxGlossyBounces = previous.maxGlossyBounces;
-		this._pathTracer.maxTransmissiveBounces = previous.maxTransmissiveBounces;
-		this._pathTracer.maxSubsurfaceBounces = previous.maxSubsurfaceBounces;
-		this._pathTracer.maxFogBounces = previous.maxFogBounces;
+		this._pathTracer = value ? new MegaKernelPathTracer( this._renderer, this._context ) : new WaveFrontPathTracer( this._renderer, this._context );
 		this._timingCount = 0;
-		this._pathTracer.setBVHData( this._bvhData );
-		this._pathTracer.setLightsInfo( this._lightsInfo );
-		this._pathTracer.setBackgroundInfo( this._backgroundInfo );
-		this._pathTracer.setShadingModel( this._shadingModel );
-		this._pathTracer.setCameraUniforms( this._cameraUniforms );
-		this._pathTracer.setRandom( this._random );
-		this._pathTracer.setMultipleImportanceSampling( this.multipleImportanceSampling );
-		this._pathTracer.setTransmissiveBackground( this._transmissiveBackground );
-		this._pathTracer.setFilterGlossy( this._filterGlossyFactor );
-		this._pathTracer.setClamping( this._clampDirect, this._clampIndirect );
 		this._pathTracer.setAccumulateAux( Boolean( this._denoiser && this._denoiser.useAuxiliaryBuffers ) );
 		this.setCamera( this.camera );
 		this.reset();
@@ -856,7 +846,10 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._backgroundCache = new TextureCache( renderer, 'background' );
 
 		this._resetTime = - 1;
-		this._clearPending = false;
+		this._resetPending = false;
+
+		// whether the pending reset is for more than a camera move
+		this._sceneChanged = false;
 		this._fadeState = 0;
 		this._lastSampleCounts = { min: 0, max: 0, avg: 0, finished: 0, samplesPerSecond: 0, renderTime: 0, elapsedTime: 0 };
 		this._size = new Vector2();
@@ -880,6 +873,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._blitQuad = new FullScreenQuad( new RenderToScreenNodeMaterial() );
 
+		// the updates whose gpu work isn't done yet
+		this._queuedUpdates = 0;
+
 		// adaptive frame budget and preview state
 		this._timingCount = 0;
 		this._frameTimeTotal = 0;
@@ -898,22 +894,49 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._lightsInfo = new LightsInfoNode();
 		this._backgroundInfo = new EquirectBackgroundInfo();
 
-		// the camera uniforms the material graphs read
-		this._cameraUniforms = {
-			viewMatrix: uniform( new Matrix4() ),
-			worldMatrix: uniform( new Matrix4() ),
-			normalMatrix: uniform( new Matrix3() ),
-			position: uniform( new Vector3() ),
-			projectionMatrix: uniform( new Matrix4() ),
-			projectionMatrixInverse: uniform( new Matrix4() ),
-			near: uniform( 0 ),
-			far: uniform( 0 ),
+		// what the kernels read with "contextProxy". Replacing a value needs a "rebuild" of the backend
+		this._context = {
+			bvhData: null,
+			shadingModel: null,
+			random: RANDOM_SOBOL,
+			lightCache: null,
+			lightsInfo: this._lightsInfo,
+			backgroundInfo: this._backgroundInfo,
+			clampDirect: uniform( 0 ),
+			clampIndirect: uniform( 10 ),
+			misEnabled: uniform( 1, 'uint' ),
+			transmissiveBackground: uniform( TRANSMISSIVE_BACKGROUND_OVERLAY, 'uint' ),
+			filterGlossy: uniform( 1 ),
+			maxBounces: uniform( 12, 'uint' ),
+			maxTransparentBounces: uniform( 15, 'uint' ),
+			maxDiffuseBounces: uniform( 4, 'uint' ),
+			maxGlossyBounces: uniform( 4, 'uint' ),
+			maxTransmissiveBounces: uniform( 12, 'uint' ),
+			maxSubsurfaceBounces: uniform( 256, 'uint' ),
+			maxFogBounces: uniform( 0, 'uint' ),
+
+			// a pixel stops at this many samples, with no limit at zero
+			maxSamples: uniform( 0, 'uint' ),
+
+			// whether camera rays may start inside a volume
+			cameraInVolume: uniform( 1, 'uint' ),
+
+			// the camera's ray function, and its uniforms
+			camera: {
+				getCameraRay: null,
+				viewMatrix: uniform( new Matrix4() ),
+				worldMatrix: uniform( new Matrix4() ),
+				normalMatrix: uniform( new Matrix3() ),
+				position: uniform( new Vector3() ),
+				projectionMatrix: uniform( new Matrix4() ),
+				projectionMatrixInverse: uniform( new Matrix4() ),
+				near: uniform( 0 ),
+				far: uniform( 0 ),
+			},
 		};
 
-		this._pathTracer = new WaveFrontPathTracer( renderer );
-		this._pathTracer.setLightsInfo( this._lightsInfo );
-		this._pathTracer.setBackgroundInfo( this._backgroundInfo );
-		this._pathTracer.setCameraUniforms( this._cameraUniforms );
+		this._filterGlossyFactor = 1;
+		this._pathTracer = new WaveFrontPathTracer( renderer, this._context );
 
 		// optional post passes, attached with "setDenoiser" / "setUpscaler"
 		this._denoiser = null;
@@ -1040,19 +1063,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		 */
 		this.pause = false;
 
-		this.filterGlossyFactor = 1;
-		this._clampDirect = 0;
-		this._clampIndirect = 10;
-		this.multipleImportanceSampling = true;
-		this.transmissiveBackground = TRANSMISSIVE_BACKGROUND_OVERLAY;
-
-		/**
-		 * Random number generator the kernels sample with.
-		 * @type {Object}
-		 * @private
-		 */
-		this._random = RANDOM_SOBOL;
-
 		/**
 		 * Shading model the kernels evaluate surfaces with.
 		 * @type {ShadingModel}
@@ -1060,10 +1070,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		 */
 		this._shadingModel = new GLTFShadingModel();
 
-		// default camera ray generation ( perspective / orthographic ), assigned onto each bvh compute
-		// data's fns so the kernels can proxy it
-		this._cameraWorldMatrix = uniform( new Matrix4() );
-		this._cameraProjectionInverse = uniform( new Matrix4() );
 		this._cameraRayFnHandle = null;
 		this._BVHWorker = null;
 
@@ -1072,13 +1078,12 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._wasComplete = false;
 
 		this.setShadingModel( this._shadingModel );
-		this.setRandom( this._random );
 
 		// an empty scene and a basic camera until "setScene" resolves, which nothing renders before
 		this.scene = new Scene();
 		this._bvhData = new PathtracerBVHComputeData( this.scene, this._shadingModel );
 		this._bvhData.update();
-		this._pathTracer.setBVHData( this._bvhData );
+		this._context.bvhData = this._bvhData;
 		this.setCamera( new PerspectiveCamera() );
 
 	}
@@ -1088,8 +1093,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	setMultipleImportanceSampling( value ) {
 
-		this._multipleImportanceSampling = value;
-		this._pathTracer.setMultipleImportanceSampling( value );
+		this._context.misEnabled.value = value ? 1 : 0;
 		this.reset();
 
 	}
@@ -1371,7 +1375,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this.scene = scene;
 		this._bvhData = bvhData;
-		this._pathTracer.setBVHData( bvhData );
+		this._context.bvhData = bvhData;
 		this._updateEmissiveTriangles();
 		this.setCamera( camera );
 		this.updateEnvironment();
@@ -1410,7 +1414,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
-		this._pathTracer.setShadingModel( shadingModel );
+		this._context.shadingModel = shadingModel;
+		this._pathTracer.rebuild();
 		this.reset();
 
 	}
@@ -1422,8 +1427,22 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	setRandom( random ) {
 
-		this._random = random;
-		this._pathTracer.setRandom( random );
+		this._context.random = random;
+		this._pathTracer.rebuild();
+		this.reset();
+
+	}
+
+	/**
+	 * Sets a cache of the light arriving at surfaces, which paths read to end early. It renders faster but the image is only
+	 * approximate. Pass null to remove it. Recompiles the kernels.
+	 *
+	 * @param {LightCache|null} lightCache
+	 */
+	setLightCache( lightCache ) {
+
+		this._context.lightCache = lightCache;
+		this._pathTracer.rebuild();
 		this.reset();
 
 	}
@@ -1452,9 +1471,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		} else {
 
-			// add a default camera ray getter. the update function is called when the camera is
-			// updated to trigger any necessary uniform updates.
-			const { _cameraWorldMatrix, _cameraProjectionInverse } = this;
+			// add a default camera ray getter. the update function refreshes the camera's matrices
+			const { worldMatrix, projectionMatrixInverse } = this._context.camera;
 			this._cameraRayFnHandle = {
 				update: () => {
 
@@ -1467,8 +1485,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 					}
 
-					_cameraWorldMatrix.value.copy( camera.matrixWorld );
-					_cameraProjectionInverse.value.copy( camera.projectionMatrixInverse );
 					return false;
 
 				},
@@ -1477,7 +1493,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 						let uv = ( vec2f( pixel ) + sample ) / resolution;
 						let ndc = uv * 2.0 - vec2f( 1.0 );
-						*ray = ${ ndcToCameraRay }( ndc, ${ _cameraWorldMatrix }, ${ _cameraProjectionInverse } );
+						*ray = ${ ndcToCameraRay }( ndc, ${ worldMatrix }, ${ projectionMatrixInverse } );
 						return true;
 
 					}
@@ -1492,7 +1508,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
-		this._bvhData.fns.getCameraRay = this._cameraRayFnHandle.fn;
+		this._context.camera.getCameraRay = this._cameraRayFnHandle.fn;
 		this._cameraRayFnHandle.update();
 		this._updateCameraUniforms();
 		this._updateCameraInVolume();
@@ -1552,13 +1568,14 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._updateCameraUniforms();
 		this._updateCameraInVolume();
-		this.reset();
+		this.reset( false );
 
 	}
 
 	_updateCameraUniforms() {
 
-		const { camera, _cameraUniforms } = this;
+		const { camera } = this;
+		const _cameraUniforms = this._context.camera;
 		_cameraUniforms.viewMatrix.value.copy( camera.matrixWorldInverse );
 		_cameraUniforms.worldMatrix.value.copy( camera.matrixWorld );
 		_cameraUniforms.normalMatrix.value.getNormalMatrix( camera.matrixWorldInverse );
@@ -1580,7 +1597,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	// Sets whether camera rays may start inside a volume, as in Cycles' "is_inside_volume"
 	_updateCameraInVolume() {
 
-		const { _cameraRayFnHandle, _bvhData, _shadingModel, _pathTracer, scene } = this;
+		const { _cameraRayFnHandle, _bvhData, _shadingModel, _context, scene } = this;
 
 		// cameras without origin bounds always count as inside
 		const hasOriginBounds = Boolean( _cameraRayFnHandle.getRayOriginBounds );
@@ -1608,7 +1625,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		} );
 
-		_pathTracer.cameraInVolume = cameraInVolume;
+		_context.cameraInVolume.value = Number( cameraInVolume );
 
 	}
 
@@ -1700,19 +1717,30 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Discards the accumulated image and starts over. The `update*` functions call this for you.
-	 * @note The GPU clears run on the next call that reads the image, so several calls in one frame
-	 *   cost one clear.
+	 * @note The last image and its sample counts stay until {@link WebGPUPathTracer#renderSample} can trace again.
+	 *
+	 * @param {boolean} [sceneChanged=true] - Pass false when only the camera moved, so the light cache keeps its light.
 	 */
-	reset() {
+	reset( sceneChanged = true ) {
 
-		// the denoiser runs its tiles on its own schedule, so its pass is stopped right away
-		this._denoiser?.reset();
-		this._clearPending = true;
+		// a camera move doesn't undo an earlier scene change
+		this._sceneChanged = this._sceneChanged || sceneChanged;
+		this._resetPending = true;
 		this._resetTime = - 1;
+
+	}
+
+	// clears the image and everything that describes it
+	_startOver() {
+
+		this._resetPending = false;
+		this._pathTracer.reset();
+		this._context.lightCache?.reset( this._renderer, this._sceneChanged );
+		this._sceneChanged = false;
+		this._denoiser?.reset();
 		this._renderTime = 0;
 		this._renderedLastCall = false;
 		this._fadeState = 0;
-		this._timer.update();
 
 		// a fresh object rather than a clear, so measurements still in flight detach
 		this._lastSampleCounts = { min: 0, max: 0, avg: 0, finished: 0, samplesPerSecond: 0, renderTime: 0, elapsedTime: 0 };
@@ -1727,18 +1755,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		}
 
 		this._fullFrameBudget = null;
-
-	}
-
-	// runs the clears a "reset" call deferred. Call before anything reads or draws the targets.
-	_flushReset() {
-
-		if ( this._clearPending && this._renderer._initialized ) {
-
-			this._clearPending = false;
-			this._pathTracer.reset();
-
-		}
 
 	}
 
@@ -1874,6 +1890,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Accumulates one round of samples and presents the result to the canvas. Call once per frame.
+	 * @note Up to three calls' work is queued on the GPU at a time, and calls past that do nothing.
 	 */
 	renderSample() {
 
@@ -1891,8 +1908,16 @@ export class WebGPUPathTracer extends EventDispatcher {
 			maxSamples,
 		} = this;
 
-		timer.update();
 		this._renderWatchdog.markCalled();
+
+		// keep the last image while the gpu is still busy with the calls before
+		if ( this._queuedUpdates >= MAX_QUEUED_UPDATES ) {
+
+			return;
+
+		}
+
+		timer.update();
 
 		if ( ! this._renderer._initialized ) {
 
@@ -1943,7 +1968,11 @@ export class WebGPUPathTracer extends EventDispatcher {
 		}
 
 		// after the size sync, since a size change resets
-		this._flushReset();
+		if ( this._resetPending ) {
+
+			this._startOver();
+
+		}
 
 		// check if we should be in low res mode and calculate the target size
 		let { width, height } = size;
@@ -1990,6 +2019,10 @@ export class WebGPUPathTracer extends EventDispatcher {
 			pathTracer.update();
 			this._readTiming();
 			rendered = true;
+
+			const onDone = () => this._queuedUpdates --;
+			this._queuedUpdates ++;
+			renderer.backend.device.queue.onSubmittedWorkDone().then( onDone, onDone );
 
 		}
 
@@ -2110,8 +2143,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const renderer = this._renderer;
 		const originalTarget = renderer.getRenderTarget();
 		const upscaled = output === 'beauty' && this._upscaler;
-
-		this._flushReset();
 
 		if ( target !== null && resize ) {
 
@@ -2245,7 +2276,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const debugBounds = getDebugBoundsFunction( bvhData, shadingModel );
 
 		const material = new MeshBasicNodeMaterial();
-		material.colorNode = debugBounds( varying( uv() ) ).context( { bvhData, shadingModel } );
+		material.colorNode = debugBounds( varying( uv() ) ).context( this._context );
 
 		if ( this._debugBoundsQuad === undefined ) {
 
@@ -2279,9 +2310,12 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
+		// the sRGB atlas's pages come after the linear one's
+		const { linearAtlas, srgbAtlas } = this.textureAtlas;
+		const isSRGB = layer >= linearAtlas.pageCount;
 		const quad = this._atlasDebugQuad;
-		quad.material.texture = this.textureAtlas.texture;
-		quad.material.layer = layer;
+		quad.material.texture = isSRGB ? srgbAtlas.texture : linearAtlas.texture;
+		quad.material.layer = isSRGB ? layer - linearAtlas.pageCount : layer;
 		renderer.setRenderTarget( null );
 		quad.render( renderer );
 
@@ -2341,8 +2375,6 @@ export class WebGPUPathTracer extends EventDispatcher {
 			return;
 
 		}
-
-		this._flushReset();
 
 		if ( ! this._auxDebugQuad ) {
 

@@ -194,7 +194,14 @@ export const materialStruct = new StructTypeNode( {
 	scatterStrengthMapTransform: 'mat3',
 	// offset 308 floats
 	multiscatterColorMapTransform: 'mat3',
-	// total size = 320
+
+	// offset 320 floats
+	// the retroreflectivity's texture is read from its red channel
+	retroreflectivity: 'float',
+	retroreflectivityMap: 'int',
+	// offset 324 floats
+	retroreflectivityMapTransform: 'mat3',
+	// total size = 336
 }, 'Material' );
 
 // A ray's surface hit. "normal" is the face normal on the hit side, "side" is -1 for back face hits and
@@ -212,6 +219,30 @@ export const hitRecordStruct = new StructTypeNode( {
 	// the bounce the surface was hit at
 	bounce: 'uint',
 }, 'HitRecord' );
+
+// the surfaces a path stores the light it finds at in the light cache, from the camera on
+export const MAX_CACHE_SURFACES = 2;
+
+// the smallest share of the light found past a surface that can reach the camera and still be stored
+export const MIN_CACHE_WEIGHT = 1e-4;
+
+// A surface that a path stores light at once it finishes. The light the path finds past the surface is what's added to its
+// color after "colorBefore", and dividing it by "weight" gives the light that arrived at the surface
+export const lightCacheRecordStruct = new StructTypeNode( {
+
+	// the share of the light arriving at the surface that reaches the camera
+	weight: 'vec3f',
+
+	// where the light goes in the cache
+	cell: 'uint',
+
+	// the path's color before the surface's reflected light is added
+	colorBefore: 'vec3f',
+
+	// the number of surfaces recorded, only used by the wavefront, on the path's first record
+	surfaceCount: 'uint',
+
+}, 'LightCacheRecord' );
 
 export const surfaceRecordStruct = new StructTypeNode( {
 	// surface type
@@ -265,6 +296,7 @@ export const surfaceRecordStruct = new StructTypeNode( {
 	// specular
 	specularColor: 'vec3f',
 	specularIntensity: 'f32',
+	isRetroreflective: 'bool',
 
 	// thin walled scattering: its share of the dielectric base, the share of that scattered forward, and its color
 	scatter: 'f32',
@@ -342,6 +374,8 @@ export const bxdfContextStruct = new StructTypeNode( {
 	L: 'vec3f', // light dir
 	H: 'vec3f', // half dir
 
+	// the half dir of the specular and glass reflections, which differs when they're retroreflective
+	specularH: 'vec3f',
 	VdotH: 'float',
 
 }, 'BxDFContext' );
