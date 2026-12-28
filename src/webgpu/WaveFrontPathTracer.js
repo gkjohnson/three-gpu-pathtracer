@@ -1,5 +1,6 @@
 import { Vector2 } from 'three/webgpu';
 import { LogicKernel } from './compute/wavefront/LogicKernel.js';
+import { LightCacheKernel } from './compute/wavefront/LightCacheKernel.js';
 import { MaterialKernel } from './compute/wavefront/MaterialKernel.js';
 import { SortByMaterialKernel } from './compute/wavefront/SortByMaterialKernel.js';
 import { TraceRayKernel } from './compute/wavefront/TraceRayKernel.js';
@@ -16,19 +17,16 @@ import { CopyBufferKernel } from './compute/CopyBufferKernel.js';
 import { BeginPassKernel } from './compute/wavefront/BeginPassKernel.js';
 import { ListSlotsKernel } from './compute/wavefront/ListSlotsKernel.js';
 import {
-	rayDataStruct, traceQueuedRayStruct, intersectionResultStruct, shadowTraceResultStruct,
+	rayDataStruct, traceQueuedRayStruct, queuedShadowRayStruct, intersectionResultStruct,
 	RAY_QUEUE_HEADER, MEDIUM_QUEUE_HEADER, PIXEL_QUEUE_HEADER, SLOT_LISTS_HEADER, SHADE_LIST_LENGTH, SLOT_LIST_COUNT,
 } from './compute/wavefront/structs.js';
 import { PathTracerBackend } from './PathTracerBackend.js';
 import { GPUStorageBufferAttribute } from './GPUStorageBufferAttribute.js';
+import { lightCacheRecordStruct, MAX_CACHE_SURFACES } from './nodes/structs.wgsl.js';
 
 // set the buffers to the max possible size supported by default (128MB)
 // TODO: this can be increased based on platform.
 const MAX_BUFFER_SIZE = 134217728;
-
-// the persistent path-slot pool is sized off the ray data struct; every other per-slot buffer
-// ( queues, intersections ) is sized to the same count so a full pool can never overflow them
-const MAX_RAY_DATA_COUNT = Math.floor( MAX_BUFFER_SIZE / ( rayDataStruct.getLength() * 4 ) );
 
 const LOW_RES_ITERATIONS = 4;
 
@@ -53,6 +51,9 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		// overflow them.
 		this.rayCount = 0;
 
+		// the most slots that fit in a buffer, which depends on the features in use
+		this.maxRayCount = 0;
+
 		// persistent per-path state, one slot per in-flight path
 		this.rayDataStorage = null;
 
@@ -63,14 +64,15 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		// the slots LogicKernel and MaterialKernel run over
 		this.slotLists = null;
 
-		// the slot indices sorted by material graph, and the offset of each graph in them
-		this.materialSortIndices = null;
+		// the offset of each material graph in the slot list sorted by them
 		this.materialSortOffsets = null;
 
-		// per-queue-slot trace results, indexed by the ray's position in its queue. The ray results also
-		// hold the hits of medium walks, filled from the back
+		// the trace results, indexed by the ray's position in its queue. They also hold the hits of medium
+		// walks, filled from the back
 		this.rayIntersectionsStorage = null;
-		this.shadowRayIntersectionsStorage = null;
+
+		// where each path stores its light in the light cache, if there is one
+		this.lightCacheRecords = null;
 
 		// the slots walking a medium this pass
 		this.mediumQueue = null;
@@ -80,6 +82,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		// kernels
 		this.logicKernel = new LogicKernel().setWorkgroupSize( 64, 1, 1 );
+		this.lightCacheKernel = new LightCacheKernel().setWorkgroupSize( 64, 1, 1 );
 		this.materialKernel = new MaterialKernel().setWorkgroupSize( 64, 1, 1 );
 		this.countSortKeysKernel = new SortByMaterialKernel( { pass: 'count' } ).setWorkgroupSize( 64, 1, 1 );
 		this.sortKeyOffsetsKernel = new SortByMaterialKernel( { pass: 'offsets' } ).setWorkgroupSize( 1, 1, 1 );
@@ -111,6 +114,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		this.kernels = [
 			this.logicKernel,
+			this.lightCacheKernel,
 			this.materialKernel,
 			this.countSortKeysKernel,
 			this.sortKeyOffsetsKernel,
@@ -136,6 +140,16 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 	}
 
+	rebuild() {
+
+		super.rebuild();
+
+		// the features in use set what a slot holds, so the pool starts over
+		this.rayCount = 0;
+		this.maxRayCount = Math.floor( MAX_BUFFER_SIZE / ( rayDataStruct.getLength( this.context ) * 4 ) );
+
+	}
+
 	dispose() {
 
 		super.dispose();
@@ -144,10 +158,9 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.rayQueue?.dispose();
 		this.shadowRayQueue?.dispose();
 		this.slotLists?.dispose();
-		this.materialSortIndices?.dispose();
 		this.materialSortOffsets?.dispose();
 		this.rayIntersectionsStorage?.dispose();
-		this.shadowRayIntersectionsStorage?.dispose();
+		this.lightCacheRecords?.dispose();
 		this.mediumQueue?.dispose();
 		this.pixelQueue?.dispose();
 
@@ -184,11 +197,11 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 	// Reallocates the per slot buffers to "count" slots. Slots that survive carry their ray data
 	// over, dropped slots clear their pixel's active flag, and added slots start idle. Only
-	// the slots in use, up to the pixel count, hold pixels. The trace queues and results only live
-	// within a frame, so they start empty.
+	// the slots in use, up to the pixel count, hold pixels. The trace queues only live within a
+	// frame, so they start empty.
 	_resizePool( count, pixelCount ) {
 
-		const { resetSlotsKernel, copyRayDataKernel } = this;
+		const { resetSlotsKernel, copyRayDataKernel, context } = this;
 		const previousCount = this.rayCount;
 		const previousActive = Math.min( previousCount, pixelCount );
 		const active = Math.min( count, pixelCount );
@@ -200,31 +213,20 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			resetSlotsKernel.start = active;
 			resetSlotsKernel.end = previousActive;
 			resetSlotsKernel.addingSlots = false;
-			this.dispatch( resetSlotsKernel, resetSlotsKernel.getDispatchSize( previousActive - active, 1, 1 ) );
+			this.renderer.compute( resetSlotsKernel.kernel, resetSlotsKernel.getDispatchSize( previousActive - active, 1, 1 ) );
 
 		}
 
-		const rayDataStorage = new GPUStorageBufferAttribute( count, rayDataStruct.getLength() );
+		const rayDataStorage = new GPUStorageBufferAttribute( count, rayDataStruct.getLength( context ) );
 		rayDataStorage.name = 'Ray Data';
 
 		const rayQueueSize = RAY_QUEUE_HEADER + count * traceQueuedRayStruct.getLength();
 		const rayQueue = new GPUStorageBufferAttribute( rayQueueSize, 1 );
 		rayQueue.name = 'Ray Queue';
 
-		const shadowRayQueue = new GPUStorageBufferAttribute( rayQueueSize, 1 );
+		const shadowRayQueueSize = RAY_QUEUE_HEADER + count * queuedShadowRayStruct.getLength( context );
+		const shadowRayQueue = new GPUStorageBufferAttribute( shadowRayQueueSize, 1 );
 		shadowRayQueue.name = 'Shadow Ray Queue';
-
-		// Traced rays fill the results from the front at their queue index, and SubsurfaceKernel fills them from the
-		// back with the hits of medium walks. In a round each path slot either queues one ray or walks a medium,
-		// never both, so the two ranges together never exceed the slot count and can't overlap
-		const rayIntersectionsStorage = new GPUStorageBufferAttribute( count, intersectionResultStruct.getLength() );
-		rayIntersectionsStorage.name = 'Ray Intersections';
-
-		const shadowRayIntersectionsStorage = new GPUStorageBufferAttribute( count, shadowTraceResultStruct.getLength() );
-		shadowRayIntersectionsStorage.name = 'Shadow Ray Intersections';
-
-		const materialSortIndices = new GPUStorageBufferAttribute( count, 1 );
-		materialSortIndices.name = 'Material Sort Indices';
 
 		const mediumQueueSize = MEDIUM_QUEUE_HEADER + count;
 		const mediumQueue = new GPUStorageBufferAttribute( mediumQueueSize, 1 );
@@ -240,16 +242,13 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			copyRayDataKernel.source = this.rayDataStorage;
 			copyRayDataKernel.target = rayDataStorage;
 			copyRayDataKernel.count = copyCount;
-			this.dispatch( copyRayDataKernel, copyRayDataKernel.getDispatchSize( copyCount, 1, 1 ) );
+			this.renderer.compute( copyRayDataKernel.kernel, copyRayDataKernel.getDispatchSize( copyCount, 1, 1 ) );
 
 		}
 
 		this.rayDataStorage?.dispose();
 		this.rayQueue?.dispose();
 		this.shadowRayQueue?.dispose();
-		this.materialSortIndices?.dispose();
-		this.rayIntersectionsStorage?.dispose();
-		this.shadowRayIntersectionsStorage?.dispose();
 		this.mediumQueue?.dispose();
 		this.slotLists?.dispose();
 
@@ -257,9 +256,6 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.slotLists = slotLists;
 		this.rayQueue = rayQueue;
 		this.shadowRayQueue = shadowRayQueue;
-		this.materialSortIndices = materialSortIndices;
-		this.rayIntersectionsStorage = rayIntersectionsStorage;
-		this.shadowRayIntersectionsStorage = shadowRayIntersectionsStorage;
 		this.mediumQueue = mediumQueue;
 		this.rayCount = count;
 
@@ -269,11 +265,41 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 			resetSlotsKernel.start = previousActive;
 			resetSlotsKernel.end = active;
 			resetSlotsKernel.addingSlots = true;
-			this.dispatch( resetSlotsKernel, resetSlotsKernel.getDispatchSize( active - previousActive, 1, 1 ) );
+			this.renderer.compute( resetSlotsKernel.kernel, resetSlotsKernel.getDispatchSize( active - previousActive, 1, 1 ) );
 
 		}
 
 		this._listSlots( pixelCount );
+
+	}
+
+	// Sizes the trace results to the pool. Traced rays fill them from the front at their queue index, and SubsurfaceKernel
+	// fills them from the back with the hits of medium walks. In a round each path slot either queues one ray or walks a
+	// medium, never both, so the two ranges together never exceed the slot count and can't overlap
+	_updateTraceResults() {
+
+		const count = this.rayCount;
+		if ( this.rayIntersectionsStorage?.count !== count ) {
+
+			this.rayIntersectionsStorage?.dispose();
+			this.rayIntersectionsStorage = new GPUStorageBufferAttribute( count, intersectionResultStruct.getLength() );
+			this.rayIntersectionsStorage.name = 'Ray Intersections';
+
+		}
+
+	}
+
+	// Sizes the light cache records to the pool. Paths in flight lose theirs, which only skips storing their light
+	_updateLightCacheRecords() {
+
+		const count = this.rayCount * MAX_CACHE_SURFACES;
+		if ( this.lightCacheRecords?.count !== count ) {
+
+			this.lightCacheRecords?.dispose();
+			this.lightCacheRecords = new GPUStorageBufferAttribute( count, lightCacheRecordStruct.getLength() );
+			this.lightCacheRecords.name = 'Light Cache Records';
+
+		}
 
 	}
 
@@ -284,12 +310,12 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		const active = Math.min( this.rayCount, pixelCount );
 
 		zeroDispatchKernel.target = this.slotLists;
-		this.dispatch( zeroDispatchKernel, [ SLOT_LISTS_HEADER ] );
+		this.renderer.compute( zeroDispatchKernel.kernel, [ SLOT_LISTS_HEADER ] );
 
 		listSlotsKernel.rayDataStorage = this.rayDataStorage;
 		listSlotsKernel.slotLists = this.slotLists;
 		listSlotsKernel.rayCount = active;
-		this.dispatch( listSlotsKernel, listSlotsKernel.getDispatchSize( active, 1, 1 ) );
+		this.renderer.compute( listSlotsKernel.kernel, listSlotsKernel.getDispatchSize( active, 1, 1 ) );
 
 	}
 
@@ -300,7 +326,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		const budgetSlots = Math.max( 1, Math.floor( this.frameBudget ) );
 		const pixelSlots = 2 ** Math.ceil( Math.log2( Math.max( unfinishedPixels, 1 ) ) );
-		return Math.min( MAX_RAY_DATA_COUNT, budgetSlots, pixelSlots );
+		return Math.min( this.maxRayCount, budgetSlots, pixelSlots );
 
 	}
 
@@ -314,7 +340,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 	// a preview steps every path several times, so it covers that many fewer pixels than the budget
 	getPreviewPixelBudget() {
 
-		return Math.min( this.frameBudget / this._getPreviewIterations(), MAX_RAY_DATA_COUNT );
+		return Math.min( this.frameBudget / this._getPreviewIterations(), this.maxRayCount );
 
 	}
 
@@ -335,6 +361,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		const {
 			logicKernel,
+			lightCacheKernel,
 			materialKernel,
 			countSortKeysKernel,
 			sortKeyOffsetsKernel,
@@ -368,18 +395,18 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 		// empty the pixel queue, whose counters lead it
 		zeroDispatchKernel.target = this.pixelQueue;
-		this.dispatch( zeroDispatchKernel, [ PIXEL_QUEUE_HEADER ] );
+		this.renderer.compute( zeroDispatchKernel.kernel, [ PIXEL_QUEUE_HEADER ] );
 
 		// empty the trace queues of the last task's rays
 		zeroDispatchKernel.target = this.rayQueue;
-		this.dispatch( zeroDispatchKernel, [ RAY_QUEUE_HEADER ] );
+		this.renderer.compute( zeroDispatchKernel.kernel, [ RAY_QUEUE_HEADER ] );
 
 		zeroDispatchKernel.target = this.shadowRayQueue;
-		this.dispatch( zeroDispatchKernel, [ RAY_QUEUE_HEADER ] );
+		this.renderer.compute( zeroDispatchKernel.kernel, [ RAY_QUEUE_HEADER ] );
 
 		// empty the slot lists
 		zeroDispatchKernel.target = this.slotLists;
-		this.dispatch( zeroDispatchKernel, [ SLOT_LISTS_HEADER ] );
+		this.renderer.compute( zeroDispatchKernel.kernel, [ SLOT_LISTS_HEADER ] );
 
 		// the sample count indexes each pixel's sequence, and the global seed gives each render its own without "stableNoise"
 		this.globalSeed = this.stableNoise ? 0 : this.globalSeed + 1;
@@ -387,9 +414,10 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		materialKernel.globalSeed = this.globalSeed;
 		cameraRayKernel.globalSeed = this.globalSeed;
 		subsurfaceKernel.globalSeed = this.globalSeed;
+		lightCacheKernel.globalSeed = this.globalSeed;
 
 		// only sort with material graphs, with a key per graph plus one for none. Changing the graphs replaces this task
-		const { shadingModel } = this.context;
+		const { shadingModel, lightCache } = this.context;
 		const sortByMaterial = shadingModel.features.isUsed( 'MATERIAL_GRAPHS' );
 		const walksMedia = shadingModel.features.isUsed( 'SUBSURFACE' );
 		const sortKeyCount = sortByMaterial ? shadingModel.materialGraphs.graphs.length + 1 : 0;
@@ -432,12 +460,12 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				if ( ! firstPass ) {
 
 					pixelQueueRebuildDispatchKernel.targetDimensions.copy( targetDimensions );
-					this.dispatch( pixelQueueRebuildDispatchKernel, [ 1, 1, 1 ] );
+					this.renderer.compute( pixelQueueRebuildDispatchKernel.kernel, [ 1, 1, 1 ] );
 
 					rebuildPixelQueueKernel.pixelQueue = this.pixelQueue;
 					rebuildPixelQueueKernel.sampleCountTarget = this.sampleCountTarget;
 					rebuildPixelQueueKernel.targetDimensions.copy( targetDimensions );
-					this.dispatch( rebuildPixelQueueKernel, pixelQueueRebuildDispatchKernel.outputDispatch );
+					this.renderer.compute( rebuildPixelQueueKernel.kernel, pixelQueueRebuildDispatchKernel.outputDispatch );
 
 				}
 
@@ -450,23 +478,26 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				cameraRayKernel.rayCount = spawnCount;
 				cameraRayKernel.firstPass = Number( firstPass );
 				cameraRayKernel.targetDimensions.copy( targetDimensions );
-				this.dispatch( cameraRayKernel, cameraRayKernel.getDispatchSize( spawnCount, 1, 1 ) );
+				this.renderer.compute( cameraRayKernel.kernel, cameraRayKernel.getDispatchSize( spawnCount, 1, 1 ) );
 				firstPass = false;
 
 				// Step 1: convert the queue lengths into indirect dispatch sizes and trace
 				rayDispatchConverter.queue = this.rayQueue;
-				this.dispatch( rayDispatchConverter, [ 1, 1, 1 ] );
+				this.renderer.compute( rayDispatchConverter.kernel, [ 1, 1, 1 ] );
+
+				// resized here, since MaterialKernel still reads the last results after the pool is resized
+				this._updateTraceResults();
 
 				traceRayKernel.rayQueue = this.rayQueue;
 				traceRayKernel.rayIntersectionsStorage = this.rayIntersectionsStorage;
-				this.dispatch( traceRayKernel, rayDispatchConverter.outputDispatch );
+				this.renderer.compute( traceRayKernel.kernel, rayDispatchConverter.outputDispatch );
 
 				shadowDispatchConverter.queue = this.shadowRayQueue;
-				this.dispatch( shadowDispatchConverter, [ 1, 1, 1 ] );
+				this.renderer.compute( shadowDispatchConverter.kernel, [ 1, 1, 1 ] );
 
 				traceShadowRayKernel.shadowRayQueue = this.shadowRayQueue;
-				traceShadowRayKernel.shadowRayIntersectionsStorage = this.shadowRayIntersectionsStorage;
-				this.dispatch( traceShadowRayKernel, shadowDispatchConverter.outputDispatch );
+				traceShadowRayKernel.rayDataStorage = this.rayDataStorage;
+				this.renderer.compute( traceShadowRayKernel.kernel, shadowDispatchConverter.outputDispatch );
 
 				// Step 2: walk the paths inside media for a capped number of steps
 				// only subsurface volumes start walks
@@ -477,18 +508,18 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 					queueMediumWalksKernel.slotLists = this.slotLists;
 
 					shadeDispatchConverter.queue = this.slotLists;
-					this.dispatch( shadeDispatchConverter, [ 1, 1, 1 ] );
-					this.dispatch( queueMediumWalksKernel, shadeDispatchConverter.outputDispatch );
+					this.renderer.compute( shadeDispatchConverter.kernel, [ 1, 1, 1 ] );
+					this.renderer.compute( queueMediumWalksKernel.kernel, shadeDispatchConverter.outputDispatch );
 
 					mediumDispatchConverter.queue = this.mediumQueue;
-					this.dispatch( mediumDispatchConverter, [ 1, 1, 1 ] );
+					this.renderer.compute( mediumDispatchConverter.kernel, [ 1, 1, 1 ] );
 
 					subsurfaceKernel.rayDataStorage = this.rayDataStorage;
 					subsurfaceKernel.mediumQueue = this.mediumQueue;
 					subsurfaceKernel.rayIntersectionsStorage = this.rayIntersectionsStorage;
 					subsurfaceKernel.rayCount = spawnCount;
 					subsurfaceKernel.stepsPerPass = this.mediumStepsPerPass;
-					this.dispatch( subsurfaceKernel, mediumDispatchConverter.outputDispatch );
+					this.renderer.compute( subsurfaceKernel.kernel, mediumDispatchConverter.outputDispatch );
 
 				}
 
@@ -498,81 +529,94 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				logicKernel.accumulateAux = this.auxTarget ? 1 : 0;
 				logicKernel.lowResMode = this.lowResMode ? 1 : 0;
 
-				// Step 3: resolve the trace results — accumulate NEE / emission / env, terminate
+				// Step 3: resolve the trace results — accumulate emission / env, terminate
 				// finished paths into the output, and pick the next NEE light for each live path
 				logicKernel.rayDataStorage = this.rayDataStorage;
 				logicKernel.rayIntersectionsStorage = this.rayIntersectionsStorage;
-				logicKernel.shadowRayIntersectionsStorage = this.shadowRayIntersectionsStorage;
 				logicKernel.slotLists = this.slotLists;
 
 				// runs over the traced list and fills the shade list
 				beginPassKernel.slotLists = this.slotLists;
-				this.dispatch( beginPassKernel, [ 1, 1, 1 ] );
-				this.dispatch( logicKernel, beginPassKernel.outputDispatch );
+				this.renderer.compute( beginPassKernel.kernel, [ 1, 1, 1 ] );
+				this.renderer.compute( logicKernel.kernel, beginPassKernel.outputDispatch );
 
-				// the trace results are consumed, so only the slot state has to survive a resize
+				// read the light cached at the new hits, and store what the finished paths found
+				if ( lightCache ) {
+
+					this._updateLightCacheRecords();
+					lightCacheKernel.slotLists = this.slotLists;
+					lightCacheKernel.rayDataStorage = this.rayDataStorage;
+					lightCacheKernel.rayIntersectionsStorage = this.rayIntersectionsStorage;
+					lightCacheKernel.records = this.lightCacheRecords;
+					this.renderer.compute( lightCacheKernel.kernel, beginPassKernel.outputDispatch );
+					lightCache.update( this.renderer );
+
+				}
+
+				// the queues are consumed, so only the slot state and the trace results have to survive a resize
 				this._applyBudget( pixelCount, unfinishedPixels );
 
 				const {
 					rayDataStorage,
+					rayIntersectionsStorage,
 					rayQueue,
 					shadowRayQueue,
 					slotLists,
-					materialSortIndices,
 					materialSortOffsets,
 					mediumQueue,
 				} = this;
 
 				// Step 4: reset the trace queues for the next pass's population, only their lengths need zeroing
 				zeroDispatchKernel.target = rayQueue;
-				this.dispatch( zeroDispatchKernel, [ RAY_QUEUE_HEADER ] );
+				this.renderer.compute( zeroDispatchKernel.kernel, [ RAY_QUEUE_HEADER ] );
 
 				zeroDispatchKernel.target = shadowRayQueue;
-				this.dispatch( zeroDispatchKernel, [ RAY_QUEUE_HEADER ] );
+				this.renderer.compute( zeroDispatchKernel.kernel, [ RAY_QUEUE_HEADER ] );
 
 				if ( walksMedia ) {
 
 					zeroDispatchKernel.target = mediumQueue;
-					this.dispatch( zeroDispatchKernel, [ MEDIUM_QUEUE_HEADER ] );
+					this.renderer.compute( zeroDispatchKernel.kernel, [ MEDIUM_QUEUE_HEADER ] );
 
 				}
 
 				// the material sort and MaterialKernel run over the shade list
 				shadeDispatchConverter.queue = slotLists;
-				this.dispatch( shadeDispatchConverter, [ 1, 1, 1 ] );
+				this.renderer.compute( shadeDispatchConverter.kernel, [ 1, 1, 1 ] );
 				const shadeDispatch = shadeDispatchConverter.outputDispatch;
 
 				// sort the slots by material graph for MaterialKernel
 				if ( sortByMaterial ) {
 
 					zeroDispatchKernel.target = materialSortOffsets;
-					this.dispatch( zeroDispatchKernel, [ sortKeyCount ] );
+					this.renderer.compute( zeroDispatchKernel.kernel, [ sortKeyCount ] );
 
 					countSortKeysKernel.rayDataStorage = rayDataStorage;
+					countSortKeysKernel.rayIntersectionsStorage = rayIntersectionsStorage;
 					countSortKeysKernel.materialSortOffsets = materialSortOffsets;
 					countSortKeysKernel.slotLists = slotLists;
-					this.dispatch( countSortKeysKernel, shadeDispatch );
+					this.renderer.compute( countSortKeysKernel.kernel, shadeDispatch );
 
 					sortKeyOffsetsKernel.materialSortOffsets = materialSortOffsets;
 					sortKeyOffsetsKernel.keyCount = sortKeyCount;
-					this.dispatch( sortKeyOffsetsKernel, [ 1, 1, 1 ] );
+					this.renderer.compute( sortKeyOffsetsKernel.kernel, [ 1, 1, 1 ] );
 
 					writeSortedIndicesKernel.rayDataStorage = rayDataStorage;
+					writeSortedIndicesKernel.rayIntersectionsStorage = rayIntersectionsStorage;
 					writeSortedIndicesKernel.materialSortOffsets = materialSortOffsets;
-					writeSortedIndicesKernel.materialSortIndices = materialSortIndices;
 					writeSortedIndicesKernel.slotLists = slotLists;
-					this.dispatch( writeSortedIndicesKernel, shadeDispatch );
+					this.renderer.compute( writeSortedIndicesKernel.kernel, shadeDispatch );
 
 				}
 
 				// Step 5: evaluate materials — sample the bsdf, and enqueue the bounce + shadow rays for the next pass, which
 				// may be in the next update
 				materialKernel.rayDataStorage = rayDataStorage;
+				materialKernel.rayIntersectionsStorage = rayIntersectionsStorage;
 				materialKernel.rayQueue = rayQueue;
 				materialKernel.shadowRayQueue = shadowRayQueue;
 				materialKernel.slotLists = slotLists;
-				materialKernel.materialSortIndices = materialSortIndices;
-				this.dispatch( materialKernel, shadeDispatch );
+				this.renderer.compute( materialKernel.kernel, shadeDispatch );
 
 			}
 

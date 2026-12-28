@@ -108,12 +108,14 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 				for ( let y = 0; y < tiles.y; y ++ ) {
 
 					kernel.offset.set( x, y ).multiply( tileSize );
-					this.dispatch( kernel, dispatchSize );
+					this.renderer.compute( kernel.kernel, dispatchSize );
 
 					// the pixels the tile covers within the frame
 					const tileWidth = Math.min( tileSize.x, _size.x - kernel.offset.x );
 					const tileHeight = Math.min( tileSize.y, _size.y - kernel.offset.y );
 					updateWork += tileWidth * tileHeight;
+
+					context.lightCache?.update( this.renderer );
 
 					updateDispatches ++;
 					if ( updateDispatches >= updateSamples ) {

@@ -2,7 +2,8 @@ import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxy, wgslTagFn } from 'three-mesh-bvh/webgpu';
-import { traceQueuedRayStruct, intersectionResultStruct, rayQueueStruct } from './structs.js';
+import { ifCameraSurface } from '../../nodes/features.js';
+import { traceQueuedRayStruct, intersectionResultStruct, rayQueueStruct, START_SURFACE_DIST } from './structs.js';
 
 // Pure BVH traversal over the queued bounce rays: one thread per queued ray, writing a compact
 // intersection result at the ray's queue index for LogicKernel to consume next frame.
@@ -36,6 +37,19 @@ export class TraceRayKernel extends ComputeKernel {
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
 				let queuedRay: ${ traceQueuedRayStruct } = ${ params.rayQueue }.rays[ index ];
+				${ ifCameraSurface/* wgsl */`
+					if ( queuedRay.maxDist == ${ START_SURFACE_DIST } ) {
+
+						rayIntersectionsStorage[ index ].objectIndex = 0;
+						rayIntersectionsStorage[ index ].position = queuedRay.origin;
+						rayIntersectionsStorage[ index ].dist = 0.0;
+						rayIntersectionsStorage[ index ].normal = queuedRay.direction;
+						rayIntersectionsStorage[ index ].side = 1.0;
+						return;
+
+					}
+				` }
+
 				let ray = Ray( queuedRay.origin, queuedRay.direction, queuedRay.maxDist );
 				var hitResult: ${ raycastOutput };
 				if ( ${ raycastFirstHitFn }( ray, queuedRay.isCameraPath != 0u, &hitResult ) ) {

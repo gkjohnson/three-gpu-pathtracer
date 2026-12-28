@@ -220,6 +220,30 @@ export const hitRecordStruct = new StructTypeNode( {
 	bounce: 'uint',
 }, 'HitRecord' );
 
+// the surfaces a path stores the light it finds at in the light cache, from the camera on
+export const MAX_CACHE_SURFACES = 2;
+
+// the smallest share of the light found past a surface that can reach the camera and still be stored
+export const MIN_CACHE_WEIGHT = 1e-4;
+
+// A surface that a path stores light at once it finishes. The light the path finds past the surface is what's added to its
+// color after "colorBefore", and dividing it by "weight" gives the light that arrived at the surface
+export const lightCacheRecordStruct = new StructTypeNode( {
+
+	// the share of the light arriving at the surface that reaches the camera
+	weight: 'vec3f',
+
+	// where the light goes in the cache
+	cell: 'uint',
+
+	// the path's color before the surface's reflected light is added
+	colorBefore: 'vec3f',
+
+	// the number of surfaces recorded, only used by the wavefront, on the path's first record
+	surfaceCount: 'uint',
+
+}, 'LightCacheRecord' );
+
 // The surface a camera starts a path on, in world space
 // TODO: baking with a surface's own material would need the triangle here, for MaterialKernel to read the material from
 export const cameraSurfaceStruct = new StructTypeNode( {

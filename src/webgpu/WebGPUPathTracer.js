@@ -24,10 +24,11 @@ import { TRANSMISSIVE_BACKGROUND_OVERLAY, RANDOM_SOBOL } from './constants.js';
 import { FILTER_GLOSSY_DISABLED } from './nodes/material.wgsl.js';
 import { createOutputTarget } from './compute/targets.js';
 /** @import { Camera, Scene, Texture, WebGPURenderer } from 'three/webgpu' */
-/** @import { AtlasTexture } from './AtlasTexture.js' */
+/** @import { ColorSpaceAtlasTexture } from './ColorSpaceAtlasTexture.js' */
 /** @import { OIDNDenoiser } from './denoise/OIDNDenoiser.js' */
 /** @import { FSRUpscaler } from './upscale/FSRUpscaler.js' */
 /** @import { ShadingModel } from './shadingModels/ShadingModel.js' */
+/** @import { LightCache } from './lightCache/LightCache.js' */
 
 /**
  * @typedef {Object} SampleCounts
@@ -793,8 +794,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
-	 * The atlas every scene texture is packed into for the kernels to sample.
-	 * @type {AtlasTexture}
+	 * The atlases every scene texture is packed into for the kernels to sample, one for sRGB textures and one for the rest.
+	 * @type {ColorSpaceAtlasTexture}
 	 * @readonly
 	 */
 	get textureAtlas() {
@@ -852,6 +853,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._resetTime = - 1;
 		this._resetPending = false;
+
+		// whether the pending reset is for more than a camera move
+		this._sceneChanged = false;
 		this._fadeState = 0;
 		this._lastSampleCounts = { min: 0, max: 0, avg: 0, finished: 0, samplesPerSecond: 0, renderTime: 0, elapsedTime: 0 };
 		this._size = new Vector2();
@@ -901,6 +905,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 			bvhData: null,
 			shadingModel: null,
 			random: RANDOM_SOBOL,
+			lightCache: null,
 			lightsInfo: this._lightsInfo,
 			backgroundInfo: this._backgroundInfo,
 			clampDirect: uniform( 0 ),
@@ -1449,6 +1454,20 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
+	 * Sets a cache of the light arriving at surfaces, which paths read to end early. It renders faster but the image is only
+	 * approximate. Pass null to remove it. Recompiles the kernels.
+	 *
+	 * @param {LightCache|null} lightCache
+	 */
+	setLightCache( lightCache ) {
+
+		this._context.lightCache = lightCache;
+		this._pathTracer.rebuild();
+		this.reset();
+
+	}
+
+	/**
 	 * Replaces the camera the rays are generated from. `ArrayCamera` renders each camera in its viewport. Cameras with
 	 * a `getCameraRayFn`, such as `PhysicalCamera` and `EquirectCamera`, provide their own ray generation: a WGSL
 	 * `getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray ) -> bool` given the pixel to render,
@@ -1576,7 +1595,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._updateCameraUniforms();
 		this._updateCameraInVolume();
-		this.reset();
+		this.reset( false );
 
 	}
 
@@ -1726,9 +1745,13 @@ export class WebGPUPathTracer extends EventDispatcher {
 	/**
 	 * Discards the accumulated image and starts over. The `update*` functions call this for you.
 	 * @note The last image and its sample counts stay until {@link WebGPUPathTracer#renderSample} can trace again.
+	 *
+	 * @param {boolean} [sceneChanged=true] - Pass false when only the camera moved, so the light cache keeps its light.
 	 */
-	reset() {
+	reset( sceneChanged = true ) {
 
+		// a camera move doesn't undo an earlier scene change
+		this._sceneChanged = this._sceneChanged || sceneChanged;
 		this._resetPending = true;
 		this._resetTime = - 1;
 
@@ -1739,6 +1762,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._resetPending = false;
 		this._pathTracer.reset();
+		this._context.lightCache?.reset( this._renderer, this._sceneChanged );
+		this._sceneChanged = false;
 		this._denoiser?.reset();
 		this._renderTime = 0;
 		this._renderedLastCall = false;
@@ -2312,9 +2337,12 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
+		// the sRGB atlas's pages come after the linear one's
+		const { linearAtlas, srgbAtlas } = this.textureAtlas;
+		const isSRGB = layer >= linearAtlas.pageCount;
 		const quad = this._atlasDebugQuad;
-		quad.material.texture = this.textureAtlas.texture;
-		quad.material.layer = layer;
+		quad.material.texture = isSRGB ? srgbAtlas.texture : linearAtlas.texture;
+		quad.material.layer = isSRGB ? layer - linearAtlas.pageCount : layer;
 		renderer.setRenderTarget( null );
 		quad.render( renderer );
 

@@ -45,9 +45,8 @@ export class PathTracerBackend {
 		this._renderTask = null;
 		this._compileState = new WeakMap();
 
-		// the dispatches in the current update, and whether a measurement is still reading back
-		this._dispatchCount = 0;
-		this._timingFrame = false;
+		// when the last timed update ended on the gpu
+		this._lastUpdateEnd = 0;
 
 		// times the updates
 		this.gpuTimer = new GPUTimer( renderer );
@@ -201,10 +200,9 @@ export class PathTracerBackend {
 
 		}
 
-		// time this update unless the last measurement is still reading back
+		// every update is timed, since each one's time is measured from the end of the last
 		const { gpuTimer } = this;
-		const timed = this.canMeasureFrameTime() && ! this._timingFrame;
-		this._dispatchCount = 0;
+		const timed = this.canMeasureFrameTime();
 		if ( timed ) {
 
 			gpuTimer.begin();
@@ -215,10 +213,10 @@ export class PathTracerBackend {
 		const work = this._renderTask.next().value;
 		const timerResult = timed ? gpuTimer.end() : null;
 
-		// an update that dispatched nothing, such as one waiting on kernels to compile, isn't kept
-		if ( timed && this._dispatchCount > 0 ) {
+		// an update that dispatched nothing, such as once every pixel is finished, isn't kept
+		if ( timed && work > 0 ) {
 
-			this._measureFrameTime( timerResult.then( result => result ? result.delta : null ), work );
+			this._measureFrameTime( timerResult, work );
 
 		}
 
@@ -231,31 +229,22 @@ export class PathTracerBackend {
 
 	}
 
-	// Dispatches a kernel, counting it for the update's timing
-	dispatch( kernel, dispatchSize ) {
-
-		this.renderer.compute( kernel.kernel, dispatchSize );
-		this._dispatchCount ++;
-
-	}
-
-	// Reads the gpu time of an update, a promise of milliseconds or null, into "timing"
-	async _measureFrameTime( frameTimePromise, work ) {
+	// Reads the gpu time of an update from its GPUTimer result into "timing"
+	async _measureFrameTime( timerResult, work ) {
 
 		// what the update ran with, read before the readback since it may change meanwhile
 		const { timing, frameBudget } = this;
 
-		this._timingFrame = true;
-		const frameTime = await frameTimePromise;
-		this._timingFrame = false;
-
-		if ( frameTime === null ) {
+		const result = await timerResult;
+		if ( result === null ) {
 
 			return;
 
 		}
 
-		timing.frameTime = frameTime;
+		// the gpu starts an update while the last one is still finishing, so that overlap isn't counted
+		timing.frameTime = result.end - Math.max( result.start, this._lastUpdateEnd );
+		this._lastUpdateEnd = result.end;
 		timing.frameBudget = frameBudget;
 		timing.frameWork = work;
 		timing.count ++;

@@ -163,6 +163,16 @@ export class OIDNDenoiser extends EventDispatcher<OIDNDenoiserEventMap> {
 
 }
 
+// light caches
+
+export class LightCache {
+
+	reset( renderer: WebGPURenderer, sceneChanged: boolean ): void;
+	update( renderer: WebGPURenderer ): void;
+	dispose(): void;
+
+}
+
 // baking
 
 declare class MapBaker extends WebGPUPathTracer {
@@ -208,6 +218,14 @@ export interface AtlasTexture {
 	readonly texture: Texture;
 	readonly width: number;
 	readonly height: number;
+	readonly pageCount: number;
+
+}
+
+export interface ColorSpaceAtlasTexture {
+
+	readonly linearAtlas: AtlasTexture;
+	readonly srgbAtlas: AtlasTexture;
 	readonly pageCount: number;
 
 }
@@ -269,12 +287,13 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	readonly lowResTarget: Texture;
 	readonly lowResMode: boolean;
 	readonly compiling: boolean;
-	readonly textureAtlas: AtlasTexture;
+	readonly textureAtlas: ColorSpaceAtlasTexture;
 
 	getSampleCountsAsync(): Promise<SampleCounts>;
 	setMultipleImportanceSampling( value: boolean ): void;
 	setDenoiser( denoiser: OIDNDenoiser | null ): void;
 	setUpscaler( upscaler: FSRUpscaler | null ): void;
+	setLightCache( lightCache: LightCache | null ): void;
 
 	setScene( scene: Scene, camera: Camera ): Promise<void>;
 	setBVHWorker( WorkerConstructor: ( new () => BVHWorker & { dispose(): void } ) | null ): void;
@@ -288,7 +307,7 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	updateEnvironment(): void;
 	updateLights(): void;
 
-	reset(): void;
+	reset( sceneChanged?: boolean ): void;
 	renderSample(): void;
 	renderTo( target?: RenderTarget | null, options?: { output?: 'beauty' | 'accumulated', resize?: boolean } ): void;
 	renderDebugBounds( options?: DebugBoundsOptions ): void;
