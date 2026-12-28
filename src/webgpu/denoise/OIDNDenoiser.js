@@ -1,8 +1,12 @@
 import { EventDispatcher, ExternalTexture } from 'three/webgpu';
 import { UnpackAuxKernel } from '../compute/UnpackAuxKernel.js';
+import { SignNormalsKernel } from '../compute/SignNormalsKernel.js';
 import { createAuxImageTarget } from '../compute/targets.js';
 
 /** @import { StorageArrayTexture, Texture, WebGPURenderer } from 'three/webgpu' */
+
+// the "modelFamily" oidn-webgpu reports for OIDN 3's spatial model
+const SPATIAL_MODEL_FAMILY = 'oidn-3-viewport-spatial';
 
 /**
  * Fired when a pass started by `update` fails, such as the weights failing to download. No other pass
@@ -30,7 +34,8 @@ import { createAuxImageTarget } from '../compute/targets.js';
  * ```
  *
  * Weights come from the oidn-weights repository, where the "_small" and "_large" variants trade
- * quality against download size and per tile cost.
+ * quality against download size and per tile cost. OIDN 3's spatial model,
+ * "rtvsd_col_alb_nrm_i8.tza", also works as "auxWeightsUrl" and needs "oidn-webgpu" 0.8.
  */
 export class OIDNDenoiser extends EventDispatcher {
 
@@ -140,6 +145,11 @@ export class OIDNDenoiser extends EventDispatcher {
 		this._albedoTarget = createAuxImageTarget( 'Denoiser Albedo' );
 		this._normalTarget = createAuxImageTarget( 'Denoiser Normal' );
 
+		// the signed normals and the output buffer OIDN 3 needs
+		this._signNormalsKernel = new SignNormalsKernel().setWorkgroupSize( 8, 8, 1 );
+		this._signedNormalTarget = createAuxImageTarget( 'Denoiser Signed Normal' );
+		this._outputBuffer = null;
+
 	}
 
 	/**
@@ -243,8 +253,16 @@ export class OIDNDenoiser extends EventDispatcher {
 			color: { data: backend.get( color ).texture, width, height },
 		};
 
+		const isSpatial = unet.getRuntimeInfo().modelFamily === SPATIAL_MODEL_FAMILY;
+
 		// the guided model needs both buffers, and the color only model must not be given them
 		if ( useAux ) {
+
+			if ( isSpatial ) {
+
+				normal = this._signNormals( normal );
+
+			}
 
 			renderer.initTexture( albedo );
 			renderer.initTexture( normal );
@@ -264,6 +282,9 @@ export class OIDNDenoiser extends EventDispatcher {
 			const { output } = await unet.denoise( inputs, {
 				signal,
 
+				// OIDN 3 writes half floats unless it's given a buffer, and OIDN 2 doesn't take one
+				output: isSpatial ? this._getOutput( width, height ) : undefined,
+
 				// pace the parts to display frames so the path tracer keeps rendering between them
 				scheduling: 'animation-frame',
 
@@ -281,9 +302,20 @@ export class OIDNDenoiser extends EventDispatcher {
 				},
 			} );
 
+			// OIDN 3 doesn't report its parts
+			if ( isSpatial ) {
+
+				this.dispatchEvent( { type: 'progress', progress: 1 } );
+
+			}
+
 			if ( fadeDuration > 0 ) {
 
 				await this._fadeIn( inputs.color, output, fadeDuration, signal );
+
+			} else {
+
+				this._updateTexture( inputs.color, output, 1 );
 
 			}
 
@@ -336,6 +368,9 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		this.reset();
 		this._unpackAuxKernel.dispose();
+		this._signNormalsKernel.dispose();
+		this._outputBuffer?.destroy();
+		this._outputBuffer = null;
 		this._fadeBuffer?.destroy();
 		this._fadeBuffer = null;
 		this._resultPipeline = null;
@@ -367,11 +402,41 @@ export class OIDNDenoiser extends EventDispatcher {
 
 	}
 
+	// maps normals from [0,1] to the [-1,1] OIDN 3 takes
+	_signNormals( normal ) {
+
+		const { renderer, _signNormalsKernel, _signedNormalTarget } = this;
+		const { width, height } = normal;
+
+		_signedNormalTarget.setSize( width, height );
+		_signNormalsKernel.normalTexture = normal;
+		_signNormalsKernel.signedTarget = _signedNormalTarget;
+		renderer.compute( _signNormalsKernel.kernel, _signNormalsKernel.getDispatchSize( width, height ) );
+		return _signedNormalTarget;
+
+	}
+
 	// the unpacked images only live for a pass
 	_disposeAuxImages() {
 
 		this._albedoTarget.dispose();
 		this._normalTarget.dispose();
+		this._signedNormalTarget.dispose();
+
+	}
+
+	// returns a float32 image for OIDN 3 to write to, reusing its buffer while the size stays the same
+	_getOutput( width, height ) {
+
+		const size = width * height * 4 * Float32Array.BYTES_PER_ELEMENT;
+		if ( this._outputBuffer?.size !== size ) {
+
+			this._outputBuffer?.destroy();
+			this._outputBuffer = this.renderer.backend.device.createBuffer( { size, usage: GPUBufferUsage.STORAGE } );
+
+		}
+
+		return { data: this._outputBuffer, width, height, channels: 4, format: 'float32' };
 
 	}
 

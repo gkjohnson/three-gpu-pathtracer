@@ -21,6 +21,7 @@ import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
 
 // the library ships neither "oidn-webgpu" nor the network weights, so the app provides both
 const WEIGHTS_AUX_URL = new URL( './src/denoise/rt_hdr_alb_nrm.tza', import.meta.url ).toString();
+const WEIGHTS_SPATIAL_URL = new URL( './src/denoise/rtvsd_col_alb_nrm_i8.tza', import.meta.url ).toString();
 const WEIGHTS_COLOR_URL = new URL( './src/denoise/rt_hdr.tza', import.meta.url ).toString();
 
 const MODEL_URL = 'https://raw.githubusercontent.com/gkjohnson/3d-demo-data/main/models/vehicles/toyota-supra-gt300.glb';
@@ -34,11 +35,12 @@ const params = {
 	renderScale: 0.5,
 	maxSamples: 6,
 	denoise: true,
+	denoiser: 'OIDN 2',
 	upscale: true,
 	sharpness: 1,
 };
 
-let pathTracer, denoiser, upscaler, renderer, controls;
+let pathTracer, denoisers, upscaler, renderer, controls;
 let camera, scene, environmentMap;
 let loader, gui;
 
@@ -66,16 +68,22 @@ async function init() {
 
 	// Denoising and upscaling are opt in - construct the instance, set anything it exposes, and
 	// hand it to the path tracer. It runs both as part of "renderSample".
-	denoiser = new OIDNDenoiser( {
-		loadDenoiser,
-		auxWeightsUrl: WEIGHTS_AUX_URL,
-		colorWeightsUrl: WEIGHTS_COLOR_URL,
-	} );
+	denoisers = {
+		'OIDN 2': new OIDNDenoiser( {
+			loadDenoiser,
+			auxWeightsUrl: WEIGHTS_AUX_URL,
+			colorWeightsUrl: WEIGHTS_COLOR_URL,
+		} ),
+		'OIDN 3': new OIDNDenoiser( {
+			loadDenoiser,
+			auxWeightsUrl: WEIGHTS_SPATIAL_URL,
+		} ),
+	};
 
 	upscaler = new FSRUpscaler( { Upscaler } );
 	upscaler.sharpness = params.sharpness;
 
-	pathTracer.setDenoiser( params.denoise ? denoiser : null );
+	updateDenoiser();
 	pathTracer.setUpscaler( params.upscale ? upscaler : null );
 
 	camera = new PerspectiveCamera( 50, 1, 0.025, 500 );
@@ -145,11 +153,8 @@ async function init() {
 	} );
 
 	const settingsFolder = gui.addFolder( 'upscale settings' );
-	settingsFolder.add( params, 'denoise' ).onChange( v => {
-
-		pathTracer.setDenoiser( v ? denoiser : null );
-
-	} );
+	settingsFolder.add( params, 'denoise' ).onChange( updateDenoiser );
+	settingsFolder.add( params, 'denoiser', Object.keys( denoisers ) ).onChange( updateDenoiser );
 	settingsFolder.add( params, 'upscale' ).onChange( v => {
 
 		pathTracer.setUpscaler( v ? upscaler : null );
@@ -167,6 +172,12 @@ async function init() {
 
 	onResize();
 	renderer.setAnimationLoop( animate );
+
+}
+
+function updateDenoiser() {
+
+	pathTracer.setDenoiser( params.denoise ? denoisers[ params.denoiser ] : null );
 
 }
 
