@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: The wavefront no longer keeps CPU copies of its GPU buffers, which saves up to roughly 200 MB of memory.
 - WebGPUPathTracer: The wavefront kernels run only over the path slots with work, kept in lists, which renders faster.
 - WebGPUPathTracer: "renderSample" queues up to three calls' work on the GPU, and calls past that add no samples.
+- WebGPUPathTracer: The wavefront's paths only hold the data the scene's materials need, which uses less memory and renders faster.
+- WebGPUPathTracer: Textures are filtered with hardware samplers where possible, which renders slightly faster.
+- WebGPUPathTracer: Simpler Sobol sampling code, which compiles faster.
 
 ### Fixed
 - WebGPUPathTracer: Scenes with a FogVolumeNodeMaterial crashing.
@@ -41,6 +44,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: Normal and bump maps lighting surfaces from behind.
 - WebGPUPathTracer: Jagged shadow edges on low poly meshes with smooth normals.
 - WebGPUPathTracer: Emissive meshes and area lights close behind transmissive objects hidden with "visibleToShadowRays" being counted almost twice.
+- WebGPUPathTracer: "frameTime" counting time spent on the update before it, which kept the adaptive frame budget too low.
 
 ## [0.0.31] - 2026.12.10
 ### Changed
