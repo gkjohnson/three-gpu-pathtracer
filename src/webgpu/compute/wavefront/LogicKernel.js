@@ -70,8 +70,6 @@ export class LogicKernel extends ComputeKernel {
 		const getEmissiveHitWeightFn = contextProxyFn( 'lightsInfo.getEmissiveHitWeight' );
 		const sampleLightFn = contextProxyFn( 'lightsInfo.sampleLight' );
 
-		const addSubsurfaceBounces = ifFeature( 'SUBSURFACE' )/* wgsl */`+ input.subsurfaceBounces`;
-
 		const fn = wgslTagFn/* wgsl */`
 
 			fn compute(
@@ -99,8 +97,13 @@ export class LogicKernel extends ComputeKernel {
 
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
 				let input = ${ params.rayDataStorage }[ index ];
+				var subsurfaceBounces = 0u;
+				${ ifFeature( 'SUBSURFACE' )/* wgsl */`
+					subsurfaceBounces = input.subsurfaceBounces;
+				` }
+
 				let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
-				${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth ${ addSubsurfaceBounces } );
+				${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth + subsurfaceBounces );
 
 				var resultColor = input.resultColor;
 				var throughputColor = input.throughputColor;

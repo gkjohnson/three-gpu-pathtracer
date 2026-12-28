@@ -58,12 +58,16 @@ export class SortByMaterialKernel extends ComputeKernel {
 			// the key is the material's graph, which only shading models with material graphs have
 			var key = 0u;
 			${ ifFeature( 'MATERIAL_GRAPHS' )/* wgsl */`
+				// medium walks and fog scatters have no material
 				let objectIndex = rayDataStorage[ index ].hit.objectIndex;
-				if (
-					objectIndex >= 0
-					${ ifFeature( 'SUBSURFACE' )/* wgsl */`&& rayDataStorage[ index ].walkPending == 0u` }
-					${ ifFeature( 'FOG' )/* wgsl */`&& rayDataStorage[ index ].fogScatter == 0u` }
-				) {
+				var isSurfaceHit = objectIndex >= 0;
+				${ ifFeature( 'SUBSURFACE' )/* wgsl */`
+					isSurfaceHit = isSurfaceHit && rayDataStorage[ index ].walkPending == 0u;
+				` }
+				${ ifFeature( 'FOG' )/* wgsl */`
+					isSurfaceHit = isSurfaceHit && rayDataStorage[ index ].fogScatter == 0u;
+				` }
+				if ( isSurfaceHit ) {
 
 					let materialIndex = ${ objectsStorage }[ u32( objectIndex ) ].materialIndex;
 					key = u32( ${ materialsStorage }[ materialIndex ].graphIndex + 1 );

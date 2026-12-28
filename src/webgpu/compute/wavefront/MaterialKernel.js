@@ -108,8 +108,6 @@ export class MaterialKernel extends ComputeKernel {
 			}
 		`;
 
-		const addSubsurfaceBounces = ifFeature( 'SUBSURFACE' )/* wgsl */`+ input.subsurfaceBounces`;
-
 		const fn = wgslTagFn/* wgsl */`
 
 			fn compute(
@@ -142,14 +140,16 @@ export class MaterialKernel extends ComputeKernel {
 				// whole structs are read from the buffer, not the pointer alias, which Safari fails to compile
 				let input = ${ params.rayDataStorage }[ index ];
 				var isWalking = false;
+				var subsurfaceBounces = 0u;
 				${ ifFeature( 'SUBSURFACE' )/* wgsl */`
 					isWalking = input.walkPending != 0u;
+					subsurfaceBounces = input.subsurfaceBounces;
 				` }
 				if ( ! isWalking ) {
 
 					// evaluate the vertex staged by LogicKernel. Paths still walking a medium have none
 					let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
-					${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth ${ addSubsurfaceBounces } );
+					${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth + subsurfaceBounces );
 
 					// the medium the path is in, which the bsdf sample may enter or exit, and the volumes its shadow ray starts in
 					${ ifMedium/* wgsl */`
@@ -283,7 +283,7 @@ export class MaterialKernel extends ComputeKernel {
 								// traced. The ray keeps its origin, and only the queued traversal starts past the surface
 								let maxDist = max( input.maxDist - input.hit.dist, 0.0 );
 								${ queueRayFn }(
-									index, input, alphaOrigin, input.direction, input.hit.bounce + input.alphaDepth + 1u ${ addSubsurfaceBounces },
+									index, input, alphaOrigin, input.direction, input.hit.bounce + input.alphaDepth + 1u + subsurfaceBounces,
 									maxDist, throughputColor, input.isCameraPath,
 								);
 								rayDataStorage[ index ].rayStart = input.rayStart + input.hit.dist;
@@ -501,7 +501,7 @@ export class MaterialKernel extends ComputeKernel {
 						` } {
 
 							${ queueRayFn }(
-								index, input, bounceOrigin, scatterRec.direction, newBounce + input.alphaDepth ${ addSubsurfaceBounces },
+								index, input, bounceOrigin, scatterRec.direction, newBounce + input.alphaDepth + subsurfaceBounces,
 								0.0, throughputColor * scatterRec.color / scatterRec.pdf, isCameraPath,
 							);
 

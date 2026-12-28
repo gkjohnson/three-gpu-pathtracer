@@ -27,7 +27,6 @@ export class LightCacheKernel extends ComputeKernel {
 		const getLightFn = contextProxyFn( 'lightCache.fns.getLight' );
 		const getCellFn = contextProxyFn( 'lightCache.fns.getCell' );
 		const addLightFn = contextProxyFn( 'lightCache.fns.addLight' );
-		const addSubsurfaceBounces = ifFeature( 'SUBSURFACE' )/* wgsl */`+ rayDataStorage[ index ].subsurfaceBounces`;
 
 		const fn = wgslTagFn/* wgsl */`
 
@@ -78,8 +77,14 @@ export class LightCacheKernel extends ComputeKernel {
 
 					// medium walks and fog scatters aren't at a surface
 					var isSurfaceHit = true;
-					${ ifFeature( 'SUBSURFACE' )/* wgsl */`isSurfaceHit = isSurfaceHit && rayDataStorage[ index ].walkPending == 0u;` }
-					${ ifFeature( 'FOG' )/* wgsl */`isSurfaceHit = isSurfaceHit && rayDataStorage[ index ].fogScatter == 0u;` }
+					var subsurfaceBounces = 0u;
+					${ ifFeature( 'SUBSURFACE' )/* wgsl */`
+						isSurfaceHit = isSurfaceHit && rayDataStorage[ index ].walkPending == 0u;
+						subsurfaceBounces = rayDataStorage[ index ].subsurfaceBounces;
+					` }
+					${ ifFeature( 'FOG' )/* wgsl */`
+						isSurfaceHit = isSurfaceHit && rayDataStorage[ index ].fogScatter == 0u;
+					` }
 
 					let pixelIndex = rayDataStorage[ index ].pixelIndex;
 					if ( pixelIndex == ${ NO_PIXEL }u ) {
@@ -104,7 +109,7 @@ export class LightCacheKernel extends ComputeKernel {
 						let position = rayDataStorage[ index ].origin + rayDataStorage[ index ].direction * rayDistance;
 
 						let indexUV = vec2u( pixelIndex >> 16, pixelIndex & 0xFFFF );
-						let rngIndex = bounce + rayDataStorage[ index ].alphaDepth ${ addSubsurfaceBounces };
+						let rngIndex = bounce + rayDataStorage[ index ].alphaDepth + subsurfaceBounces;
 						${ rngInit }( globalSeed, indexUV, rayDataStorage[ index ].sampleIndex, rngIndex );
 
 						let light = ${ getLightFn }( position, hit, rayDistance, rayDataStorage[ index ].misPdf );
