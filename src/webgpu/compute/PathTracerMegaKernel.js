@@ -605,10 +605,10 @@ export class PathTracerMegaKernel extends ComputeKernel {
 									if ( cell != 0u ) {
 
 										// the surface's own emission isn't part of the light it reflects
-										let emittedColor = ${ clampPathContributionFunc }( throughputColor * emission, bounce );
+										let emittedLight = ${ clampPathContributionFunc }( throughputColor * emission, bounce );
 										cacheRecords[ cacheRecordCount ].cell = cell;
 										cacheRecords[ cacheRecordCount ].weight = weight;
-										cacheRecords[ cacheRecordCount ].colorBefore = resultColor.rgb + lightHitColor + emittedColor;
+										cacheRecords[ cacheRecordCount ].colorBefore = resultColor.rgb + lightHitColor + emittedLight;
 										cacheRecordCount ++;
 
 									}

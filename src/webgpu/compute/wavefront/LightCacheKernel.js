@@ -65,7 +65,7 @@ export class LightCacheKernel extends ComputeKernel {
 						if ( records[ record ].cell != 0u && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) ) ) {
 
 							// the surface's own emission isn't part of the light it reflects
-							records[ record ].colorBefore = records[ record ].colorBefore + rayDataStorage[ index ].emittedColor;
+							records[ record ].colorBefore = records[ record ].colorBefore + rayDataStorage[ index ].emittedLight;
 							records[ record ].weight = weight;
 							surfaceCount ++;
 

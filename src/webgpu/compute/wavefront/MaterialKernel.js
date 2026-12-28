@@ -308,7 +308,7 @@ export class MaterialKernel extends ComputeKernel {
 
 						// the surface's emission. Found light clamps at the depth of the segment that found it, as in Cycles
 						let emission = surface.emission * input.emissionWeight;
-						let emittedColor = ${ clampPathContributionFunc }( throughputColor * emission, input.hit.bounce );
+						let emittedLight = ${ clampPathContributionFunc }( throughputColor * emission, input.hit.bounce );
 
 						// end the path with the light cached at the surface, or let LightCacheKernel store the light it finds from here on
 						${ ifLightCache/* wgsl */`
@@ -336,12 +336,12 @@ export class MaterialKernel extends ComputeKernel {
 								}
 
 								rayDataStorage[ index ].cacheReflectance = pack4x8unorm( vec4f( sqrt( reflectance ), 1.0 ) );
-								rayDataStorage[ index ].emittedColor = emittedColor;
+								rayDataStorage[ index ].emittedLight = emittedLight;
 
 							}
 						` }
 
-						rayDataStorage[ index ].resultColor += vec4f( emittedColor, 0.0 );
+						rayDataStorage[ index ].resultColor += vec4f( emittedLight, 0.0 );
 
 						// the previous vertex's light sample already passed a surface hidden from shadow rays, so this one
 						// skips lights behind it. Camera rays have no previous light sample

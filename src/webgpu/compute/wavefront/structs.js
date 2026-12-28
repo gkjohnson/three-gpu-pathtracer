@@ -107,7 +107,7 @@ export const rayDataStruct = new ContextStructTypeNode( context => {
 	if ( lightCache !== null ) {
 
 		// the light the last surface emitted, and its reflectance, as square roots in 8 bits, or zero if it isn't stored
-		members.emittedColor = 'vec3f';
+		members.emittedLight = 'vec3f';
 		members.cacheReflectance = 'uint';
 
 		// the light LightCacheKernel found at the hit, with an alpha of 0 for none
