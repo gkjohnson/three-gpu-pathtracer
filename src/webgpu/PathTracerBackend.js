@@ -202,30 +202,52 @@ export class PathTracerBackend {
 
 		// every update is timed, since each one's time is measured from the end of the last
 		const { gpuTimer } = this;
-		const timed = this.canMeasureFrameTime();
-		if ( timed ) {
+		const gpuTimed = this.canUseGpuTimestamps();
+		let cpuStart = 0;
+		if ( gpuTimed ) {
 
 			gpuTimer.begin();
+
+		} else {
+
+			cpuStart = performance.now();
 
 		}
 
 		// the task yields the work the update dispatched
 		const work = this._renderTask.next().value;
-		const timerResult = timed ? gpuTimer.end() : null;
+		if ( gpuTimed ) {
 
-		// an update that dispatched nothing, such as once every pixel is finished, isn't kept
-		if ( timed && work > 0 ) {
+			const timerResult = gpuTimer.end();
 
-			this._measureFrameTime( timerResult, work );
+			// an update that dispatched nothing, such as once every pixel is finished, isn't kept
+			if ( work > 0 ) {
+
+				this._measureFrameTime( timerResult, work );
+
+			}
+
+		} else if ( work > 0 ) {
+
+			this._measureFrameTimeCpu( cpuStart, performance.now(), work );
 
 		}
 
 	}
 
-	// Whether the gpu time of an update can be measured, which the adaptive frame budget needs
+	// Whether update frame time can be measured. CPU timing is always available as a fallback.
 	canMeasureFrameTime() {
 
-		return this.renderer.hasFeature( 'timestamp-query' );
+		return true;
+
+	}
+
+	// Whether GPU timestamp tracking is enabled and supported, which the async timestamp path needs
+	canUseGpuTimestamps() {
+
+		const { renderer } = this;
+		const trackTimestamp = renderer.trackTimestamp ?? renderer.backend?.trackTimestamp;
+		return trackTimestamp === true && renderer.hasFeature( 'timestamp-query' );
 
 	}
 
@@ -245,6 +267,17 @@ export class PathTracerBackend {
 		// the gpu starts an update while the last one is still finishing, so that overlap isn't counted
 		timing.frameTime = result.end - Math.max( result.start, this._lastUpdateEnd );
 		this._lastUpdateEnd = result.end;
+		timing.frameBudget = frameBudget;
+		timing.frameWork = work;
+		timing.count ++;
+
+	}
+
+	// Reads the CPU time of an update into "timing" when GPU timestamps are unavailable
+	_measureFrameTimeCpu( start, end, work ) {
+
+		const { timing, frameBudget } = this;
+		timing.frameTime = end - start;
 		timing.frameBudget = frameBudget;
 		timing.frameWork = work;
 		timing.count ++;
