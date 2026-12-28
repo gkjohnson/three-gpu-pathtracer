@@ -14,6 +14,14 @@
 
 Path tracing project using [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) and WebGPU compute shaders to accelerate high quality, physically based rendering on the GPU.
 
+- Physically based materials, including transmission, dispersion, clearcoat, sheen, iridescence, anisotropy, and retroreflection.
+- Subsurface scattering, thin walled scattering for surfaces like leaves and paper, and fog volumes.
+- Node materials written in TSL, including MaterialX.
+- Environment maps, emissive meshes, and area, spot, point, and directional lights, all sampled directly for less noise.
+- Skinned, morphed, instanced, and batched meshes.
+- Denoising with Open Image Denoise and upscaling with FSR.
+- React Three Fiber components.
+
 # Examples
 
 **Setup**
@@ -39,6 +47,12 @@ Path tracing project using [three-mesh-bvh](https://github.com/gkjohnson/three-m
 [Spot Light Support](https://gkjohnson.github.io/three-gpu-pathtracer/spotLights.html)
 
 [Denoising and Upscaling](https://gkjohnson.github.io/three-gpu-pathtracer/denoise.html)
+
+[Skinned Meshes](https://gkjohnson.github.io/three-gpu-pathtracer/skinnedMesh.html)
+
+[Dynamic Scene Editing](https://gkjohnson.github.io/three-gpu-pathtracer/dynamicScene.html)
+
+[React Three Fiber](https://gkjohnson.github.io/three-gpu-pathtracer/r3f.html)
 
 **Test Scenes**
 
@@ -116,9 +130,11 @@ The [@react-three/fiber](https://r3f.docs.pmnd.rs/) components from "three-gpu-p
 # Gotchas
 
 - The project requires WebGPU.
-- SpotLights, DirectionalLights, and PointLights are only supported with MIS.
-- Only MeshStandardMaterial and MeshPhysicalMaterial are supported.
-- Emissive materials are supported but do not take advantage of MIS.
+- SpotLights, DirectionalLights, and PointLights are only supported with "multipleImportanceSampling" enabled, which is the default.
+- AmbientLights, HemisphereLights, and LightProbes are ignored.
+- All materials are rendered as physically based surfaces, so unlit and toon materials will not look the same as when rasterized. ShaderMaterials are not supported.
+- Node materials are supported with some limitations, listed in the [API docs](./src/webgpu/API.md#webgpupathtracer).
+- Changes to the scene after calling "setScene" require calling the associated update function, such as "updateMaterials" or "updateLights".
 
 # Screenshots
 
