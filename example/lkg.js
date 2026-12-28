@@ -112,7 +112,11 @@ async function init() {
 	loader.attach( document.body );
 
 	// init renderer
-	renderer = new WebGPURenderer( { antialias: true } );
+	// the denoiser's output for the quilt is larger than the default buffer limits
+	const adapter = await navigator.gpu.requestAdapter();
+	const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits;
+	const requiredLimits = { maxStorageBufferBindingSize, maxBufferSize };
+	renderer = new WebGPURenderer( { antialias: true, requiredLimits } );
 	await renderer.init();
 	renderer.toneMapping = ACESFilmicToneMapping;
 	document.body.appendChild( renderer.domElement );
