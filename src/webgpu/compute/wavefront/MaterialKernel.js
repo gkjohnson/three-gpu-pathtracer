@@ -15,7 +15,7 @@ import { sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../../nodes/sam
 import { dispersionColorWeightFunc } from '../../nodes/material.wgsl.js';
 import { scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
 import { countBounceFn } from '../../nodes/bounceCounts.wgsl.js';
-import { isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
+import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
 import { ifFeature, ifLightCache, ifMedium } from '../../nodes/features.js';
 
@@ -171,7 +171,6 @@ export class MaterialKernel extends ComputeKernel {
 					var bounceOrigin = input.origin;
 					var shadowHitPoint = input.origin;
 					var shadowHitNormal = vec3f( 0.0 );
-					var emission = vec3f( 0.0 );
 					var minPdf = input.minPdf;
 					var isCameraPath = 0u;
 					var keepsScatterPdf = false;
@@ -221,7 +220,6 @@ export class MaterialKernel extends ComputeKernel {
 
 							rayDataStorage[ index ].resultColor = vec4f( input.resultColor.rgb, select( 0.0, 1.0, input.cameraHitLight != 0u ) );
 							rayDataStorage[ index ].throughputColor = vec3f( 0.0 );
-							rayDataStorage[ index ].emission = vec3f( 0.0 );
 							return;
 
 						}
@@ -237,7 +235,6 @@ export class MaterialKernel extends ComputeKernel {
 							if ( input.alphaDepth >= ${ maxTransparentBounces } ) {
 
 								rayDataStorage[ index ].throughputColor = vec3f( 0.0 );
-								rayDataStorage[ index ].emission = vec3f( 0.0 );
 								return;
 
 							}
@@ -291,12 +288,8 @@ export class MaterialKernel extends ComputeKernel {
 
 							}
 
-							// the surface is skipped, so no scatter or emission is staged for LogicKernel.
-							// "pdf" is left alone so the previous scatter still weights the forward MIS,
-							// and "bsdf" matches it so applying the scatter leaves the throughput as is.
+							// the surface is skipped, so the previous scatter still weights the forward MIS
 							rayDataStorage[ index ].alphaDepth = input.alphaDepth + 1u;
-							rayDataStorage[ index ].emission = vec3f( 0.0 );
-							rayDataStorage[ index ].scatterColor = vec3f( input.scatterPdf );
 							return;
 
 						}
@@ -309,13 +302,13 @@ export class MaterialKernel extends ComputeKernel {
 
 								rayDataStorage[ index ].dispersionWavelength = wavelength;
 								throughputColor *= ${ dispersionColorWeightFunc }( wavelength );
-								rayDataStorage[ index ].throughputColor = throughputColor;
 
 							}
 						` }
 
-						// emission, resolved by LogicKernel
-						emission = surface.emission * input.emissionWeight;
+						// the surface's emission. Found light clamps at the depth of the segment that found it, as in Cycles
+						let emission = surface.emission * input.emissionWeight;
+						let emittedLight = ${ clampPathContributionFunc }( throughputColor * emission, input.hit.bounce );
 
 						// end the path with the light cached at the surface, or let LightCacheKernel store the light it finds from here on
 						${ ifLightCache/* wgsl */`
@@ -332,18 +325,23 @@ export class MaterialKernel extends ComputeKernel {
 
 									}
 
-									// a zeroed pdf terminates the path
-									rayDataStorage[ index ].emission = emission + reflectance * input.cachedLight.rgb / PI;
-									rayDataStorage[ index ].scatterPdf = 0.0;
-									rayDataStorage[ index ].hit.bounce = input.hit.bounce + 1u;
+									let light = emission + reflectance * input.cachedLight.rgb / PI;
+									let pathLight = ${ clampPathContributionFunc }( throughputColor * light, input.hit.bounce );
+									rayDataStorage[ index ].resultColor += vec4f( pathLight, 0.0 );
+
+									// a zeroed throughput terminates the path
+									rayDataStorage[ index ].throughputColor = vec3f( 0.0 );
 									return;
 
 								}
 
 								rayDataStorage[ index ].cacheReflectance = pack4x8unorm( vec4f( sqrt( reflectance ), 1.0 ) );
+								rayDataStorage[ index ].emittedLight = emittedLight;
 
 							}
 						` }
+
+						rayDataStorage[ index ].resultColor += vec4f( emittedLight, 0.0 );
 
 						// the previous vertex's light sample already passed a surface hidden from shadow rays, so this one
 						// skips lights behind it. Camera rays have no previous light sample
@@ -438,43 +436,36 @@ export class MaterialKernel extends ComputeKernel {
 					}
 
 					// decide termination now so finished paths skip the bounce trace entirely - a
-					// zeroed pdf reads as a terminating scatter in LogicKernel, which still resolves
-					// the vertex's emission and NEE before freeing the slot
+					// zeroed throughput ends the path in LogicKernel, once its shadow ray is traced
 					let newBounce = input.hit.bounce + 1u;
 					isTerminated = isTerminated || newBounce >= ${ maxBounces };
 
 					// Russian roulette from the second vertex on, as in Cycles' path_state_continuation_probability
+					var newThroughput = throughputColor * scatterRec.color / scatterRec.pdf;
 					if ( ! isTerminated && input.hit.bounce >= 1u ) {
 
-						let rrThroughput = throughputColor * scatterRec.color / scatterRec.pdf;
-						let rrProb = saturate( sqrt( max( max( rrThroughput.r, rrThroughput.g ), rrThroughput.b ) ) );
+						let rrProb = saturate( sqrt( max( max( newThroughput.r, newThroughput.g ), newThroughput.b ) ) );
 						isTerminated = rrProb <= 0.0 || ${ rand1 }( ${ RNG_INDEX_RUSSIAN_ROULETTE } ) > rrProb;
 						if ( ! isTerminated ) {
 
-							// fold the survival boost into the scatter color so LogicKernel's
-							// throughput update applies it without a separate division
-							scatterRec.color /= rrProb;
+							newThroughput /= rrProb;
 
 						}
 
 					}
 
-					// Write the ray storage content here since things like the emissive value is read
-					// in the logic kernel on the subsequent frame.
-					rayDataStorage[ index ].scatterColor = scatterRec.color;
-					rayDataStorage[ index ].scatterPdf = select( scatterRec.pdf, 0.0, isTerminated );
+					rayDataStorage[ index ].throughputColor = select( newThroughput, vec3f( 0.0 ), isTerminated );
 					rayDataStorage[ index ].misPdf = select( scatterRec.pdf, input.misPdf, keepsScatterPdf );
 					rayDataStorage[ index ].misOrigin = select( bounceOrigin, input.misOrigin, keepsScatterPdf );
 					rayDataStorage[ index ].minPdf = minPdf;
 					rayDataStorage[ index ].isCameraPath = isCameraPath;
-					rayDataStorage[ index ].emission = emission;
 					rayDataStorage[ index ].hit.bounce = newBounce;
 					rayDataStorage[ index ].bounceCounts = bounceCounts;
 					${ ifFeature( 'SUBSURFACE' )/* wgsl */`
 						rayDataStorage[ index ].mediumScattered = 0u;
 					` }
 
-					// the NEE shadow ray below still resolves the vertex's direct light, so only
+					// the NEE shadow ray below still adds the vertex's direct light, so only
 					// the bounce segment is skipped for finished paths. Inside a medium, SubsurfaceKernel walks it
 					if ( ! isTerminated ) {
 
@@ -496,7 +487,7 @@ export class MaterialKernel extends ComputeKernel {
 
 							${ queueRayFn }(
 								index, input, bounceOrigin, scatterRec.direction, newBounce + input.alphaDepth + subsurfaceBounces,
-								0.0, throughputColor * scatterRec.color / scatterRec.pdf, isCameraPath,
+								0.0, newThroughput, isCameraPath,
 							);
 
 						}

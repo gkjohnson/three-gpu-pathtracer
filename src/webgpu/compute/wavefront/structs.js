@@ -15,18 +15,11 @@ export const rayDataStruct = new ContextStructTypeNode( context => {
 		// the path's last surface hit
 		hit: hitRecordStruct.name,
 
+		// zero once the path is finished
 		throughputColor: 'vec3f',
 		sampleIndex: 'uint',
 
 		resultColor: 'vec4f',
-
-		emission: 'vec3f',
-		scatterPdf: 'float',
-
-		scatterColor: 'vec3f',
-
-		// the smallest scatter pdf seen along the path, for the glossy filter
-		minPdf: 'float',
 
 		origin: 'vec3f',
 
@@ -49,6 +42,9 @@ export const rayDataStruct = new ContextStructTypeNode( context => {
 
 		rayIntersectionIndex: 'int',
 		lightType: 'int',
+
+		// the smallest scatter pdf seen along the path, for the glossy filter
+		minPdf: 'float',
 
 		// alpha test pass throughs, counted separately from the bounce count, and how far along the ray they
 		// moved the start of its traversal. The ray keeps the origin it scattered from
@@ -110,7 +106,8 @@ export const rayDataStruct = new ContextStructTypeNode( context => {
 
 	if ( lightCache !== null ) {
 
-		// the reflectance of the vertex's surface, as square roots in 8 bits, or zero if it isn't stored
+		// the light the last surface emitted, and its reflectance, as square roots in 8 bits, or zero if it isn't stored
+		members.emittedLight = 'vec3f';
 		members.cacheReflectance = 'uint';
 
 		// the light LightCacheKernel found at the hit, with an alpha of 0 for none

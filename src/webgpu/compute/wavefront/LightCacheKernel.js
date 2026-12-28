@@ -3,7 +3,6 @@ import { ComputeKernel } from '../ComputeKernel.js';
 import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { rngInit } from '../../nodes/random.wgsl.js';
-import { clampPathContributionFunc } from '../../nodes/utils.wgsl.js';
 import { ifFeature, ifLightCache } from '../../nodes/features.js';
 import { rayDataStruct, slotListsStruct, NO_PIXEL, SLOT_LIST_COUNT, TRACED_LIST } from './structs.js';
 import { lightCacheRecordStruct, MAX_CACHE_SURFACES, MIN_CACHE_WEIGHT } from '../../nodes/structs.wgsl.js';
@@ -65,9 +64,8 @@ export class LightCacheKernel extends ComputeKernel {
 						let weight = throughput * rootReflectance * rootReflectance;
 						if ( records[ record ].cell != 0u && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) ) ) {
 
-							// the surface's own emission isn't part of the light it reflects
-							let emission = ${ clampPathContributionFunc }( throughput * rayDataStorage[ index ].emission, bounce - 1u );
-							records[ record ].colorBefore = records[ record ].colorBefore + emission;
+							// include the surface's own emission, so subtracting "colorBefore" later keeps it out of the cache
+							records[ record ].colorBefore = records[ record ].colorBefore + rayDataStorage[ index ].emittedLight;
 							records[ record ].weight = weight;
 							surfaceCount ++;
 
