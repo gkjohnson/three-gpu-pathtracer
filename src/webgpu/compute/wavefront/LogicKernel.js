@@ -79,7 +79,6 @@ export class LogicKernel extends ComputeKernel {
 			) -> void {
 
 				let rayDataStorage = &${ params.rayDataStorage };
-				let rayIntersectionsStorage = &${ params.rayIntersectionsStorage };
 				let listStride = arrayLength( &${ params.slotLists }.slots ) / ${ SLOT_LIST_COUNT }u;
 
 				// past the end of the traced list
@@ -99,7 +98,7 @@ export class LogicKernel extends ComputeKernel {
 				` }
 
 				let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
-				${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth + subsurfaceBounces );
+				${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.bounce + input.alphaDepth + subsurfaceBounces );
 
 				var resultColor = input.resultColor;
 				var throughputColor = input.throughputColor;
@@ -110,7 +109,7 @@ export class LogicKernel extends ComputeKernel {
 
 				// the bounce limit, russian roulette, and terminating scatter checks all ran in
 				// MaterialKernel, which zeroes the throughput and skips the bounce trace when they fire
-				var isTerminated = all( throughputColor == vec3f( 0.0 ) ) || input.hit.bounce >= ${ maxBounces };
+				var isTerminated = all( throughputColor == vec3f( 0.0 ) ) || input.bounce >= ${ maxBounces };
 
 				var isWalking = false;
 				var mediumScattered = false;
@@ -122,7 +121,7 @@ export class LogicKernel extends ComputeKernel {
 				// a path still walking a medium hasn't reached a surface yet, so there's no hit to stage
 				if ( ! isTerminated && ! isWalking ) {
 
-					let hitResult = ${ params.rayIntersectionsStorage }[ u32( input.rayIntersectionIndex ) ];
+					let hitResult = &${ params.rayIntersectionsStorage }[ u32( input.rayIntersectionIndex ) ];
 					let didHitSurface = hitResult.objectIndex >= 0;
 					let surfaceDist = select( ${ LIGHT_FAR_DISTANCE }, hitResult.dist, didHitSurface );
 
@@ -143,30 +142,19 @@ export class LogicKernel extends ComputeKernel {
 
 					// MIS weights against the light sampling at the vertex this segment left. Camera segments have none,
 					// and neither do scatter events in a subsurface walk
-					let isMISWeighted = ${ misEnabled } != 0u && input.hit.bounce > 0u && ! mediumScattered;
+					let isMISWeighted = ${ misEnabled } != 0u && input.bounce > 0u && ! mediumScattered;
 
 					// forward hits on area lights along the traced segment, which starts "rayStart" along the ray
-					let segmentLightHits = ${ getLightHitsFn }( input.origin, input.direction, input.rayStart, input.rayStart + segmentDist, throughputColor, input.misPdf, isMISWeighted, input.hit.bounce, input.misOrigin );
+					let segmentLightHits = ${ getLightHitsFn }( input.origin, input.direction, input.rayStart, input.rayStart + segmentDist, throughputColor, input.misPdf, isMISWeighted, input.bounce, input.misOrigin );
 					lightHitColor += segmentLightHits.rgb;
-					cameraHitLight = cameraHitLight || ( input.hit.bounce == 0u && segmentLightHits.a > 0.0 );
+					cameraHitLight = cameraHitLight || ( input.bounce == 0u && segmentLightHits.a > 0.0 );
 
 					if ( didHit ) {
 
-						// stage the hit for MaterialKernel
-						rayDataStorage[ index ].hit.barycoord = hitResult.barycoord;
-						rayDataStorage[ index ].hit.normal = hitResult.normal;
-						rayDataStorage[ index ].hit.side = hitResult.side;
-						rayDataStorage[ index ].hit.indices = hitResult.indices.xyz;
-						rayDataStorage[ index ].hit.dist = hitResult.dist;
+						// MaterialKernel reads the hit from the trace result. A fog scatter has none, and is staged at "origin"
+						var position = hitResult.position;
 						${ ifFeature( 'FOG' )/* wgsl */`
 							rayDataStorage[ index ].fogScatter = select( 0u, 1u, isFogScatter );
-						` }
-
-						// a fog scatter has no object, and is staged at "origin". Any non-negative index keeps the slot from
-						// being respawned, and MaterialKernel handles the scatter before reading the object
-						var position = hitResult.position;
-						rayDataStorage[ index ].hit.objectIndex = max( hitResult.objectIndex, 0 );
-						${ ifFeature( 'FOG' )/* wgsl */`
 							if ( isFogScatter ) {
 
 								position = input.origin + input.direction * ( input.rayStart + scatterDist );
@@ -183,7 +171,7 @@ export class LogicKernel extends ComputeKernel {
 
 						}
 
-						rayDataStorage[ index ].emissionWeight = emissionWeight;
+						hitResult.emissionWeight = emissionWeight;
 
 						// next event estimation: choose one light or the environment by its estimated
 						// contribution. MaterialKernel evaluates the bsdf, or the phase function at a scatter
@@ -196,22 +184,22 @@ export class LogicKernel extends ComputeKernel {
 							if ( lightRec.pdf > 0.0 ) {
 
 								lightPdf = lightRec.pdf;
-								rayDataStorage[ index ].lightDirection = lightRec.direction;
-								rayDataStorage[ index ].lightEmission = lightRec.emission;
-								rayDataStorage[ index ].lightDist = lightRec.dist;
-								rayDataStorage[ index ].lightType = lightRec.lightType;
+								hitResult.lightDirection = lightRec.direction;
+								hitResult.lightEmission = lightRec.emission;
+								hitResult.lightDist = lightRec.dist;
+								hitResult.lightType = lightRec.lightType;
 
 							}
 
 						}
 
-						rayDataStorage[ index ].lightPdf = lightPdf;
+						hitResult.lightPdf = lightPdf;
 
 					} else {
 
 						// the segment escaped the scene: gather the environment for opaque paths, or
 						// the background for camera segments and fully transmissive paths
-						if ( input.hit.bounce > 0u && input.isCameraPath == 0u ) {
+						if ( input.bounce > 0u && input.isCameraPath == 0u ) {
 
 							var misWeight = 1.0;
 							if ( isMISWeighted ) {
@@ -223,7 +211,7 @@ export class LogicKernel extends ComputeKernel {
 							}
 
 							let environment = ${ sampleEnvColor }( input.direction ).rgb * throughputColor * misWeight;
-							let environmentLight = ${ clampPathContributionFunc }( environment, input.hit.bounce );
+							let environmentLight = ${ clampPathContributionFunc }( environment, input.bounce );
 							resultColor += vec4f( environmentLight, 0.0 );
 
 						} else {
@@ -232,10 +220,10 @@ export class LogicKernel extends ComputeKernel {
 							// support multiple transparent background blending techniques
 							let rng = ${ rand2 }( ${ RNG_INDEX_BACKGROUND_SAMPLE } );
 							let bg = ${ sampleBackground }( input.direction, rng );
-							if ( input.hit.bounce == 0u ) {
+							if ( input.bounce == 0u ) {
 
 								// sample the background directly if this is the primary ray
-								let background = ${ clampPathContributionFunc }( bg.a * bg.rgb, input.hit.bounce );
+								let background = ${ clampPathContributionFunc }( bg.a * bg.rgb, input.bounce );
 								resultColor = vec4f( background, bg.a );
 
 							} else {
@@ -256,7 +244,7 @@ export class LogicKernel extends ComputeKernel {
 								if ( ${ transmissiveBackground } == ${ TRANSMISSIVE_BACKGROUND_ENVIRONMENT }u ) {
 
 									// display the env map through transmissive surfaces
-									let background = ${ clampPathContributionFunc }( env.rgb * throughputColor * misWeight, input.hit.bounce );
+									let background = ${ clampPathContributionFunc }( env.rgb * throughputColor * misWeight, input.bounce );
 									resultColor = vec4f(
 										resultColor.rgb + background,
 										1.0,
@@ -265,7 +253,7 @@ export class LogicKernel extends ComputeKernel {
 								} else if ( ${ transmissiveBackground } == ${ TRANSMISSIVE_BACKGROUND_TRANSPARENT }u ) {
 
 									// fade the background by the throughput color average
-									let background = ${ clampPathContributionFunc }( bg.a * bg.rgb * throughputColor * misWeight, input.hit.bounce );
+									let background = ${ clampPathContributionFunc }( bg.a * bg.rgb * throughputColor * misWeight, input.bounce );
 									resultColor = vec4f(
 										resultColor.rgb + background,
 										1.0 - transparency,
@@ -275,7 +263,7 @@ export class LogicKernel extends ComputeKernel {
 
 									// fade the background by the throughput color average, mixing in env lighting
 									var light = mix( env.rgb, bg.rgb, bg.a ) * misWeight;
-									let background = ${ clampPathContributionFunc }( light * throughputColor, input.hit.bounce );
+									let background = ${ clampPathContributionFunc }( light * throughputColor, input.bounce );
 									resultColor = vec4f(
 										resultColor.rgb + background,
 										1.0 - transparency,
@@ -345,7 +333,6 @@ export class LogicKernel extends ComputeKernel {
 
 					}
 
-					rayDataStorage[ index ].hit.objectIndex = - 1;
 					rayDataStorage[ index ].pixelIndex = ${ NO_PIXEL }u;
 
 					// LightCacheKernel stores what the finished path found

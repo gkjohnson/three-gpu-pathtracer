@@ -4,7 +4,8 @@ import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxyFn, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { rngInit } from '../../nodes/random.wgsl.js';
 import { ifFeature, ifLightCache } from '../../nodes/features.js';
-import { rayDataStruct, slotListsStruct, NO_PIXEL, SLOT_LIST_COUNT, TRACED_LIST } from './structs.js';
+import { rayDataStruct, intersectionResultStruct, slotListsStruct, NO_PIXEL, SLOT_LIST_COUNT, TRACED_LIST } from './structs.js';
+import { getTraceHitFn } from './traceHit.wgsl.js';
 import { lightCacheRecordStruct, MAX_CACHE_SURFACES, MIN_CACHE_WEIGHT } from '../../nodes/structs.wgsl.js';
 
 // Reads and fills the light cache between LogicKernel and MaterialKernel. At a new hit it reads the cached light, and for a
@@ -18,6 +19,7 @@ export class LightCacheKernel extends ComputeKernel {
 
 			slotLists: storageStruct( new StorageBufferAttribute( 1, 1 ), slotListsStruct ),
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
+			rayIntersectionsStorage: storage( new StorageBufferAttribute( 1, 1 ), intersectionResultStruct ).toReadOnly(),
 			records: storage( new StorageBufferAttribute( 1, 1 ), lightCacheRecordStruct ),
 
 			globalId: globalId,
@@ -42,7 +44,7 @@ export class LightCacheKernel extends ComputeKernel {
 					let index = ${ params.slotLists }.slots[ ${ TRACED_LIST }u * listStride + globalId.x ];
 					let rayDataStorage = &${ params.rayDataStorage };
 					let records = &${ params.records };
-					let bounce = rayDataStorage[ index ].hit.bounce;
+					let bounce = rayDataStorage[ index ].bounce;
 
 					// a new path starts without records
 					let firstRecord = index * ${ MAX_CACHE_SURFACES }u;
@@ -101,8 +103,9 @@ export class LightCacheKernel extends ComputeKernel {
 
 					} else if ( isSurfaceHit ) {
 
-						// a new surface hit. The struct is read from the buffer, not the pointer alias, which Safari fails to compile
-						let hit = ${ params.rayDataStorage }[ index ].hit;
+						// a new surface hit
+						let traceResult = ${ params.rayIntersectionsStorage }[ u32( rayDataStorage[ index ].rayIntersectionIndex ) ];
+						let hit = ${ getTraceHitFn }( traceResult, bounce );
 						let rayDistance = rayDataStorage[ index ].rayStart + hit.dist;
 						let position = rayDataStorage[ index ].origin + rayDataStorage[ index ].direction * rayDistance;
 

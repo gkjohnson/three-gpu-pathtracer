@@ -1,6 +1,5 @@
 import { StructTypeNode } from 'three/webgpu';
 import { mediumStruct } from '../../nodes/medium.wgsl.js';
-import { hitRecordStruct } from '../../nodes/structs.wgsl.js';
 import { ContextStructTypeNode } from '../../nodes/ContextStructTypeNode.js';
 import { isMediumUsed } from '../../nodes/features.js';
 
@@ -11,9 +10,6 @@ export const rayDataStruct = new ContextStructTypeNode( context => {
 	const { shadingModel, lightCache } = context;
 	const { features } = shadingModel;
 	const members = {
-
-		// the path's last surface hit
-		hit: hitRecordStruct.name,
 
 		// zero once the path is finished
 		throughputColor: 'vec3f',
@@ -29,19 +25,16 @@ export const rayDataStruct = new ContextStructTypeNode( context => {
 		direction: 'vec3f',
 		pixelIndex: 'uint',
 
-		lightDirection: 'vec3f',
-		lightPdf: 'float',
-
-		lightEmission: 'vec3f',
-		lightDist: 'float',
-
 		// the scatter pdf light hits are MIS weighted with and where that scatter left from, kept from the previous vertex
 		// through surfaces hidden from shadow rays
 		misOrigin: 'vec3f',
 		misPdf: 'float',
 
+		// where the path's last ray or medium walk left its result
 		rayIntersectionIndex: 'int',
-		lightType: 'int',
+
+		// the bounces taken so far
+		bounce: 'uint',
 
 		// the smallest scatter pdf seen along the path, for the glossy filter
 		minPdf: 'float',
@@ -63,9 +56,6 @@ export const rayDataStruct = new ContextStructTypeNode( context => {
 
 		// whether the camera ray passed a light, which stays opaque against a transparent background or matte surface
 		cameraHitLight: 'uint',
-
-		// the MIS weight of the staged hit's emission against sampling it as a light from the previous vertex
-		emissionWeight: 'float',
 
 	};
 
@@ -124,7 +114,7 @@ export const rayDataStruct = new ContextStructTypeNode( context => {
 
 	return members;
 
-}, 'RayData', [ hitRecordStruct, mediumStruct ] );
+}, 'RayData', [ mediumStruct ] );
 
 // A ray queued for BVH traversal by TraceRayKernel. A "maxDist" of zero traces unbounded.
 export const traceQueuedRayStruct = new StructTypeNode( {
@@ -164,8 +154,8 @@ export const queuedShadowRayStruct = new ContextStructTypeNode( context => {
 
 }, 'QueuedShadowRay' );
 
-// Compact trace result, written by the trace kernels at the ray's queue index and consumed by
-// LogicKernel the following frame. objectIndex < 0 encodes a miss.
+// Compact trace result, written by the trace kernels at the ray's queue index and consumed by LogicKernel and
+// MaterialKernel the following frame. objectIndex < 0 encodes a miss.
 export const intersectionResultStruct = new StructTypeNode( {
 
 	barycoord: 'vec3f',
@@ -179,6 +169,18 @@ export const intersectionResultStruct = new StructTypeNode( {
 
 	// the vertex indices and the triangle's index in its object, as in the raycast's result
 	indices: 'vec4u',
+
+	// the light LogicKernel sampled for the hit, with a pdf of 0 for none
+	lightDirection: 'vec3f',
+	lightPdf: 'float',
+
+	lightEmission: 'vec3f',
+	lightDist: 'float',
+
+	lightType: 'int',
+
+	// the MIS weight of the hit's emission against sampling it as a light from the previous vertex
+	emissionWeight: 'float',
 
 }, 'TraceResult' );
 
@@ -221,14 +223,15 @@ export const pixelQueueStruct = new StructTypeNode( {
 	pixels: 'array<u32>',
 }, 'PixelQueue' );
 
-// The path slots with work, in two lists: "traced" for LogicKernel and "shade" for MaterialKernel. Both are in "slots",
-// one after the other, each with room for every slot. LogicKernel reads "logicLength", since "tracedLength" is reset
-// before it runs
+// The path slots with work, in three lists: "traced" for LogicKernel, "shade" for MaterialKernel, and "sorted" with the
+// shade list's slots sorted by material graph. They're in "slots", one after the other, each with room for every slot.
+// LogicKernel reads "logicLength", since "tracedLength" is reset before it runs
 export const SLOT_LISTS_HEADER = 3;
 export const SHADE_LIST_LENGTH = 1;
-export const SLOT_LIST_COUNT = 2;
+export const SLOT_LIST_COUNT = 3;
 export const TRACED_LIST = 0;
 export const SHADE_LIST = 1;
+export const SORTED_LIST = 2;
 export const slotListsStruct = new StructTypeNode( {
 	tracedLength: { type: 'uint', atomic: true },
 	shadeLength: { type: 'uint', atomic: true },

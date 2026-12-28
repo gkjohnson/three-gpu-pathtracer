@@ -56,7 +56,7 @@ export class TraceShadowRayKernel extends ComputeKernel {
 				let transmittance = ${ getShadowTransmittanceFn }( mediumDepth, hitResult.occlusion );
 
 				// MaterialKernel already advanced the bounce to the shadow ray's depth
-				let bounce = rayDataStorage[ queuedRay.slot ].hit.bounce;
+				let bounce = rayDataStorage[ queuedRay.slot ].bounce;
 				let directLight = ${ getDirectLightFn }( queuedRay.light, transmittance, hitResult.skippedOcclusion, bounce );
 				rayDataStorage[ queuedRay.slot ].resultColor += vec4f( directLight, 0.0 );
 

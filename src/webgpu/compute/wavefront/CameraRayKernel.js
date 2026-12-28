@@ -84,7 +84,7 @@ export class CameraRayKernel extends ComputeKernel {
 					${ rngInit }( globalSeed, indexUV, samples, 0 );
 					hasPixel = ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray );
 
-				} else if ( rayDataStorage[ index ].hit.objectIndex >= 0 ) {
+				} else if ( rayDataStorage[ index ].pixelIndex != ${ NO_PIXEL }u ) {
 
 					// the slot's path hasn't ended
 					return;
@@ -149,7 +149,6 @@ export class CameraRayKernel extends ComputeKernel {
 				if ( ! hasPixel ) {
 
 					rayDataStorage[ index ].pixelIndex = ${ NO_PIXEL }u;
-					rayDataStorage[ index ].hit.objectIndex = - 1;
 					return;
 
 				}
@@ -163,9 +162,6 @@ export class CameraRayKernel extends ComputeKernel {
 				record.direction = ray.direction;
 				record.pixelIndex = pixelIndex;
 				record.sampleIndex = samples;
-
-				// no surface hit yet
-				record.hit.objectIndex = - 1;
 				record.throughputColor = vec3f( 1.0 );
 				record.resultColor = vec4f( 0.0, 0.0, 0.0, 1.0 );
 				record.minPdf = 1.0;

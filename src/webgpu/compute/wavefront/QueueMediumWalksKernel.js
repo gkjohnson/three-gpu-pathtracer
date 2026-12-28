@@ -35,7 +35,7 @@ export class QueueMediumWalksKernel extends ComputeKernel {
 
 				let index = ${ params.slotLists }.slots[ ${ SHADE_LIST }u * listStride + globalId.x ];
 				${ ifFeature( 'SUBSURFACE' )/* wgsl */`
-					if ( rayDataStorage[ index ].walkPending != 0u && rayDataStorage[ index ].hit.objectIndex >= 0 ) {
+					if ( rayDataStorage[ index ].walkPending != 0u ) {
 
 						let queueIndex = atomicAdd( &${ params.mediumQueue }.length, 1u );
 						${ params.mediumQueue }.slots[ queueIndex ] = index;

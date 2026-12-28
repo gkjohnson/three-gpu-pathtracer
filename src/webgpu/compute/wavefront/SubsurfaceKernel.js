@@ -49,7 +49,7 @@ export class SubsurfaceKernel extends ComputeKernel {
 					let medium = input.medium;
 
 					let indexUV = vec2u( input.pixelIndex >> 16, input.pixelIndex & 0xFFFF );
-					${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.hit.bounce + input.alphaDepth + input.subsurfaceBounces );
+					${ rngInit }( globalSeed, indexUV, input.sampleIndex, input.bounce + input.alphaDepth + input.subsurfaceBounces );
 
 					var ray = Ray( input.origin, input.direction, 0.0 );
 					var hitResult: ${ raycastOutput };
