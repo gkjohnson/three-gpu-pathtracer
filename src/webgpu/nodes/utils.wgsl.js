@@ -333,13 +333,10 @@ export const getTextureSizeFunc = ( textureInfo, name = 'getTextureSize' ) => wg
 	}
 `;
 
-// Samples a texture from the given atlas pages with its "*Map" descriptor
-const sampleAtlasFunc = wgslTagFn/* wgsl */ `
+// Builds sampleTexel, sampling a texture from the atlas with its "*Map" descriptor
+export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => wgslTagFn/* wgsl */ `
 
-	fn sampleAtlas(
-		atlas: texture_2d_array<f32>, atlasSampler: sampler, textureInfo: texture_2d<u32>,
-		uv: vec2f, packed: i32,
-	) -> vec4f {
+	fn ${ name }( uv: vec2f, packed: i32, lod: f32 ) -> vec4f {
 
 		let texIndex = packed & 0x3FFFFF;
 		let wrapS    = ( packed >> 25 ) & 0x3;
@@ -347,7 +344,7 @@ const sampleAtlasFunc = wgslTagFn/* wgsl */ `
 		let nearest  = ( packed >> 29 ) & 0x1;
 
 		// look up the texture's rect and page within the atlas
-		let info   = textureLoad( textureInfo, vec2i( texIndex, 0 ), 0 );
+		let info   = textureLoad( ${ textureInfo }, vec2i( texIndex, 0 ), 0 );
 		let offset = vec2f( vec2u( info.x & 0xFFFFu, info.x >> 16u ) );
 		let size   = vec2f( vec2u( info.y & 0xFFFFu, info.y >> 16u ) );
 		let page   = i32( info.z & 0xFFFFu );
@@ -361,7 +358,7 @@ const sampleAtlasFunc = wgslTagFn/* wgsl */ `
 		if ( nearest == 1 ) {
 
 			let tileTexel = clamp( vec2i( wrappedUv * size ), vec2i( 0 ), vec2i( size ) - vec2i( 1 ) );
-			return textureLoad( atlas, vec2i( offset ) + tileTexel, page, 0 );
+			return textureLoad( ${ atlas }, vec2i( offset ) + tileTexel, page, 0 );
 
 		} else {
 
@@ -371,8 +368,8 @@ const sampleAtlasFunc = wgslTagFn/* wgsl */ `
 			let crossesEdge = ( position != inside ) & ( vec2i( wrapS, wrapT ) == vec2i( 0 ) );
 			if ( ! any( crossesEdge ) ) {
 
-				let atlasUv = ( offset + inside ) / vec2f( textureDimensions( atlas ) );
-				return textureSampleLevel( atlas, atlasSampler, atlasUv, page, 0.0 );
+				let atlasUv = ( offset + inside ) / vec2f( textureDimensions( ${ atlas } ) );
+				return textureSampleLevel( ${ atlas }, ${ sampler( atlas ) }, atlasUv, page, 0.0 );
 
 			}
 
@@ -391,10 +388,10 @@ const sampleAtlasFunc = wgslTagFn/* wgsl */ `
 			let y1 = ${ wrapTexelIndexFunc }( base.y + 1, intSize.y, wrapT );
 
 			let tile = vec2i( offset );
-			let c00 = textureLoad( atlas, tile + vec2i( x0, y0 ), page, 0 );
-			let c10 = textureLoad( atlas, tile + vec2i( x1, y0 ), page, 0 );
-			let c01 = textureLoad( atlas, tile + vec2i( x0, y1 ), page, 0 );
-			let c11 = textureLoad( atlas, tile + vec2i( x1, y1 ), page, 0 );
+			let c00 = textureLoad( ${ atlas }, tile + vec2i( x0, y0 ), page, 0 );
+			let c10 = textureLoad( ${ atlas }, tile + vec2i( x1, y0 ), page, 0 );
+			let c01 = textureLoad( ${ atlas }, tile + vec2i( x0, y1 ), page, 0 );
+			let c11 = textureLoad( ${ atlas }, tile + vec2i( x1, y1 ), page, 0 );
 			return mix(
 				mix( c00, c10, f.x ),
 				mix( c01, c11, f.x ),
@@ -402,23 +399,6 @@ const sampleAtlasFunc = wgslTagFn/* wgsl */ `
 			);
 
 		}
-
-	}
-`;
-
-// Builds sampleTexel, sampling a texture from the atlas pages for its color space
-export const sampleTexelFunc = ( textureInfo, atlas, srgbAtlas, name = 'sampleTexel' ) => wgslTagFn/* wgsl */ `
-
-	fn ${ name }( uv: vec2f, packed: i32, lod: f32 ) -> vec4f {
-
-		let srgb = ( packed >> 30 ) & 0x1;
-		if ( srgb == 1 ) {
-
-			return ${ sampleAtlasFunc }( ${ srgbAtlas }, ${ sampler( srgbAtlas ) }, ${ textureInfo }, uv, packed );
-
-		}
-
-		return ${ sampleAtlasFunc }( ${ atlas }, ${ sampler( atlas ) }, ${ textureInfo }, uv, packed );
 
 	}
 `;

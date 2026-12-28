@@ -190,9 +190,16 @@ export interface SampleCounts {
 export interface AtlasTexture {
 
 	readonly texture: Texture;
-	readonly srgbTexture: Texture;
 	readonly width: number;
 	readonly height: number;
+	readonly pageCount: number;
+
+}
+
+export interface MaterialAtlas {
+
+	readonly linearAtlas: AtlasTexture;
+	readonly srgbAtlas: AtlasTexture;
 	readonly pageCount: number;
 
 }
@@ -253,7 +260,7 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	readonly lowResTarget: Texture;
 	readonly lowResMode: boolean;
 	readonly compiling: boolean;
-	readonly textureAtlas: AtlasTexture;
+	readonly textureAtlas: MaterialAtlas;
 
 	getSampleCountsAsync(): Promise<SampleCounts>;
 	setMultipleImportanceSampling( value: boolean ): void;

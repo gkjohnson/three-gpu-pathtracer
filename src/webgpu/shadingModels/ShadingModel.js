@@ -3,7 +3,7 @@ import { RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFil
 import { storage } from 'three/tsl';
 import { wgslTagFn, proxyFn, contextProxy } from 'three-mesh-bvh/webgpu';
 import { NodeProxyObject } from '../nodes/NodeProxyObject.js';
-import { AtlasTexture } from '../AtlasTexture.js';
+import { MaterialAtlas } from '../MaterialAtlas.js';
 import { rand2, RNG_INDEX_SCATTER_DIRECTION } from '../nodes/random.wgsl.js';
 import { diffuseDirectionFunc } from '../nodes/sampling.wgsl.js';
 import { hitRecordStruct, scatterRecordStruct, materialMediumStruct, SCATTER_DIFFUSE } from '../nodes/structs.wgsl.js';
@@ -76,7 +76,7 @@ export class ShadingModel {
 			isMatte: null,
 			getReflectance: null,
 		}, proxyFn );
-		this.textureAtlas = new AtlasTexture();
+		this.textureAtlas = new MaterialAtlas();
 		this.features = new MaterialFeatures();
 		this.materials = [];
 		this.materialsMap = new Map();
@@ -392,12 +392,14 @@ export class ShadingModel {
 	 */
 	addTexture( texture ) {
 
-		const { textures, texturesMap } = this;
+		const { textures, texturesMap, textureAtlas } = this;
 		const key = getTextureKey( texture );
 
 		if ( ! texturesMap.has( key ) ) {
 
-			texturesMap.set( key, textures.length );
+			// the index is among the textures in the same atlas
+			const atlas = textureAtlas.getAtlas( texture );
+			texturesMap.set( key, textures.filter( t => textureAtlas.getAtlas( t ) === atlas ).length );
 			textures.push( texture );
 
 		}

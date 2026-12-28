@@ -24,7 +24,7 @@ import { TRANSMISSIVE_BACKGROUND_OVERLAY, RANDOM_SOBOL } from './constants.js';
 import { FILTER_GLOSSY_DISABLED } from './nodes/material.wgsl.js';
 import { createOutputTarget } from './compute/targets.js';
 /** @import { Camera, Scene, Texture, WebGPURenderer } from 'three/webgpu' */
-/** @import { AtlasTexture } from './AtlasTexture.js' */
+/** @import { MaterialAtlas } from './MaterialAtlas.js' */
 /** @import { OIDNDenoiser } from './denoise/OIDNDenoiser.js' */
 /** @import { FSRUpscaler } from './upscale/FSRUpscaler.js' */
 /** @import { ShadingModel } from './shadingModels/ShadingModel.js' */
@@ -794,8 +794,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	}
 
 	/**
-	 * The atlas every scene texture is packed into for the kernels to sample.
-	 * @type {AtlasTexture}
+	 * The atlases every scene texture is packed into for the kernels to sample, one for sRGB textures and one for the rest.
+	 * @type {MaterialAtlas}
 	 * @readonly
 	 */
 	get textureAtlas() {
@@ -2310,12 +2310,12 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
-		// the sRGB pages come after the others
-		const { texture, srgbTexture, renderTarget } = this.textureAtlas;
-		const isSRGB = layer >= renderTarget.depth;
+		// the sRGB atlas's pages come after the linear one's
+		const { linearAtlas, srgbAtlas } = this.textureAtlas;
+		const isSRGB = layer >= linearAtlas.pageCount;
 		const quad = this._atlasDebugQuad;
-		quad.material.texture = isSRGB ? srgbTexture : texture;
-		quad.material.layer = isSRGB ? layer - renderTarget.depth : layer;
+		quad.material.texture = isSRGB ? srgbAtlas.texture : linearAtlas.texture;
+		quad.material.layer = isSRGB ? layer - linearAtlas.pageCount : layer;
 		renderer.setRenderTarget( null );
 		quad.render( renderer );
 
