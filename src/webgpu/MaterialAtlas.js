@@ -13,6 +13,7 @@ export class MaterialAtlas {
 
 	constructor() {
 
+		// TODO: share one sampler between the atlases once three.js no longer binds one for every texture
 		const linearAtlas = new AtlasTexture( {}, 'Linear' );
 		const srgbAtlas = new AtlasTexture( { colorSpace: SRGBColorSpace }, 'Srgb' );
 		this.linearAtlas = linearAtlas;
