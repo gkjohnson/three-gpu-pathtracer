@@ -1,6 +1,5 @@
 import {
 	MeshBasicMaterial,
-	MeshBasicNodeMaterial,
 	RenderTarget,
 	NoToneMapping,
 	QuadMesh,
@@ -8,13 +7,11 @@ import {
 	Color,
 	Matrix3,
 	DataTexture,
-	Texture,
 	RGBAIntegerFormat,
 	UnsignedIntType,
 	SRGBColorSpace,
-	NoColorSpace,
 } from 'three/webgpu';
-import { texture, vec4, sRGBTransferOETF } from 'three/tsl';
+import { texture } from 'three/tsl';
 import { sampleTexelFunc, getTextureSizeFunc } from './nodes/utils.wgsl.js';
 import { getTextureHash } from '../core/utils/sceneUpdateUtils.js';
 
@@ -197,7 +194,7 @@ export class AtlasTexture {
 
 	get pageCount() {
 
-		return this.renderTarget.depth;
+		return this.renderTarget.depth + this.srgbRenderTarget.depth;
 
 	}
 
@@ -207,36 +204,46 @@ export class AtlasTexture {
 
 	}
 
+	get srgbTexture() {
+
+		return this.srgbRenderTarget.texture;
+
+	}
+
 	// "name" keeps the function names unique per atlas
 	constructor( options = {}, name = '' ) {
 
 		// RenderTarget already defaults to RGBA8, linear filtering, clamp wrapping
 		// and no mipmaps, so we only specify the array-target-specific options here.
-		this.renderTarget = new RenderTarget( 1, 1, {
+		const targetOptions = {
 			depthBuffer: false,
 			depth: 1,
 			...options,
-		} );
+		};
+		this.renderTarget = new RenderTarget( 1, 1, targetOptions );
 		this.texture.isArrayTexture = true;
+
+		// sRGB textures have their own pages so the hardware decodes them before filtering
+		this.srgbRenderTarget = new RenderTarget( 1, 1, { ...targetOptions, colorSpace: SRGBColorSpace } );
+		this.srgbTexture.isArrayTexture = true;
 
 		// one texel of packed info per texture
 		this.textureInfo = new DataTexture( new Uint32Array( 4 ), 1, 1, RGBAIntegerFormat, UnsignedIntType );
 
 		// the functions reading the atlas
 		this.textureInfoNode = texture( this.textureInfo );
-		this.sampleTexel = sampleTexelFunc( this.textureInfoNode, texture( this.texture ), `sample${ name }Texel` );
+		this.sampleTexel = sampleTexelFunc(
+			this.textureInfoNode,
+			texture( this.texture ),
+			texture( this.srgbTexture ),
+			`sample${ name }Texel`,
+		);
 		this.getTextureSize = getTextureSizeFunc( this.textureInfoNode, `get${ name }TextureSize` );
 
 		this.hashes = [];
 		this.placements = [];
 		this.quadMesh = new QuadMesh( new MeshBasicMaterial() );
 		this.quadMesh.material.blending = NoBlending;
-
-		// draws sRGB render target textures, which their format decodes, encoded back to sRGB
-		this.srgbMap = texture( new Texture() );
-		this.srgbQuadMesh = new QuadMesh( new MeshBasicNodeMaterial() );
-		this.srgbQuadMesh.material.blending = NoBlending;
-		this.srgbQuadMesh.material.colorNode = vec4( sRGBTransferOETF( this.srgbMap.rgb ), this.srgbMap.a );
 
 	}
 
@@ -257,24 +264,13 @@ export class AtlasTexture {
 
 		}
 
-		// calculate the maximum dimension of the atlas, up to what the device allows
-		let maxDim = textures.reduce( ( v, t ) => Math.max( v, t.width, t.height ), 1 );
-		maxDim = Math.min( renderer.backend.device.limits.maxTextureDimension2D, maxDim );
-
-		const width = maxDim;
-		const height = maxDim;
-
 		// full repack of every texture
-		const { renderTarget } = this;
-		const { placements, pageCount } = this._packTextures( textures, width, height );
-
-		// RenderTarget.setSize resets isArrayTexture to "image.depth > 1" so
-		// we reset it here.
-		renderTarget.setSize( width, height, pageCount );
-		this.texture.isArrayTexture = true;
-
-		this._renderTextures( renderer, textures, placements );
-		this.placements = placements;
+		const placements = new Map();
+		const linearTextures = textures.filter( t => t.colorSpace !== SRGBColorSpace );
+		const srgbTextures = textures.filter( t => t.colorSpace === SRGBColorSpace );
+		this._updatePages( renderer, this.renderTarget, linearTextures, placements );
+		this._updatePages( renderer, this.srgbRenderTarget, srgbTextures, placements );
+		this.placements = textures.map( t => placements.get( t ) );
 
 		// rebuild hashes and the texture -> index lookup
 		const hashes = new Array( textures.length );
@@ -288,6 +284,25 @@ export class AtlasTexture {
 		this.hashes = hashes;
 
 		this._buildCallerTextureInfo( order );
+
+	}
+
+	// Packs and draws textures into a render target's pages, adding each one's rect to "placements"
+	_updatePages( renderer, renderTarget, textures, placements ) {
+
+		// calculate the maximum dimension of the atlas, up to what the device allows
+		let maxDim = textures.reduce( ( v, t ) => Math.max( v, t.width, t.height ), 1 );
+		maxDim = Math.min( renderer.backend.device.limits.maxTextureDimension2D, maxDim );
+
+		const packed = this._packTextures( textures, maxDim, maxDim );
+
+		// RenderTarget.setSize resets isArrayTexture to "image.depth > 1" so
+		// we reset it here.
+		renderTarget.setSize( maxDim, maxDim, packed.pageCount );
+		renderTarget.texture.isArrayTexture = true;
+
+		this._renderTextures( renderer, renderTarget, textures, packed.placements );
+		textures.forEach( ( t, i ) => placements.set( t, packed.placements[ i ] ) );
 
 	}
 
@@ -309,9 +324,9 @@ export class AtlasTexture {
 	dispose() {
 
 		this.renderTarget.dispose();
+		this.srgbRenderTarget.dispose();
 		this.textureInfo.dispose();
 		this.quadMesh.material.dispose();
-		this.srgbQuadMesh.material.dispose();
 
 	}
 
@@ -428,9 +443,10 @@ export class AtlasTexture {
 
 	}
 
-	_renderTextures( renderer, textures, placements ) {
+	_renderTextures( renderer, renderTarget, textures, placements ) {
 
-		const { quadMesh, srgbQuadMesh, srgbMap, renderTarget, width, height } = this;
+		const { quadMesh } = this;
+		const { width, height } = renderTarget;
 
 		// Save previous renderer state
 		const prevRenderTarget = renderer.getRenderTarget();
@@ -476,17 +492,8 @@ export class AtlasTexture {
 				texture.matrixAutoUpdate = false;
 				texture.channel = 0;
 
-				if ( texture.colorSpace === SRGBColorSpace ) {
-
-					srgbMap.value = texture;
-					srgbQuadMesh.render( renderer );
-
-				} else {
-
-					quadMesh.material.map = texture;
-					quadMesh.render( renderer );
-
-				}
+				quadMesh.material.map = texture;
+				quadMesh.render( renderer );
 
 				texture.matrixAutoUpdate = prevAutoUpdate;
 				texture.matrix.copy( _prevMatrix );
@@ -499,11 +506,6 @@ export class AtlasTexture {
 				clone.matrixAutoUpdate = false;
 				clone.matrix.identity();
 				clone.channel = 0;
-				if ( clone.colorSpace === SRGBColorSpace ) {
-
-					clone.colorSpace = NoColorSpace;
-
-				}
 
 				quadMesh.material.map = clone;
 				quadMesh.render( renderer );
@@ -518,7 +520,6 @@ export class AtlasTexture {
 		renderTarget.viewport.set( 0, 0, width, height );
 		renderTarget.scissor.set( 0, 0, width, height );
 		quadMesh.material.map = null;
-		srgbMap.value = null;
 		renderer.setClearColor( _prevClearColor, prevClearAlpha );
 		renderer.setScissorTest( prevScissorTest );
 		renderer.autoClear = prevAutoClear;

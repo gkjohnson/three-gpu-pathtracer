@@ -190,6 +190,7 @@ export interface SampleCounts {
 export interface AtlasTexture {
 
 	readonly texture: Texture;
+	readonly srgbTexture: Texture;
 	readonly width: number;
 	readonly height: number;
 	readonly pageCount: number;

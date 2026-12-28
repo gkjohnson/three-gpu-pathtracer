@@ -2310,9 +2310,12 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
+		// the sRGB pages come after the others
+		const { texture, srgbTexture, renderTarget } = this.textureAtlas;
+		const isSRGB = layer >= renderTarget.depth;
 		const quad = this._atlasDebugQuad;
-		quad.material.texture = this.textureAtlas.texture;
-		quad.material.layer = layer;
+		quad.material.texture = isSRGB ? srgbTexture : texture;
+		quad.material.layer = isSRGB ? layer - renderTarget.depth : layer;
 		renderer.setRenderTarget( null );
 		quad.render( renderer );
 
