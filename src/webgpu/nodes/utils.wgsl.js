@@ -362,13 +362,12 @@ export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => w
 
 		} else {
 
-			// Clamped and mirrored textures repeat their edge texel in the outer half texel
+			// at least half a texel inside the tile, hardware filtering only reads the tile's own texels
 			let position = wrappedUv * size;
-			let inside = clamp( position, vec2f( 0.5 ), size - vec2f( 0.5 ) );
-			let crossesEdge = ( position != inside ) & ( vec2i( wrapS, wrapT ) == vec2i( 0 ) );
-			if ( ! any( crossesEdge ) ) {
+			let isInside = all( position >= vec2f( 0.5 ) ) && all( position <= size - vec2f( 0.5 ) );
+			if ( isInside ) {
 
-				let atlasUv = ( offset + inside ) / vec2f( textureDimensions( ${ atlas } ) );
+				let atlasUv = ( offset + position ) / vec2f( textureDimensions( ${ atlas } ) );
 				return textureSampleLevel( ${ atlas }, ${ sampler( atlas ) }, atlasUv, page, 0.0 );
 
 			}
