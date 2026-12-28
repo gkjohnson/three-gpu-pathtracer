@@ -364,7 +364,7 @@ export const sampleTexelFunc = ( textureInfo, atlas, name = 'sampleTexel' ) => w
 
 			// at least half a texel inside the tile, hardware filtering only reads the tile's own texels
 			let position = wrappedUv * size;
-			let isInside = all( position >= vec2f( 0.5 ) ) && all( position <= size - vec2f( 0.5 ) );
+			let isInside = all( position == clamp( position, vec2f( 0.5 ), size - vec2f( 0.5 ) ) );
 			if ( isInside ) {
 
 				let atlasUv = ( offset + position ) / vec2f( textureDimensions( ${ atlas } ) );

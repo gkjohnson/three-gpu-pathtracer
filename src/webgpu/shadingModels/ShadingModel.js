@@ -397,9 +397,10 @@ export class ShadingModel {
 
 		if ( ! texturesMap.has( key ) ) {
 
-			// the index is among the textures in the same atlas
+			// the texture's number in its atlas, like "sRGB texture 1"
 			const atlas = textureAtlas.getAtlas( texture );
-			texturesMap.set( key, textures.filter( t => textureAtlas.getAtlas( t ) === atlas ).length );
+			const atlasTextures = textures.filter( t => textureAtlas.getAtlas( t ) === atlas );
+			texturesMap.set( key, atlasTextures.length );
 			textures.push( texture );
 
 		}
