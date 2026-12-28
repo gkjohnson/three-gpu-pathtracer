@@ -35,7 +35,7 @@ const params = {
 	renderScale: 0.5,
 	maxSamples: 6,
 	denoise: true,
-	denoiser: 'OIDN 2',
+	denoiser: 'OIDN 3',
 	upscale: true,
 	sharpness: 1,
 };

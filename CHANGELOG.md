@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: "maxDiffuseBounces", "maxGlossyBounces" and "maxTransmissiveBounces", limiting each kind of bounce within "maxBounces", as in Cycles.
 - WebGPUPathTracer: Thin walled scattering, like leaves or paper, following "KHR_materials_scatter", with `MeshPhysicalMaterial.scatterStrengthMap` and `multiscatterColorMap`.
 - WebGPUPathTracer: Support for `MeshPhysicalMaterial.retroreflectivity`, with a `retroreflectivityMap`, following "KHR_materials_retroreflection".
+- OIDNDenoiser: Support for OIDN 3's spatial model, which takes about 40% less time and also denoises the alpha of transparent backgrounds. Pass its weights as "auxWeightsUrl" with "oidn-webgpu" 0.8.0-alpha.1.
 
 ### Changed
 - WebGPUPathTracer: Requires three.js r188. Frame times are measured with three's GPUTimer, so the renderer no longer needs `trackTimestamp`.

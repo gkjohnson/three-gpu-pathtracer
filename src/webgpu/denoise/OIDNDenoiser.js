@@ -137,7 +137,7 @@ export class OIDNDenoiser extends EventDispatcher {
 		this._unets = { aux: null, color: null };
 
 		this._resultPipeline = null;
-		this._fadeBuffer = null;
+		this._paramsBuffer = null;
 		this._rawTexture = null;
 
 		// the albedo and normal unpacked from the path tracer's auxiliary target for a pass
@@ -145,10 +145,9 @@ export class OIDNDenoiser extends EventDispatcher {
 		this._albedoTarget = createAuxImageTarget( 'Denoiser Albedo' );
 		this._normalTarget = createAuxImageTarget( 'Denoiser Normal' );
 
-		// the signed normals and the output buffer OIDN 3 needs
+		// the signed normals OIDN 3 takes
 		this._signNormalsKernel = new SignNormalsKernel().setWorkgroupSize( 8, 8, 1 );
 		this._signedNormalTarget = createAuxImageTarget( 'Denoiser Signed Normal' );
-		this._outputBuffer = null;
 
 	}
 
@@ -177,7 +176,7 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		}
 
-		// TODO: denoise the alpha for transparent backgrounds. oidn-webgpu's "denoiseAlpha" runs as a
+		// TODO: denoise the alpha with OIDN 2, as OIDN 3 does. oidn-webgpu's "denoiseAlpha" runs as a
 		// second pass, but its "_updatePasses" doesn't rebuild its shaders when the option changes
 		let albedo = null;
 		let normal = null;
@@ -243,16 +242,7 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		}
 
-		// three only holds a WebGPU texture for a three texture once it has been initialized
-		const { renderer } = this;
-		const backend = renderer.backend;
-		renderer.initTexture( color );
-
-		const { width, height } = color;
-		const inputs = {
-			color: { data: backend.get( color ).texture, width, height },
-		};
-
+		const inputs = { color: this._getInput( color ) };
 		const isSpatial = unet.getRuntimeInfo().modelFamily === SPATIAL_MODEL_FAMILY;
 
 		// the guided model needs both buffers, and the color only model must not be given them
@@ -264,10 +254,8 @@ export class OIDNDenoiser extends EventDispatcher {
 
 			}
 
-			renderer.initTexture( albedo );
-			renderer.initTexture( normal );
-			inputs.albedo = { data: backend.get( albedo ).texture, width, height };
-			inputs.normal = { data: backend.get( normal ).texture, width, height };
+			inputs.albedo = this._getInput( albedo );
+			inputs.normal = this._getInput( normal );
 
 		}
 
@@ -281,9 +269,6 @@ export class OIDNDenoiser extends EventDispatcher {
 
 			const { output } = await unet.denoise( inputs, {
 				signal,
-
-				// OIDN 3 writes half floats unless it's given a buffer, and OIDN 2 doesn't take one
-				output: isSpatial ? this._getOutput( width, height ) : undefined,
 
 				// pace the parts to display frames so the path tracer keeps rendering between them
 				scheduling: 'animation-frame',
@@ -369,10 +354,8 @@ export class OIDNDenoiser extends EventDispatcher {
 		this.reset();
 		this._unpackAuxKernel.dispose();
 		this._signNormalsKernel.dispose();
-		this._outputBuffer?.destroy();
-		this._outputBuffer = null;
-		this._fadeBuffer?.destroy();
-		this._fadeBuffer = null;
+		this._paramsBuffer?.destroy();
+		this._paramsBuffer = null;
 		this._resultPipeline = null;
 
 		// the networks hold the weights on the GPU, and a load may still be in flight
@@ -382,6 +365,21 @@ export class OIDNDenoiser extends EventDispatcher {
 			this._unets[ key ] = null;
 
 		}
+
+	}
+
+	// describes a three.js texture for oidn-webgpu
+	_getInput( texture ) {
+
+		// three only holds a WebGPU texture for a three texture once it has been initialized
+		const { renderer } = this;
+		renderer.initTexture( texture );
+
+		// without a format OIDN 3 takes the texture as floats, which need twice the memory
+		const { width, height } = texture;
+		const data = renderer.backend.get( texture ).texture;
+		const format = data.format.endsWith( '16float' ) ? 'float16' : 'float32';
+		return { data, width, height, format };
 
 	}
 
@@ -422,21 +420,6 @@ export class OIDNDenoiser extends EventDispatcher {
 		this._albedoTarget.dispose();
 		this._normalTarget.dispose();
 		this._signedNormalTarget.dispose();
-
-	}
-
-	// returns a float32 image for OIDN 3 to write to, reusing its buffer while the size stays the same
-	_getOutput( width, height ) {
-
-		const size = width * height * 4 * Float32Array.BYTES_PER_ELEMENT;
-		if ( this._outputBuffer?.size !== size ) {
-
-			this._outputBuffer?.destroy();
-			this._outputBuffer = this.renderer.backend.device.createBuffer( { size, usage: GPUBufferUsage.STORAGE } );
-
-		}
-
-		return { data: this._outputBuffer, width, height, channels: 4, format: 'float32' };
 
 	}
 
@@ -496,10 +479,29 @@ export class OIDNDenoiser extends EventDispatcher {
 
 			const module = device.createShaderModule( {
 				code: /* wgsl */`
-					@group( 0 ) @binding( 0 ) var<storage, read> src : array<vec4f>;
+					struct Params {
+						fade : f32,
+						halfFloats : u32,
+					};
+
+					@group( 0 ) @binding( 0 ) var<storage, read> src : array<u32>;
 					@group( 0 ) @binding( 1 ) var dst : texture_storage_2d<rgba16float, write>;
 					@group( 0 ) @binding( 2 ) var color : texture_2d<f32>;
-					@group( 0 ) @binding( 3 ) var<uniform> fade : f32;
+					@group( 0 ) @binding( 3 ) var<uniform> params : Params;
+
+					fn readPixel( index : u32 ) -> vec4f {
+
+						if ( params.halfFloats == 1u ) {
+
+							let i = index * 2u;
+							return vec4f( unpack2x16float( src[ i ] ), unpack2x16float( src[ i + 1u ] ) );
+
+						}
+
+						let i = index * 4u;
+						return bitcast<vec4f>( vec4u( src[ i ], src[ i + 1u ], src[ i + 2u ], src[ i + 3u ] ) );
+
+					}
 
 					@compute @workgroup_size( 8, 8 )
 					fn main( @builtin( global_invocation_id ) gid : vec3u ) {
@@ -512,8 +514,8 @@ export class OIDNDenoiser extends EventDispatcher {
 						}
 
 						let raw = textureLoad( color, gid.xy, 0 );
-						let denoised = src[ gid.y * dims.x + gid.x ];
-						textureStore( dst, gid.xy, mix( raw, denoised, fade ) );
+						let denoised = readPixel( gid.y * dims.x + gid.x );
+						textureStore( dst, gid.xy, mix( raw, denoised, params.fade ) );
 
 					}
 				`,
@@ -524,8 +526,8 @@ export class OIDNDenoiser extends EventDispatcher {
 				compute: { module, entryPoint: 'main' },
 			} );
 
-			this._fadeBuffer = device.createBuffer( {
-				size: 4,
+			this._paramsBuffer = device.createBuffer( {
+				size: 8,
 				usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
 			} );
 
@@ -548,7 +550,9 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		}
 
-		device.queue.writeBuffer( this._fadeBuffer, 0, new Float32Array( [ fade ] ) );
+		// OIDN 3 writes the color's half floats, and OIDN 2 floats
+		device.queue.writeBuffer( this._paramsBuffer, 0, new Float32Array( [ fade ] ) );
+		device.queue.writeBuffer( this._paramsBuffer, 4, new Uint32Array( [ output.format === 'float16' ? 1 : 0 ] ) );
 
 		const bindGroup = device.createBindGroup( {
 			layout: this._resultPipeline.getBindGroupLayout( 0 ),
@@ -556,7 +560,7 @@ export class OIDNDenoiser extends EventDispatcher {
 				{ binding: 0, resource: { buffer: output.data } },
 				{ binding: 1, resource: this._rawTexture.createView() },
 				{ binding: 2, resource: color.data.createView() },
-				{ binding: 3, resource: { buffer: this._fadeBuffer } },
+				{ binding: 3, resource: { buffer: this._paramsBuffer } },
 			],
 		} );
 
