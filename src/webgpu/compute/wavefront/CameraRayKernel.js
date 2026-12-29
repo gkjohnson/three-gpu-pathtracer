@@ -15,7 +15,6 @@ import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sa
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
 import { startCameraPathFn } from '../../nodes/camera.wgsl.js';
-import { cameraSurfaceStruct } from '../../nodes/structs.wgsl.js';
 import { ifFeature, ifCameraSurface, ifMedium } from '../../nodes/features.js';
 
 // queue entries a free slot tries before waiting for the next round
@@ -48,6 +47,7 @@ export class CameraRayKernel extends ComputeKernel {
 
 		const maxSamples = contextProxy( 'maxSamples' );
 		const cameraInVolume = contextProxy( 'cameraInVolume' );
+		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
 
 		const fn = wgslTagFn/* wgsl */`
 
@@ -75,7 +75,7 @@ export class CameraRayKernel extends ComputeKernel {
 				var indexUV = vec2u( 0u );
 				var samples = 0u;
 				var ray: ${ rayStruct };
-				var cameraSurface: ${ cameraSurfaceStruct };
+				var cameraSurface: ${ surfaceRecordStruct };
 				var hasPixel = false;
 				if ( firstPass != 0u ) {
 

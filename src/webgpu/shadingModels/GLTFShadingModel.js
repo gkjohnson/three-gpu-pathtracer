@@ -15,7 +15,6 @@ import { getLobeWeightsFunc, diffuseDirectionFunc } from '../nodes/sampling.wgsl
 import { ggxDirectionFunc, ggxReflectionAdjustedPDFFunc, ggxRefractionAdjustedPDFFunc } from '../nodes/ggx.wgsl.js';
 import {
 	bxdfContextStruct,
-	cameraSurfaceStruct,
 	hitRecordStruct,
 	scatterRecordStruct,
 	materialMediumStruct,
@@ -159,22 +158,21 @@ export class GLTFShadingModel extends ShadingModel {
 		const surfaceRecordStruct = structs.surfaceRecord;
 		fns.initSurfaceRecord = wgslTagFn/* wgsl */`
 
-			fn initSurfaceRecord( surface: ${ cameraSurfaceStruct } ) -> ${ surfaceRecordStruct } {
+			fn initSurfaceRecord( normal: vec3f, faceNormal: vec3f ) -> ${ surfaceRecordStruct } {
 
 				var surf: ${ surfaceRecordStruct };
 				surf.frontFace = true;
-				surf.faceNormal = surface.faceNormal;
-				surf.normal = surface.normal;
-				surf.normalBasis = ${ getBasisFromNormalFunc }( surface.normal );
+				surf.faceNormal = faceNormal;
+				surf.normal = normal;
+				surf.normalBasis = ${ getBasisFromNormalFunc }( normal );
 				surf.normalInvBasis = transpose( surf.normalBasis );
 
-				surf.color = surface.color;
+				surf.color = vec3f( 1.0 );
 				surf.opacity = 1.0;
-				surf.roughness = surface.roughness;
-				surf.metalness = surface.metalness;
+				surf.roughness = 1.0;
 				surf.specularColor = vec3f( 1.0 );
 
-				// only metal reflects. Set "ior", "eta", "f0" and "specularIntensity" together to add other reflections
+				// no reflections. Set "ior", "eta", "f0" and "specularIntensity" together to add them
 				surf.ior = 1.0;
 				surf.eta = 1.0;
 

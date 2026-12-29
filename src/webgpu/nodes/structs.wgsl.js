@@ -244,22 +244,6 @@ export const lightCacheRecordStruct = new StructTypeNode( {
 
 }, 'LightCacheRecord' );
 
-// The surface a camera starts a path on, in world space
-// TODO: baking with a surface's own material would need the triangle here, for MaterialKernel to read the material from
-export const cameraSurfaceStruct = new StructTypeNode( {
-	position: 'vec3f',
-	normal: 'vec3f',
-	faceNormal: 'vec3f',
-
-	// the direction from the surface to where it's seen from
-	view: 'vec3f',
-
-	// the material
-	color: 'vec3f',
-	roughness: 'f32',
-	metalness: 'f32',
-}, 'CameraSurface' );
-
 export const surfaceRecordStruct = new StructTypeNode( {
 	// surface type
 	volumeParticle: 'bool',

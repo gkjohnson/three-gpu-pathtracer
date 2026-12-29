@@ -17,7 +17,7 @@ import {
 } from '../../nodes/medium.wgsl.js';
 import { sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../../nodes/sampling.wgsl.js';
 import { dispersionColorWeightFunc } from '../../nodes/material.wgsl.js';
-import { cameraSurfaceStruct, materialMediumStruct, scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
+import { materialMediumStruct, scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
 import { countBounceFn } from '../../nodes/bounceCounts.wgsl.js';
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
@@ -46,7 +46,6 @@ export class MaterialKernel extends ComputeKernel {
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
 		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
-		const initSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.initSurfaceRecord' );
 		const getCameraSurfaceFn = contextProxyFn( 'camera.getCameraSurface' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
@@ -221,11 +220,10 @@ export class MaterialKernel extends ComputeKernel {
 						${ ifCameraSurface/* wgsl */`
 							if ( input.bounce == 0u ) {
 
-								// read the surface again, since the path only keeps its position and normal
-								var cameraSurface: ${ cameraSurfaceStruct };
-								${ getCameraSurfaceFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &cameraSurface );
+								// get the surface again, since the path doesn't store it
+								var cameraRay: ${ rayStruct };
+								${ getCameraSurfaceFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &cameraRay, &surface );
 								hitPoint = input.origin;
-								surface = ${ initSurfaceRecordFn }( cameraSurface );
 
 							} else
 						` } {

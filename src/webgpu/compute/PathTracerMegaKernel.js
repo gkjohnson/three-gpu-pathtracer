@@ -13,7 +13,7 @@ import {
 import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
 import {
-	lightRecordStruct, hitRecordStruct, materialMediumStruct, scatterRecordStruct, lightCacheRecordStruct, cameraSurfaceStruct,
+	lightRecordStruct, hitRecordStruct, materialMediumStruct, scatterRecordStruct, lightCacheRecordStruct,
 	SCATTER_TRANSMISSION, MAX_CACHE_SURFACES, MIN_CACHE_WEIGHT,
 } from '../nodes/structs.wgsl.js';
 import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
@@ -57,7 +57,6 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
 		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
-		const initSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.initSurfaceRecord' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
 		const getMaterialMediumFn = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
@@ -184,7 +183,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 				// scene ray
 				var ray: ${ rayStruct };
-				var cameraSurface: ${ cameraSurfaceStruct };
+				var cameraSurface: ${ surfaceRecordStruct };
 				if ( ! ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &cameraSurface ) ) {
 
 					// a declined pixel never takes a sample, so with a cap it counts as finished
@@ -520,7 +519,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 								hitPoint = ray.origin;
 								hit.normal = cameraSurface.faceNormal;
-								surface = ${ initSurfaceRecordFn }( cameraSurface );
+								surface = cameraSurface;
 
 							} else
 						` } {

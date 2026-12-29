@@ -6,7 +6,7 @@ import { NodeProxyObject } from '../nodes/NodeProxyObject.js';
 import { ColorSpaceAtlasTexture } from '../ColorSpaceAtlasTexture.js';
 import { rand2, RNG_INDEX_SCATTER_DIRECTION } from '../nodes/random.wgsl.js';
 import { diffuseDirectionFunc } from '../nodes/sampling.wgsl.js';
-import { cameraSurfaceStruct, hitRecordStruct, scatterRecordStruct, materialMediumStruct, SCATTER_DIFFUSE } from '../nodes/structs.wgsl.js';
+import { hitRecordStruct, scatterRecordStruct, materialMediumStruct, SCATTER_DIFFUSE } from '../nodes/structs.wgsl.js';
 import { getBasisFromNormalFunc } from '../nodes/utils.wgsl.js';
 import { getTextureKey } from '../../core/utils/sceneUpdateUtils.js';
 import { MaterialFeatures } from '../../uniforms/MaterialsTexture.js';
@@ -34,6 +34,7 @@ const materialStruct = new StructTypeNode( {
 
 // the fields the kernels read
 const surfaceRecordStruct = new StructTypeNode( {
+	faceNormal: 'vec3f',
 	normal: 'vec3f',
 	color: 'vec3f',
 	emission: 'vec3f',
@@ -48,7 +49,8 @@ const surfaceRecordStruct = new StructTypeNode( {
  * struct only needs the fields its functions read.
  *
  * A custom surface record struct must be named "SurfaceRecord" and keep the fields the kernels read: "normal",
- * "color", "emission" and "opacity", along with any its functions read.
+ * "color", "emission" and "opacity", along with any its functions read. Cameras that give the first surface also need
+ * "faceNormal".
  *
  * The kernels read the "structs", "storage" and "fns" members through the node context as "shadingModel".
  * @private
@@ -121,8 +123,8 @@ export class ShadingModel {
 	 * - "fns.getSurfaceRecord": ( materialIndex, objectColor, vertexData, hit, view, blurRoughness ) -> SurfaceRecord,
 	 *   reading the surface from the material at a HitRecord, tinted by the object's instance color. Reading only the
 	 *   fields used from "storage.materials" is faster than copying the whole material struct.
-	 * - "fns.initSurfaceRecord": ( surface ) -> SurfaceRecord, the first surface of a path from the CameraSurface a camera
-	 *   gives.
+	 * - "fns.initSurfaceRecord": ( normal, faceNormal ) -> SurfaceRecord, a white, matte, opaque surface for a camera
+	 *   that gives the first surface to fill in.
 	 * - "fns.bsdfSample": ( hit, surface, worldView ) -> ScatterRecord, sampling the next direction, with its
 	 *   "scatterType" set to SCATTER_DIFFUSE, SCATTER_GLOSSY or SCATTER_TRANSMISSION for the bounce limits.
 	 * - "fns.bsdfEvalPdf": ( hit, surface, worldView, worldLight ) -> ScatterRecord, the bsdf value and sampling
@@ -177,11 +179,12 @@ export class ShadingModel {
 
 		fns.initSurfaceRecord = wgslTagFn/* wgsl */`
 
-			fn initSurfaceRecord( surface: ${ cameraSurfaceStruct } ) -> ${ structs.surfaceRecord } {
+			fn initSurfaceRecord( normal: vec3f, faceNormal: vec3f ) -> ${ structs.surfaceRecord } {
 
 				var surf: ${ structs.surfaceRecord };
-				surf.normal = surface.normal;
-				surf.color = surface.color;
+				surf.faceNormal = faceNormal;
+				surf.normal = normal;
+				surf.color = vec3f( 1.0 );
 				surf.opacity = 1.0;
 				return surf;
 
