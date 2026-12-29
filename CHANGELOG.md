@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - WebGPUPathTracer: The wavefront's paths only hold the data the scene's materials need, which uses less memory and renders faster.
 - WebGPUPathTracer: Textures are filtered with hardware samplers where possible, which renders slightly faster.
 - WebGPUPathTracer: Simpler Sobol sampling code, which compiles faster.
+- WebGPUPathTracer: The wavefront keeps its path buffers when the frame budget shrinks, unless it uses less than a quarter of them, rather than replacing them at every change.
 
 ### Fixed
 - WebGPUPathTracer: Scenes with a FogVolumeNodeMaterial crashing.
