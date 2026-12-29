@@ -1,8 +1,11 @@
-import { StorageBufferAttribute } from 'three/webgpu';
+import { StorageBufferAttribute, Vector2 } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { uniform, storage, storageStruct, globalId } from 'three/tsl';
 import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
-import { rngInit, rand1, rand2, RNG_INDEX_ALPHA_TEST, RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_MEDIUM_DIRECTION, RNG_INDEX_MEDIUM_DISTANCE } from '../../nodes/random.wgsl.js';
+import {
+	rngInit, rand1, rand2, RNG_INDEX_ALPHA_TEST, RNG_INDEX_RUSSIAN_ROULETTE, RNG_INDEX_MEDIUM_DIRECTION, RNG_INDEX_MEDIUM_DISTANCE,
+	RNG_INDEX_RAY_JITTER,
+} from '../../nodes/random.wgsl.js';
 import {
 	rayDataStruct, traceQueuedRayStruct, queuedShadowRayStruct, rayQueueStruct, shadowRayQueueStruct, intersectionResultStruct,
 	slotListsStruct, SLOT_LIST_COUNT, TRACED_LIST, SHADE_LIST, SORTED_LIST,
@@ -14,7 +17,7 @@ import {
 } from '../../nodes/medium.wgsl.js';
 import { sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../../nodes/sampling.wgsl.js';
 import { dispersionColorWeightFunc } from '../../nodes/material.wgsl.js';
-import { materialMediumStruct, scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
+import { hitRecordStruct, materialMediumStruct, scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
 import { countBounceFn } from '../../nodes/bounceCounts.wgsl.js';
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
@@ -29,6 +32,7 @@ export class MaterialKernel extends ComputeKernel {
 
 		const params = {
 			globalSeed: uniform( 0, 'uint' ),
+			targetDimensions: uniform( new Vector2() ),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
 			rayQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), rayQueueStruct ),
@@ -42,7 +46,7 @@ export class MaterialKernel extends ComputeKernel {
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
 		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
-		const initSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.initSurfaceRecord' );
+		const getCameraSurfaceFn = contextProxyFn( 'camera.getCameraSurface' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
 		const getMaterialMediumFn = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
@@ -119,6 +123,7 @@ export class MaterialKernel extends ComputeKernel {
 
 			fn compute(
 				globalSeed: u32,
+				targetDimensions: vec2u,
 
 				globalId: vec3u
 			) -> void {
@@ -215,11 +220,11 @@ export class MaterialKernel extends ComputeKernel {
 						${ ifCameraSurface/* wgsl */`
 							if ( input.bounce == 0u ) {
 
-								// a white surface. The color cancels the divide by PI in diffuse shading
-								// TODO: this color only suits lightmaps. The camera should set it, as the path's starting throughput
+								// get the surface again, since the path doesn't store it
+								var cameraRay: ${ rayStruct };
+								var cameraHit: ${ hitRecordStruct };
+								${ getCameraSurfaceFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &cameraRay, &cameraHit, &surface );
 								hitPoint = input.origin;
-								surface = ${ initSurfaceRecordFn }( view, hit.normal );
-								surface.color = vec3f( PI );
 
 							} else
 						` } {

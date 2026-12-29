@@ -1477,9 +1477,10 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 * `update( pathTracer )` is called when the scene, camera or size changes. Optionally
 	 * `getRayOriginBounds( box, boundsToWorld )` gives the bounds of where their rays start in camera space.
 	 *
-	 * A camera can give a `surfaceFn` instead, to start paths on a white surface rather than trace a ray to find one, as
-	 * `LightmapCamera` does. It's a WGSL `getCameraSurface( pixel: vec2u, sample: vec2f, resolution: vec2f, surface ) -> bool`
-	 * that sets the surface's world space `position`, `normal` and `faceNormal`.
+	 * A camera can give a `surfaceFn` instead, to start paths on a surface rather than trace a ray to find one, as
+	 * `LightmapCamera` does. It's a WGSL `getCameraSurface( pixel, sample, resolution, ray, hit, surface ) -> bool`. It sets the
+	 * ray to start on the surface and point at it from where it's seen, the hit's `normal` to the triangle's normal, and the
+	 * surface from the shading model's `initSurfaceRecord`.
 	 *
 	 * @param {Camera} camera
 	 */

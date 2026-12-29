@@ -13,12 +13,12 @@ import {
 	UnsignedIntType,
 	Vector3,
 } from 'three/webgpu';
-import { texture, uniform } from 'three/tsl';
+import { PI, texture, uniform } from 'three/tsl';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { contextProxy, contextProxyFn, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { LinearDataTexture } from '../LinearDataTexture.js';
 import { VertexLightBakeKernel } from '../compute/VertexLightBakeKernel.js';
-import { cameraSurfaceStruct } from '../nodes/structs.wgsl.js';
+import { hitRecordStruct } from '../nodes/structs.wgsl.js';
 import { linearTextureLoadFn, linearTextureLoadUintFn } from '../nodes/utils.wgsl.js';
 
 // how closely vertices must match to share their light, with the position relative to the size of the baked meshes
@@ -67,12 +67,21 @@ export class VertexLightBakeCamera extends Camera {
 	getCameraRayFn() {
 
 		const { _positions, _normals, _pixelVertices, _pixelCount } = this;
+		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
+		const initSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.initSurfaceRecord' );
 
 		return {
 
 			// TODO: skip samples that land in the holes of cutout materials
 			surfaceFn: wgslTagFn/* wgsl */`
-				fn getCornerSurface( pixel: vec2u, sample: vec2f, resolution: vec2f, surface: ptr<function, ${ cameraSurfaceStruct }> ) -> bool {
+				fn getCornerSurface(
+					pixel: vec2u,
+					sample: vec2f,
+					resolution: vec2f,
+					ray: ptr<function, ${ rayStruct }>,
+					hit: ptr<function, ${ hitRecordStruct }>,
+					surface: ptr<function, ${ surfaceRecordStruct }>
+				) -> bool {
 
 					let pixelIndex = pixel.y * u32( resolution.x ) + pixel.x;
 					if ( pixelIndex >= ${ _pixelCount } ) {
@@ -103,9 +112,12 @@ export class VertexLightBakeCamera extends Camera {
 
 					}
 
-					surface.position = position;
-					surface.normal = normal;
-					surface.faceNormal = faceNormal;
+					// a white surface seen from above. The color cancels the divide by PI in diffuse shading
+					ray.origin = position;
+					ray.direction = - normal;
+					hit.normal = faceNormal;
+					*surface = ${ initSurfaceRecordFn }( normal, faceNormal );
+					surface.color = vec3f( ${ PI } );
 					return true;
 
 				}

@@ -57,7 +57,6 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
 		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
-		const initSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.initSurfaceRecord' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
 		const getMaterialMediumFn = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
@@ -184,8 +183,9 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 				// scene ray
 				var ray: ${ rayStruct };
-				var faceNormal: vec3f;
-				if ( ! ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &faceNormal ) ) {
+				var cameraHit: ${ hitRecordStruct };
+				var cameraSurface: ${ surfaceRecordStruct };
+				if ( ! ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &cameraHit, &cameraSurface ) ) {
 
 					// a declined pixel never takes a sample, so with a cap it counts as finished
 					if ( ${ maxSamples } != 0u ) {
@@ -272,6 +272,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 							// the path starts on a surface
 							didHitSurface = true;
+							hitResult.normal = cameraHit.normal;
 							hitResult.side = 1.0;
 
 						} else
@@ -518,12 +519,8 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						${ ifCameraSurface/* wgsl */`
 							if ( bounce == 0u ) {
 
-								// a white surface. The color cancels the divide by PI in diffuse shading
-								// TODO: this color only suits lightmaps. The camera should set it, as the path's starting throughput
 								hitPoint = ray.origin;
-								hit.normal = faceNormal;
-								surface = ${ initSurfaceRecordFn }( view, faceNormal );
-								surface.color = vec3f( PI );
+								surface = cameraSurface;
 
 							} else
 						` } {

@@ -2,7 +2,6 @@
 import { Camera } from 'three/webgpu';
 import { expression, texture, unpackOctahedralToNormal } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
-import { cameraSurfaceStruct } from '../nodes/structs.wgsl.js';
 import { UVSurfaceTexture } from './UVSurfaceTexture.js';
 
 /**
@@ -28,21 +27,27 @@ export class UVMapCamera extends Camera {
 		const positions = texture( positionTexture ).setSampler( false );
 		const normals = texture( normalTexture ).setSampler( false );
 
-		// gets the surface at a texel, or returns false if it's empty
-		this.getTexelSurface = wgslTagFn/* wgsl */`
-			fn getTexelSurface( pixel: vec2u, sample: vec2f, resolution: vec2f, surface: ptr<function, ${ cameraSurfaceStruct }> ) -> bool {
+		// gets the world space point at a texel, or returns false if it's empty
+		this.getTexelPoint = wgslTagFn/* wgsl */`
+			fn getTexelPoint(
+				pixel: vec2u,
+				resolution: vec2f,
+				position: ptr<function, vec3f>,
+				normal: ptr<function, vec3f>,
+				faceNormal: ptr<function, vec3f>
+			) -> bool {
 
 				// the low res preview has fewer pixels than the atlas has texels, and pixel rows are flipped
 				let dims = vec2f( textureDimensions( ${ positions }, 0 ) );
 				let scaled = floor( ( vec2f( pixel ) + 0.5 ) * dims / resolution );
 				let texel = vec2i( vec2f( scaled.x, dims.y - 1.0 - scaled.y ) );
 
-				let position = textureLoad( ${ positions }, texel, 0 );
+				let encodedPosition = textureLoad( ${ positions }, texel, 0 );
 				let encodedNormals = textureLoad( ${ normals }, texel, 0 );
-				surface.position = position.xyz;
-				surface.faceNormal = ${ unpackOctahedralToNormal( expression( 'encodedNormals.xy', 'vec2' ) ) };
-				surface.normal = ${ unpackOctahedralToNormal( expression( 'encodedNormals.zw', 'vec2' ) ) };
-				return position.a > 0.0;
+				*position = encodedPosition.xyz;
+				*faceNormal = ${ unpackOctahedralToNormal( expression( 'encodedNormals.xy', 'vec2' ) ) };
+				*normal = ${ unpackOctahedralToNormal( expression( 'encodedNormals.zw', 'vec2' ) ) };
+				return encodedPosition.a > 0.0;
 
 			}
 		`;
