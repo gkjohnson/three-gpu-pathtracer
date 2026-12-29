@@ -529,13 +529,14 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 							}
 
-							// "raycastFirstHit" fills in the rest, since a closer hit may still replace this one
+							// the normal stays in local space until the traversal is done
 							result.didHit = true;
 							result.dist = triResult.dist;
+							result.normal = triResult.normal;
 							result.side = triResult.side;
 							result.barycoord = triResult.barycoord;
 							result.objectIndex = ${ currentObjectIndex };
-							result.indices.w = ti;
+							result.indices = vec4u( indices, ti );
 
 							didHit = true;
 
@@ -560,17 +561,9 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 				}
 
-				// the closest triangle's vertex indices and world space normal
+				// transform the closest hit's normal to world space
 				let toLocal = ${ storage.objects }[ result.objectIndex ].inverseMatrixWorld;
-				let indexOffset = ${ storage.objects }[ result.objectIndex ].indexOffset;
-				let attributesOffset = ${ storage.objects }[ result.objectIndex ].attributesOffset;
-				let indices = ${ fns.getTriangleIndices }( result.indices.w, indexOffset );
-				let a = ${ fns.getVertexPosition }( indices.x, attributesOffset );
-				let b = ${ fns.getVertexPosition }( indices.y, attributesOffset );
-				let c = ${ fns.getVertexPosition }( indices.z, attributesOffset );
-				let localNormal = result.side * cross( b - a, c - a );
-				result.normal = normalize( ( transpose( toLocal ) * vec4f( localNormal, 0.0 ) ).xyz );
-				result.indices = vec4u( indices, result.indices.w );
+				result.normal = normalize( ( transpose( toLocal ) * vec4f( result.normal, 0.0 ) ).xyz );
 				return true;
 
 			}
