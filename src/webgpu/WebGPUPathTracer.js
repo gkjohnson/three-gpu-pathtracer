@@ -816,7 +816,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const previous = this._pathTracer;
 
 		previous.dispose();
-		this._pathTracer = value ? new MegaKernelPathTracer( this._renderer, this._context ) : new WaveFrontPathTracer( this._renderer, this._context );
+		this._pathTracer = value ? new MegaKernelPathTracer( this.renderer, this._context ) : new WaveFrontPathTracer( this.renderer, this._context );
 		this._timingCount = 0;
 		this._pathTracer.setAccumulateAux( Boolean( this._denoiser && this._denoiser.useAuxiliaryBuffers ) );
 		this.setCamera( this.camera );
@@ -831,8 +831,14 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		super();
 
+		/**
+		 * The renderer to path trace with.
+		 * @type {WebGPURenderer}
+		 * @readonly
+		 */
+		this.renderer = renderer;
+
 		// members
-		this._renderer = renderer;
 		this._timer = new Timer();
 
 		// leaves out the time the page spends hidden
@@ -921,9 +927,10 @@ export class WebGPUPathTracer extends EventDispatcher {
 			// whether camera rays may start inside a volume
 			cameraInVolume: uniform( 1, 'uint' ),
 
-			// the camera's ray function, and its uniforms
+			// the camera's functions, and its uniforms
 			camera: {
 				getCameraRay: null,
+				getCameraSurface: null,
 				viewMatrix: uniform( new Matrix4() ),
 				worldMatrix: uniform( new Matrix4() ),
 				normalMatrix: uniform( new Matrix3() ),
@@ -1115,7 +1122,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		if ( denoiser ) {
 
-			denoiser.init( this._renderer );
+			denoiser.init( this.renderer );
 			denoiser.addEventListener( 'progress', this._onDenoiserProgress );
 
 		}
@@ -1123,6 +1130,19 @@ export class WebGPUPathTracer extends EventDispatcher {
 		this._pathTracer.setAccumulateAux( Boolean( denoiser && denoiser.useAuxiliaryBuffers ) );
 		this._updateInputTarget();
 		this.reset();
+
+	}
+
+	/**
+	 * Returns the image to denoise. Path tracers that extend this one can override it to change the image first.
+	 *
+	 * @param {Texture} image - The path traced image.
+	 * @returns {Texture}
+	 * @private
+	 */
+	prepareDenoiserInput( image ) {
+
+		return image;
 
 	}
 
@@ -1138,7 +1158,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		if ( upscaler ) {
 
-			upscaler.init( this._renderer );
+			upscaler.init( this.renderer );
 
 		}
 
@@ -1362,7 +1382,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		// the materials are read once the scene is built, since "updateMaterials" calls made while building still
 		// apply to the previous scene
-		shadingModel.updateMaterials( scene, this._renderer );
+		shadingModel.updateMaterials( scene, this.renderer );
 		bvhData.updateMaterialIndices();
 
 		this._setStage( STAGE_COMPILING );
@@ -1405,10 +1425,10 @@ export class WebGPUPathTracer extends EventDispatcher {
 		shadingModel.updateFunctions();
 
 		// the shading model writes the materials, so rewrite them in its struct
-		const { _bvhData, _renderer, scene } = this;
+		const { _bvhData, renderer, scene } = this;
 		if ( _bvhData ) {
 
-			shadingModel.updateMaterials( scene, _renderer );
+			shadingModel.updateMaterials( scene, renderer );
 			_bvhData.setShadingModel( shadingModel );
 			this._updateEmissiveTriangles();
 
@@ -1449,11 +1469,18 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	/**
 	 * Replaces the camera the rays are generated from. `ArrayCamera` renders each camera in its viewport. Cameras with
-	 * a `getCameraRayFn`, such as `PhysicalCamera` and `EquirectCamera`, provide their own ray generation, and optionally
-	 * `getRayOriginBounds( box, boundsToWorld )`, the bounds of where their rays start in camera space.
-	 * Its WGSL `getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray ) -> bool` receives the
-	 * pixel to render and a `[ 0, 1 )` random sample for the point within it, and returns false to skip
-	 * the pixel.
+	 * a `getCameraRayFn`, such as `PhysicalCamera` and `EquirectCamera`, provide their own ray generation: a WGSL
+	 * `getCameraRay( pixel: vec2u, sample: vec2f, resolution: vec2f, ray ) -> bool` given the pixel to render,
+	 * where pixel row 0 is v = 0, and a `[ 0, 1 )` random sample for the point within it. Returning `false`
+	 * marks the pixel finished, with no content. The kernel context exposes the scene data as `bvhData`, so
+	 * the function can read the geometry and materials through `contextProxy` and `contextProxyFn`. Its
+	 * `update( pathTracer )` is called when the scene, camera or size changes. Optionally
+	 * `getRayOriginBounds( box, boundsToWorld )` gives the bounds of where their rays start in camera space.
+	 *
+	 * A camera can give a `surfaceFn` instead, to start paths on a surface rather than trace a ray to find one, as
+	 * `LightmapCamera` does. It's a WGSL `getCameraSurface( pixel, sample, resolution, ray, hit, surface ) -> bool`. It sets the
+	 * ray to start on the surface and point at it from where it's seen, the hit's `normal` to the triangle's normal, and the
+	 * surface from the shading model's `initSurfaceRecord`.
 	 *
 	 * @param {Camera} camera
 	 */
@@ -1508,8 +1535,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		}
 
-		this._context.camera.getCameraRay = this._cameraRayFnHandle.fn;
-		this._cameraRayFnHandle.update();
+		this._context.camera.getCameraRay = this._cameraRayFnHandle.fn ?? null;
+		this._context.camera.getCameraSurface = this._cameraRayFnHandle.surfaceFn ?? null;
+		this._cameraRayFnHandle.update( this );
 		this._updateCameraUniforms();
 		this._updateCameraInVolume();
 		this._pathTracer.rebuild();
@@ -1523,8 +1551,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	updateMaterials() {
 
-		const { _bvhData, _renderer, _shadingModel, scene } = this;
-		const needsRebuild = _shadingModel.updateMaterials( scene, _renderer );
+		const { _bvhData, renderer, _shadingModel, scene } = this;
+		const needsRebuild = _shadingModel.updateMaterials( scene, renderer );
 		_bvhData.updateMaterialIndices();
 		this._updateEmissiveTriangles();
 
@@ -1560,7 +1588,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	updateCamera() {
 
 		const { _cameraRayFnHandle, _pathTracer } = this;
-		if ( _cameraRayFnHandle.update() ) {
+		if ( _cameraRayFnHandle.update( this ) ) {
 
 			_pathTracer.rebuild();
 
@@ -1650,7 +1678,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		if ( _environmentCache.setFromScene( scene ) ) {
 
 			const { texture } = _environmentCache;
-			envInfo.updateFrom( this._renderer, texture.isRenderTarget ? texture.texture : texture );
+			envInfo.updateFrom( this.renderer, texture.isRenderTarget ? texture.texture : texture );
 
 		}
 
@@ -1681,8 +1709,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	updateLights() {
 
-		const { _lightsInfo, _renderer, scene } = this;
-		_lightsInfo.updateFrom( _renderer, getLights( scene ) );
+		const { _lightsInfo, renderer, scene } = this;
+		_lightsInfo.updateFrom( renderer, getLights( scene ) );
 		this.reset();
 
 	}
@@ -1700,7 +1728,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			this._size.set( x, y );
 
-			// cameras can depend on the size
+			// cameras can depend on the size, such as UVMapCamera
 			if ( this._cameraRayFnHandle ) {
 
 				this.updateCamera();
@@ -1735,7 +1763,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		this._resetPending = false;
 		this._pathTracer.reset();
-		this._context.lightCache?.reset( this._renderer, this._sceneChanged );
+		this._context.lightCache?.reset( this.renderer, this._sceneChanged );
 		this._sceneChanged = false;
 		this._denoiser?.reset();
 		this._renderTime = 0;
@@ -1894,7 +1922,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	renderSample() {
 
-		const renderer = this._renderer;
+		const renderer = this.renderer;
 		const size = this._size;
 		const pathTracer = this._pathTracer;
 		const lowResTarget = this._lowResTarget;
@@ -1919,7 +1947,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 		timer.update();
 
-		if ( ! this._renderer._initialized ) {
+		if ( ! this.renderer._initialized ) {
 
 			return;
 
@@ -2086,7 +2114,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 			if ( awaitingDenoise && samplesComplete ) {
 
-				denoiser.update( this._renderInput(), pathTracer.auxTarget );
+				denoiser.update( this.prepareDenoiserInput( this._renderInput() ), pathTracer.auxTarget );
 
 			}
 
@@ -2140,7 +2168,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	renderTo( target = null, options = {} ) {
 
 		const { output = 'beauty', resize = true } = options;
-		const renderer = this._renderer;
+		const renderer = this.renderer;
 		const originalTarget = renderer.getRenderTarget();
 		const upscaled = output === 'beauty' && this._upscaler;
 
@@ -2164,7 +2192,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	// draws an output into the current render target
 	_drawOutput( output ) {
 
-		const renderer = this._renderer;
+		const renderer = this.renderer;
 		const quad = this._blitQuad;
 		const material = quad.material;
 		const originalAutoClear = renderer.autoClear;
@@ -2228,7 +2256,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 			saturationCount = 64,
 		} = options;
 
-		const renderer = this._renderer;
+		const renderer = this.renderer;
 		const camera = this.camera;
 
 		if ( ! renderer._initialized ) {
@@ -2302,7 +2330,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	renderTextureAtlas( layer = 0 ) {
 
-		const renderer = this._renderer;
+		const renderer = this.renderer;
 
 		if ( ! this._atlasDebugQuad ) {
 
@@ -2329,7 +2357,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	// TODO: bind the counters buffer in the shader instead to avoid the readback.
 	renderSampleDensity() {
 
-		const renderer = this._renderer;
+		const renderer = this.renderer;
 
 		if ( ! renderer._initialized ) {
 
@@ -2367,7 +2395,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 */
 	renderAuxBuffer( buffer = 'albedo' ) {
 
-		const renderer = this._renderer;
+		const renderer = this.renderer;
 		const pathTracer = this._pathTracer;
 
 		if ( ! renderer._initialized || ! pathTracer.auxTarget ) {

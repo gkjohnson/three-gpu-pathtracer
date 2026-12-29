@@ -116,6 +116,9 @@ export const rayDataStruct = new ContextStructTypeNode( context => {
 
 }, 'RayData', [ mediumStruct ] );
 
+// The "maxDist" of a queued surface a path starts on, with its normal as the "direction", which is a hit without tracing
+export const START_SURFACE_DIST = - 1;
+
 // A ray queued for BVH traversal by TraceRayKernel. A "maxDist" of zero traces unbounded.
 export const traceQueuedRayStruct = new StructTypeNode( {
 

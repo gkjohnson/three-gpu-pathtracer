@@ -25,3 +25,7 @@ export const ifMedium = ifContext( isMediumUsed );
 
 // code that's only included with a light cache
 export const ifLightCache = ifContext( ( { lightCache } ) => lightCache !== null );
+
+// code that's only included for cameras with or without a "surfaceFn"
+export const ifCameraSurface = ifContext( ( { camera } ) => camera.getCameraSurface !== null );
+export const ifNotCameraSurface = ifContext( ( { camera } ) => camera.getCameraSurface === null );

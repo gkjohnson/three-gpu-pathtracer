@@ -13,11 +13,12 @@ import {
 import { contextProxy, contextProxyFn, wgslTagFn, rayStruct } from 'three-mesh-bvh/webgpu';
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../nodes/utils.wgsl.js';
 import {
-	lightRecordStruct, hitRecordStruct, scatterRecordStruct, lightCacheRecordStruct,
+	lightRecordStruct, hitRecordStruct, materialMediumStruct, scatterRecordStruct, lightCacheRecordStruct,
 	SCATTER_TRANSMISSION, MAX_CACHE_SURFACES, MIN_CACHE_WEIGHT,
 } from '../nodes/structs.wgsl.js';
 import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
-import { ifFeature, ifLightCache } from '../nodes/features.js';
+import { startCameraPathFn } from '../nodes/camera.wgsl.js';
+import { ifFeature, ifCameraSurface, ifLightCache } from '../nodes/features.js';
 import { LIGHT_FAR_DISTANCE, getShadowRayFn } from '../nodes/lights.wgsl.js';
 import { dispersionColorWeightFunc, sampleDispersionWavelengthFunc } from '../nodes/material.wgsl.js';
 import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_TRANSPARENT, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../constants.js';
@@ -54,8 +55,8 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const raycastFirstHitFn = contextProxyFn( 'bvhData.fns.raycastFirstHit' );
 		const raycastShadowFn = contextProxyFn( 'bvhData.fns.raycastShadow' );
 		const sampleTrianglePointFn = contextProxyFn( 'bvhData.fns.sampleTrianglePoint' );
+		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
 		const getSurfaceRecordFn = contextProxyFn( 'shadingModel.fns.getSurfaceRecord' );
-		const getCameraRayFn = contextProxyFn( 'camera.getCameraRay' );
 		const bsdfSampleFn = contextProxyFn( 'shadingModel.fns.bsdfSample' );
 		const bsdfEvalPdfFn = contextProxyFn( 'shadingModel.fns.bsdfEvalPdf' );
 		const getMaterialMediumFn = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );
@@ -182,7 +183,9 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 				// scene ray
 				var ray: ${ rayStruct };
-				if ( ! ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray ) ) {
+				var cameraHit: ${ hitRecordStruct };
+				var cameraSurface: ${ surfaceRecordStruct };
+				if ( ! ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &cameraHit, &cameraSurface ) ) {
 
 					// a declined pixel never takes a sample, so with a cap it counts as finished
 					if ( ${ maxSamples } != 0u ) {
@@ -264,7 +267,16 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					var hitResult = ${ raycastOutput }();
 					var didHitSurface = false;
 					var scatterDist = 0.0;
-					if ( medium.subsurface == 0u ) {
+					${ ifCameraSurface/* wgsl */`
+						if ( bounce == 0u ) {
+
+							// the path starts on a surface
+							didHitSurface = true;
+							hitResult.normal = cameraHit.normal;
+							hitResult.side = 1.0;
+
+						} else
+					` } if ( medium.subsurface == 0u ) {
 
 						${ ifFeature( 'FOG' )/* wgsl */`
 							scatterDist = ${ sampleFogDistanceFn }( medium, throughputColor, ${ rand2 }( ${ RNG_INDEX_MEDIUM_DISTANCE } ) );
@@ -496,18 +508,33 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						// a whole struct, not a pointer alias, which Safari fails to compile
 						let objectInfo = ${ objectsStorage }[ hit.objectIndex ];
 
-						var vertexData = ${ sampleTrianglePointFn }( hit.barycoord, hit.indices, objectInfo.attributesOffset );
-						vertexData.normal = normalize( transpose( objectInfo.inverseMatrixWorld ) * vec4f( vertexData.normal.xyz, 0.0 ) );
-						vertexData.tangent = vec4f( ( objectInfo.matrixWorld * vec4f( vertexData.tangent.xyz, 0.0 ) ).xyz, vertexData.tangent.w );
-						vertexData.position = ( objectInfo.matrixWorld * vec4f( vertexData.position, 1.0 ) ).xyz;
-
 						let view = - ray.direction;
 
 						// blur glossy surfaces after low pdf bounces, Cycles' filter glossy
 						let blurRoughness = sqrt( clamp( 1.0 - ${ filterGlossy } * minPdf, 0.0, 1.0 ) ) * 0.5;
 
-						var surface = ${ getSurfaceRecordFn }( objectInfo.materialIndex, objectInfo.color, vertexData, hit, view, blurRoughness );
-						let materialMedium = ${ getMaterialMediumFn }( objectInfo.materialIndex );
+						var hitPoint = vec3f( 0.0 );
+						var surface = ${ surfaceRecordStruct }();
+						var materialMedium = ${ materialMediumStruct }();
+						${ ifCameraSurface/* wgsl */`
+							if ( bounce == 0u ) {
+
+								hitPoint = ray.origin;
+								surface = cameraSurface;
+
+							} else
+						` } {
+
+							var vertexData = ${ sampleTrianglePointFn }( hit.barycoord, hit.indices, objectInfo.attributesOffset );
+							vertexData.normal = normalize( transpose( objectInfo.inverseMatrixWorld ) * vec4f( vertexData.normal.xyz, 0.0 ) );
+							vertexData.tangent = vec4f( ( objectInfo.matrixWorld * vec4f( vertexData.tangent.xyz, 0.0 ) ).xyz, vertexData.tangent.w );
+							vertexData.position = ( objectInfo.matrixWorld * vec4f( vertexData.position, 1.0 ) ).xyz;
+
+							hitPoint = vertexData.position.xyz;
+							surface = ${ getSurfaceRecordFn }( objectInfo.materialIndex, objectInfo.color, vertexData, hit, view, blurRoughness );
+							materialMedium = ${ getMaterialMediumFn }( objectInfo.materialIndex );
+
+						}
 
 						// a matte surface hit by the camera renders transparent. Lights passed stay, added after the loop
 						let isMatte = ${ isMatteFn }( surface ) && hit.bounce == 0u;
@@ -550,7 +577,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							` }
 
 							// restart the traversal past the surface. The ray keeps its origin
-							traceOrigin = ${ offsetRayOriginFunc }( vertexData.position.xyz, ray.direction, hit.normal );
+							traceOrigin = ${ offsetRayOriginFunc }( hitPoint, ray.direction, hit.normal );
 							maxDist = max( maxDist - hit.dist, 0.0 );
 							rayStart += hit.dist;
 							alphaDepth ++;
@@ -633,7 +660,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							let evalRec = ${ bsdfEvalPdfFn }( hit, surface, view, lightRec.direction );
 							lightEvalColor = evalRec.color;
 							lightEvalPdf = evalRec.pdf;
-							shadowHitPoint = vertexData.position.xyz;
+							shadowHitPoint = hitPoint;
 							shadowHitNormal = hit.normal;
 							shadowStack = ${ getShadowMediumStackFn }(
 								medium.stack, objectInfo.materialIndex, hit.side, ! materialMedium.volume,
@@ -694,7 +721,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 						}
 
-						bounceOrigin = ${ offsetRayOriginFunc }( vertexData.position.xyz, scatterRec.direction, hit.normal );
+						bounceOrigin = ${ offsetRayOriginFunc }( hitPoint, scatterRec.direction, hit.normal );
 
 					}
 

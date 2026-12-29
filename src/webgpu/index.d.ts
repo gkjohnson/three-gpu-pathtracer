@@ -1,4 +1,4 @@
-import { Camera, Color, EventDispatcher, Scene, Texture, ExternalTexture, RenderTarget } from 'three';
+import { Camera, Color, EventDispatcher, Object3D, RenderTarget, Scene, Texture, ExternalTexture } from 'three';
 import { StorageArrayTexture, WebGPURenderer, MeshBasicNodeMaterial, MeshBasicNodeMaterialParameters } from 'three/webgpu';
 import { BVHWorker } from '../index.js';
 
@@ -127,7 +127,7 @@ export class FSRUpscaler {
 export interface OIDNDenoiserOptions {
 
 	loadDenoiser: Function;
-	auxWeightsUrl: string;
+	auxWeightsUrl?: string;
 	colorWeightsUrl?: string;
 	useAuxiliaryBuffers?: boolean;
 	fadeDuration?: number;
@@ -170,6 +170,32 @@ export class LightCache {
 	reset( renderer: WebGPURenderer, sceneChanged: boolean ): void;
 	update( renderer: WebGPURenderer ): void;
 	dispose(): void;
+
+}
+
+// baking
+
+declare class MapBaker extends WebGPUPathTracer {
+
+	channel: number;
+	readonly texture: Texture;
+
+	setScene( scene: Scene, root: Object3D ): Promise<void>;
+
+}
+
+export class LightmapBaker extends MapBaker {}
+
+export class AOMapBaker extends MapBaker {
+
+	radius: number;
+	falloff: boolean;
+
+}
+
+export class VertexLightBaker extends WebGPUPathTracer {
+
+	setScene( scene: Scene, root: Object3D ): Promise<void>;
 
 }
 
@@ -254,6 +280,7 @@ export class WebGPUPathTracer extends EventDispatcher<WebGPUPathTracerEventMap> 
 	stableNoise: boolean;
 	pause: boolean;
 
+	readonly renderer: WebGPURenderer;
 	readonly frameTime: number;
 	readonly complete: boolean;
 	readonly fadeState: number;

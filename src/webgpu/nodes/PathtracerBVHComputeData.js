@@ -129,7 +129,7 @@ function getIndexCopyGeometry( geometry ) {
 // three-mesh-bvh's ray hit result. Shadow rays also record the share of bsdf rays the faces they skipped
 // would stop, the share of light the partially transparent surfaces they passed block, and the optical
 // depth of the fog volume boundaries they passed
-const intersectionResultStruct = new StructTypeNode( {
+export const intersectionResultStruct = new StructTypeNode( {
 	indices: 'vec4u',
 	normal: 'vec3f',
 	didHit: 'bool',
@@ -373,6 +373,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		const { storage, fns } = this;
 
 		// the shading model decides how a material's surfaces are hit and its volume traversed
+		// TODO: pass these a ray context, such as whether it's a camera path or a shadow ray (#1128)
 		const getHitOpacity = contextProxyFn( 'shadingModel.fns.getHitOpacity' );
 		const getHitTransmission = contextProxyFn( 'shadingModel.fns.getHitTransmission' );
 		const getMaterialMedium = contextProxyFn( 'shadingModel.fns.getMaterialMedium' );

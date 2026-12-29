@@ -54,6 +54,10 @@ Path tracing project using [three-mesh-bvh](https://github.com/gkjohnson/three-m
 
 [React Three Fiber](https://gkjohnson.github.io/three-gpu-pathtracer/r3f.html)
 
+[Lightmap & AO Map Baking](https://gkjohnson.github.io/three-gpu-pathtracer/lightmap.html)
+
+[Vertex Light Baking](https://gkjohnson.github.io/three-gpu-pathtracer/vertexBaking.html)
+
 **Test Scenes**
 
 [Material Test Orb](https://gkjohnson.github.io/three-gpu-pathtracer/materialOrb.html)

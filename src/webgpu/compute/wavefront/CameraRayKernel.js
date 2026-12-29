@@ -3,18 +3,20 @@ import { StorageBufferAttribute } from 'three/webgpu';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { createSampleCountTarget } from '../targets.js';
 import { uniform, storage, storageStruct, textureStore, globalId } from 'three/tsl';
-import { contextProxy, contextProxyFn, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { contextProxy, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import {
 	rngInit, rand1, rand2, RNG_INDEX_RAY_JITTER, RNG_INDEX_DISPERSION_WAVELENGTH, RNG_INDEX_MEDIUM_DISTANCE,
 } from '../../nodes/random.wgsl.js';
 import {
 	rayDataStruct, traceQueuedRayStruct, rayQueueStruct, pixelQueueStruct, slotListsStruct,
-	NO_PIXEL, SLOT_LIST_COUNT, TRACED_LIST,
+	NO_PIXEL, SLOT_LIST_COUNT, TRACED_LIST, START_SURFACE_DIST,
 } from './structs.js';
 import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sampleFogDistanceFn } from '../../nodes/medium.wgsl.js';
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
-import { ifFeature, ifMedium } from '../../nodes/features.js';
+import { startCameraPathFn } from '../../nodes/camera.wgsl.js';
+import { hitRecordStruct } from '../../nodes/structs.wgsl.js';
+import { ifFeature, ifCameraSurface, ifMedium } from '../../nodes/features.js';
 
 // queue entries a free slot tries before waiting for the next round
 const PIXEL_QUEUE_POP_ATTEMPTS = 4;
@@ -44,9 +46,9 @@ export class CameraRayKernel extends ComputeKernel {
 			globalId: globalId,
 		};
 
-		const getCameraRayFn = contextProxyFn( 'camera.getCameraRay' );
 		const maxSamples = contextProxy( 'maxSamples' );
 		const cameraInVolume = contextProxy( 'cameraInVolume' );
+		const surfaceRecordStruct = contextProxy( 'shadingModel.structs.surfaceRecord' );
 
 		const fn = wgslTagFn/* wgsl */`
 
@@ -74,6 +76,8 @@ export class CameraRayKernel extends ComputeKernel {
 				var indexUV = vec2u( 0u );
 				var samples = 0u;
 				var ray: ${ rayStruct };
+				var cameraHit: ${ hitRecordStruct };
+				var cameraSurface: ${ surfaceRecordStruct };
 				var hasPixel = false;
 				if ( firstPass != 0u ) {
 
@@ -82,7 +86,7 @@ export class CameraRayKernel extends ComputeKernel {
 					pixelIndex = ( indexUV.x << 16 ) | indexUV.y;
 
 					${ rngInit }( globalSeed, indexUV, samples, 0 );
-					hasPixel = ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray );
+					hasPixel = ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &cameraHit, &cameraSurface );
 
 				} else if ( rayDataStorage[ index ].pixelIndex != ${ NO_PIXEL }u ) {
 
@@ -124,7 +128,7 @@ export class CameraRayKernel extends ComputeKernel {
 
 						${ rngInit }( globalSeed, indexUV, samples, 0 );
 
-						if ( ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray ) ) {
+						if ( ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &cameraHit, &cameraSurface ) ) {
 
 							hasPixel = true;
 							break;
@@ -197,6 +201,13 @@ export class CameraRayKernel extends ComputeKernel {
 				queuedRay.direction = ray.direction;
 				queuedRay.isCameraPath = record.isCameraPath;
 				queuedRay.maxDist = select( ray.maxDist, select( scatterDist, min( ray.maxDist, scatterDist ), ray.maxDist > 0.0 ), scatterDist > 0.0 );
+
+				// the surface the path starts on
+				// TODO: only the hit's normal fits in the queued ray. A surface's own material would need its triangle too
+				${ ifCameraSurface/* wgsl */`
+					queuedRay.direction = cameraHit.normal;
+					queuedRay.maxDist = ${ START_SURFACE_DIST };
+				` }
 
 				let rayIndex = atomicAdd( &${ params.rayQueue }.length, 1u );
 				${ params.rayQueue }.rays[ rayIndex ] = queuedRay;

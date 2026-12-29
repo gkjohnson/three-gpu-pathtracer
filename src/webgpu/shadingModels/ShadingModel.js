@@ -65,6 +65,7 @@ export class ShadingModel {
 			sampleTexel: null,
 			getTextureSize: null,
 			getSurfaceRecord: null,
+			initSurfaceRecord: null,
 			bsdfSample: null,
 			bsdfEvalPdf: null,
 			getHitOpacity: null,
@@ -120,6 +121,8 @@ export class ShadingModel {
 	 * - "fns.getSurfaceRecord": ( materialIndex, objectColor, vertexData, hit, view, blurRoughness ) -> SurfaceRecord,
 	 *   reading the surface from the material at a HitRecord, tinted by the object's instance color. Reading only the
 	 *   fields used from "storage.materials" is faster than copying the whole material struct.
+	 * - "fns.initSurfaceRecord": ( normal, faceNormal ) -> SurfaceRecord, a white, matte, opaque surface for a camera
+	 *   that gives the first surface to fill in.
 	 * - "fns.bsdfSample": ( hit, surface, worldView ) -> ScatterRecord, sampling the next direction, with its
 	 *   "scatterType" set to SCATTER_DIFFUSE, SCATTER_GLOSSY or SCATTER_TRANSMISSION for the bounce limits.
 	 * - "fns.bsdfEvalPdf": ( hit, surface, worldView, worldLight ) -> ScatterRecord, the bsdf value and sampling
@@ -165,6 +168,20 @@ export class ShadingModel {
 				var surf: ${ structs.surfaceRecord };
 				surf.normal = hit.normal;
 				surf.color = ${ storage.materials }[ materialIndex ].color * objectColor.rgb;
+				surf.opacity = 1.0;
+				return surf;
+
+			}
+
+		`;
+
+		fns.initSurfaceRecord = wgslTagFn/* wgsl */`
+
+			fn initSurfaceRecord( normal: vec3f, faceNormal: vec3f ) -> ${ structs.surfaceRecord } {
+
+				var surf: ${ structs.surfaceRecord };
+				surf.normal = normal;
+				surf.color = vec3f( 1.0 );
 				surf.opacity = 1.0;
 				return surf;
 
