@@ -54,6 +54,9 @@ export const rayDataStruct = new ContextStructTypeNode( context => {
 		// the diffuse, glossy and transmission bounces taken, 8 bits each, for their own limits. See "bounceCounts.wgsl.js"
 		bounceCounts: 'uint',
 
+		// the bounce of the vertex "misPdf" is from, whose lights are sampled in its place
+		misBounce: 'uint',
+
 		// whether the camera ray passed a light, which stays opaque against a transparent background or matte surface
 		cameraHitLight: 'uint',
 

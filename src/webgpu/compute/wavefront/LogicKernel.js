@@ -145,7 +145,7 @@ export class LogicKernel extends ComputeKernel {
 					let isMISWeighted = ${ misEnabled } != 0u && input.bounce > 0u && ! mediumScattered;
 
 					// forward hits on area lights along the traced segment, which starts "rayStart" along the ray
-					let segmentLightHits = ${ getLightHitsFn }( input.origin, input.direction, input.rayStart, input.rayStart + segmentDist, throughputColor, input.misPdf, isMISWeighted, input.bounce, input.misOrigin );
+					let segmentLightHits = ${ getLightHitsFn }( input.origin, input.direction, input.rayStart, input.rayStart + segmentDist, throughputColor, input.misPdf, isMISWeighted, input.bounce, input.misOrigin, input.misBounce );
 					lightHitColor += segmentLightHits.rgb;
 					cameraHitLight = cameraHitLight || ( input.bounce == 0u && segmentLightHits.a > 0.0 );
 
@@ -167,7 +167,7 @@ export class LogicKernel extends ComputeKernel {
 						var emissionWeight = 1.0;
 						if ( isMISWeighted && didHitSurface ) {
 
-							emissionWeight = ${ getEmissiveHitWeightFn }( input.misOrigin, position, hitResult.normal, u32( hitResult.objectIndex ), hitResult.indices.w, input.misPdf );
+							emissionWeight = ${ getEmissiveHitWeightFn }( input.misOrigin, position, hitResult.normal, u32( hitResult.objectIndex ), hitResult.indices.w, input.misPdf, input.misBounce );
 
 						}
 
@@ -180,7 +180,7 @@ export class LogicKernel extends ComputeKernel {
 						var lightPdf = 0.0;
 						if ( ${ misEnabled } != 0u ) {
 
-							let lightRec = ${ sampleLightFn }( position, ${ rand4 }( ${ RNG_INDEX_DIRECT_LIGHT_SAMPLE } ) );
+							let lightRec = ${ sampleLightFn }( position, ${ rand4 }( ${ RNG_INDEX_DIRECT_LIGHT_SAMPLE } ), input.bounce );
 							if ( lightRec.pdf > 0.0 ) {
 
 								lightPdf = lightRec.pdf;
@@ -205,7 +205,7 @@ export class LogicKernel extends ComputeKernel {
 							if ( isMISWeighted ) {
 
 								// weighted against the light sampling choosing the environment
-								let envPdf = ${ getEnvironmentPdfFn }( input.misOrigin, input.direction );
+								let envPdf = ${ getEnvironmentPdfFn }( input.misOrigin, input.direction, input.misBounce );
 								misWeight = select( 1.0, ${ misHeuristicFn }( input.misPdf, envPdf ), envPdf > 0.0 );
 
 							}

@@ -75,6 +75,7 @@ export class ShadingModel {
 			isAuxSurface: null,
 			isMatte: null,
 			getReflectance: null,
+			getLightScale: null,
 		}, proxyFn );
 		this.textureAtlas = new ColorSpaceAtlasTexture();
 		this.features = new MaterialFeatures();
@@ -141,6 +142,9 @@ export class ShadingModel {
 	 * - "fns.isMatte": ( surface ) -> bool, whether the surface renders transparent to the camera. Defaults to false.
 	 * - "fns.getReflectance": ( surface, view ) -> vec3f, the share of the light arriving from all around that the surface
 	 *   reflects toward "view", for light caches. Zero for surfaces that can't use one, such as glass.
+	 * - "fns.getLightScale": ( lightIndex, bounce ) -> f32, how much of a light's intensity reaches the path's vertex at
+	 *   "bounce", 0 being the first one the camera sees. The index is the light's among the scene's lights, which doesn't
+	 *   include emissive meshes or the environment. A light scaled to 0 is never sampled. Defaults to 1.
 	 */
 	updateFunctions() {
 
@@ -292,6 +296,16 @@ export class ShadingModel {
 			fn getReflectance( surf: ${ structs.surfaceRecord }, view: vec3f ) -> vec3f {
 
 				return surf.color;
+
+			}
+
+		`;
+
+		fns.getLightScale = wgslTagFn/* wgsl */`
+
+			fn getLightScale( lightIndex: u32, bounce: u32 ) -> f32 {
+
+				return 1.0;
 
 			}
 
