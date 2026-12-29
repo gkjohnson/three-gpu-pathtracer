@@ -18,6 +18,7 @@ import {
 } from '../nodes/structs.wgsl.js';
 import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
 import { ifFeature, ifLightCache } from '../nodes/features.js';
+import { getSmoothOffsetFn, getSurfaceRayOriginFn } from '../nodes/smoothSurface.wgsl.js';
 import { LIGHT_FAR_DISTANCE, getShadowRayFn } from '../nodes/lights.wgsl.js';
 import { dispersionColorWeightFunc, sampleDispersionWavelengthFunc } from '../nodes/material.wgsl.js';
 import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_TRANSPARENT, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../constants.js';
@@ -97,11 +98,10 @@ export class PathTracerMegaKernel extends ComputeKernel {
 		const sampleLightFn = contextProxyFn( 'lightsInfo.sampleLight' );
 
 		// Returns the light a light sample adds at a path vertex, given the vertex evaluated toward the light: the
-		// shadow ray the wavefront queues, traces and resolves, from the hit point and its normal ( zero in fog ) in
-		// the given media
+		// shadow ray the wavefront queues, traces and resolves, starting at "rayStart" in the given media
 		const getLightContributionFn = wgslTagFn/* wgsl */`
 			fn getLightContribution(
-				lightRec: ${ lightRecordStruct }, evalColor: vec3f, evalPdf: f32, hitPoint: vec3f, hitNormal: vec3f, stack: ${ mediumStackStruct },
+				lightRec: ${ lightRecordStruct }, evalColor: vec3f, evalPdf: f32, hitPoint: vec3f, rayStart: vec3f, stack: ${ mediumStackStruct },
 				throughput: vec3f, bounce: u32,
 			) -> vec3f {
 
@@ -113,7 +113,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 				// the shadow ray toward the light
 				var shadowRay: ${ rayStruct };
-				${ getShadowRayFn }( hitPoint, hitNormal, lightRec.direction, lightRec.dist, &shadowRay );
+				${ getShadowRayFn }( hitPoint, rayStart, lightRec.direction, lightRec.dist, &shadowRay );
 				let mediumDepth = ${ getShadowMediumDepthFn }( stack, shadowRay.maxDist );
 
 				// opaque occlusion, and the light let through by the partially transparent surfaces and the volumes passed
@@ -452,14 +452,13 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					}
 
 					// MaterialKernel
-					// the vertex: its light evaluation, next direction, and where the bounce and shadow rays start. The shadow
-					// ray leaves the hit point, offset off the surface along its normal, which stays zero in fog
+					// the vertex: its light evaluation, next direction, and where the bounce and shadow rays start
 					var scatterRec = ${ scatterRecordStruct }();
 					var lightEvalColor = vec3f( 0.0 );
 					var lightEvalPdf = 0.0;
 					var bounceOrigin = position;
 					var shadowHitPoint = position;
-					var shadowHitNormal = vec3f( 0.0 );
+					var shadowOrigin = position;
 					var shadowStack = medium.stack;
 					var keepsScatterPdf = false;
 					var emission = vec3f( 0.0 );
@@ -618,6 +617,9 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							}
 						` }
 
+						// the shadow and bounce rays start on the smooth surface
+						let smoothOffset = ${ getSmoothOffsetFn }( hit, objectInfo.attributesOffset, objectInfo.matrixWorld, surface.vertexNormal );
+
 						// the previous vertex's light sample already passed a surface hidden from shadow rays, so this one
 						// skips lights behind it. Camera rays have no previous light sample
 						let isShadowHidden = isMISWeighted && objectInfo.visibleToShadowRays == 0u;
@@ -634,7 +636,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							lightEvalColor = evalRec.color;
 							lightEvalPdf = evalRec.pdf;
 							shadowHitPoint = vertexData.position.xyz;
-							shadowHitNormal = hit.normal;
+							shadowOrigin = ${ getSurfaceRayOriginFn }( vertexData.position.xyz, lightRec.direction, smoothOffset, surface.vertexNormal, hit.normal );
 							shadowStack = ${ getShadowMediumStackFn }(
 								medium.stack, objectInfo.materialIndex, hit.side, ! materialMedium.volume,
 								ray.direction, lightRec.direction, hit.normal,
@@ -694,7 +696,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 						}
 
-						bounceOrigin = ${ offsetRayOriginFunc }( vertexData.position.xyz, scatterRec.direction, hit.normal );
+						bounceOrigin = ${ getSurfaceRayOriginFn }( vertexData.position.xyz, scatterRec.direction, smoothOffset, surface.vertexNormal, hit.normal );
 
 					}
 
@@ -721,7 +723,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 					// the vertex's light sample and emission, with the pre-scatter throughput, clamped at the segment's depth
 					if ( lightRec.pdf > 0.0 ) {
 
-						let directLight = ${ getLightContributionFn }( lightRec, lightEvalColor, lightEvalPdf, shadowHitPoint, shadowHitNormal, shadowStack, throughputColor, bounce );
+						let directLight = ${ getLightContributionFn }( lightRec, lightEvalColor, lightEvalPdf, shadowHitPoint, shadowOrigin, shadowStack, throughputColor, bounce );
 						resultColor += vec4f( directLight, 0.0 );
 
 					}

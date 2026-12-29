@@ -28,6 +28,7 @@ import { rand2, RNG_INDEX_SCATTER_DIRECTION, RNG_INDEX_SCATTER_TYPE } from '../n
 import { ifFeature } from '../nodes/features.js';
 import { TurquinTexture } from '../TurquinTexture.js';
 import { MaterialGraphs } from '../materialGraphs/MaterialGraphs.js';
+import { bumpShadowingFunc } from '../nodes/smoothSurface.wgsl.js';
 import { iorToF0Func, schlickFresnelFunc, schlickFresnelVecFunc, dielectricFresnelFunc } from '../nodes/utils.wgsl.js';
 
 const _emissive = /* @__PURE__ */ new Vector3();
@@ -578,13 +579,13 @@ export class GLTFShadingModel extends ShadingModel {
 
 				}
 
-				// reflected rays must leave above the geometry surface and transmitted rays below it - flip rays
-				// that land on the wrong side of it due to the shading normal
-				let faceNormal = normalize( surf.normalInvBasis * surf.faceNormal );
-				let geomDotDir = dot( wi, faceNormal );
-				if ( ( wi.z > 0.0 ) != ( geomDotDir > 0.0 ) ) {
+				// reflected rays must leave above the smooth surface and transmitted rays below the triangle - flip rays
+				// that land on the wrong side due to the shading normal
+				let sideNormal = normalize( surf.normalInvBasis * select( surf.faceNormal, surf.vertexNormal, wi.z > 0.0 ) );
+				let sideDotDir = dot( wi, sideNormal );
+				if ( ( wi.z > 0.0 ) != ( sideDotDir > 0.0 ) ) {
 
-					wi = normalize( wi - 2.0 * geomDotDir * faceNormal );
+					wi = normalize( wi - 2.0 * sideDotDir * sideNormal );
 
 				}
 
@@ -627,7 +628,7 @@ export class GLTFShadingModel extends ShadingModel {
 				let isStraightThrough = matchedIor && all( wi == - wo );
 
 				// the shading normal can lean toward a light that's behind the surface
-				if ( ! isStraightThrough && dot( surf.faceNormal, worldWi ) * dot( surf.normal, worldWi ) < 0.0 ) {
+				if ( ! isStraightThrough && dot( surf.vertexNormal, worldWi ) * dot( surf.normal, worldWi ) < 0.0 ) {
 
 					return result;
 
@@ -786,6 +787,11 @@ export class GLTFShadingModel extends ShadingModel {
 
 				// evaluate the bsdf for the direction
 				result.color = ${ bsdfEvalFunc }( ctx, surf ) * abs( wi.z );
+				if ( ! isTransmission ) {
+
+					result.color *= ${ bumpShadowingFunc }( surf.vertexNormal, surf.normal, worldWi );
+
+				}
 
 				return result;
 

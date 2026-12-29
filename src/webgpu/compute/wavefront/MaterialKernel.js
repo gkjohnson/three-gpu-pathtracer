@@ -19,6 +19,7 @@ import { countBounceFn } from '../../nodes/bounceCounts.wgsl.js';
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
 import { ifFeature, ifLightCache, ifMedium } from '../../nodes/features.js';
+import { getSmoothOffsetFn, getSurfaceRayOriginFn } from '../../nodes/smoothSurface.wgsl.js';
 
 // Pure material evaluation: live slots evaluate the vertex staged by LogicKernel, a surface or a scatter event in
 // fog, sample the next direction, and enqueue the next bounce ray plus the NEE shadow ray toward the light
@@ -59,14 +60,13 @@ export class MaterialKernel extends ComputeKernel {
 		const maxTransmissiveBounces = contextProxy( 'maxTransmissiveBounces' );
 		const maxFogBounces = contextProxy( 'maxFogBounces' );
 
-		// Queues the NEE shadow ray toward the light LogicKernel selected, from the hit point and its normal ( zero in
-		// fog ), with the light it adds to the path, and returns its index in the queue. A whole struct is written to the
-		// buffer, which Safari needs
+		// Queues the NEE shadow ray toward the light LogicKernel selected, starting at "rayStart", with the light it adds to
+		// the path, and returns its index in the queue. A whole struct is written to the buffer, which Safari needs
 		const queueShadowRayFn = wgslTagFn/* wgsl */`
-			fn queueShadowRay( index: u32, traceResult: ${ intersectionResultStruct }, hitPoint: vec3f, hitNormal: vec3f, light: vec4f ) -> i32 {
+			fn queueShadowRay( index: u32, traceResult: ${ intersectionResultStruct }, hitPoint: vec3f, rayStart: vec3f, light: vec4f ) -> i32 {
 
 				var shadowRay: ${ rayStruct };
-				${ getShadowRayFn }( hitPoint, hitNormal, traceResult.lightDirection, traceResult.lightDist, &shadowRay );
+				${ getShadowRayFn }( hitPoint, rayStart, traceResult.lightDirection, traceResult.lightDist, &shadowRay );
 
 				var queuedRay: ${ queuedShadowRayStruct };
 				queuedRay.origin = shadowRay.origin;
@@ -165,14 +165,13 @@ export class MaterialKernel extends ComputeKernel {
 					var throughputColor = input.throughputColor;
 
 					// The vertex's next direction, its evaluation toward the light LogicKernel selected, and where the
-					// bounce and shadow rays start. The shadow ray leaves the hit point, offset off the surface along its
-					// normal, which stays zero in fog
+					// bounce and shadow rays start
 					var scatterRec: ${ scatterRecordStruct };
 					var lightEvalColor = vec3f( 0.0 );
 					var lightEvalPdf = 0.0;
 					var bounceOrigin = input.origin;
 					var shadowHitPoint = input.origin;
-					var shadowHitNormal = vec3f( 0.0 );
+					var shadowOrigin = input.origin;
 					var minPdf = input.minPdf;
 					var isCameraPath = 0u;
 					var keepsScatterPdf = false;
@@ -346,6 +345,9 @@ export class MaterialKernel extends ComputeKernel {
 
 						rayDataStorage[ index ].resultColor += vec4f( emittedLight, 0.0 );
 
+						// the shadow and bounce rays start on the smooth surface
+						let smoothOffset = ${ getSmoothOffsetFn }( hit, objectInfo.attributesOffset, objectInfo.matrixWorld, surface.vertexNormal );
+
 						// the previous vertex's light sample already passed a surface hidden from shadow rays, so this one
 						// skips lights behind it. Camera rays have no previous light sample
 						var isMISWeighted = input.bounce > 0u;
@@ -362,7 +364,7 @@ export class MaterialKernel extends ComputeKernel {
 							lightEvalColor = evalRec.color;
 							lightEvalPdf = evalRec.pdf;
 							shadowHitPoint = vertexData.position.xyz;
-							shadowHitNormal = hit.normal;
+							shadowOrigin = ${ getSurfaceRayOriginFn }( vertexData.position.xyz, traceResult.lightDirection, smoothOffset, surface.vertexNormal, hit.normal );
 							${ ifMedium/* wgsl */`
 								shadowStack = ${ getShadowMediumStackFn }(
 									medium.stack, objectInfo.materialIndex, hit.side, ! materialMedium.volume,
@@ -434,7 +436,7 @@ export class MaterialKernel extends ComputeKernel {
 							}
 						` }
 
-						bounceOrigin = ${ offsetRayOriginFunc }( vertexData.position.xyz, scatterRec.direction, hit.normal );
+						bounceOrigin = ${ getSurfaceRayOriginFn }( vertexData.position.xyz, scatterRec.direction, smoothOffset, surface.vertexNormal, hit.normal );
 
 					}
 
@@ -504,7 +506,7 @@ export class MaterialKernel extends ComputeKernel {
 							traceResult.lightPdf, traceResult.lightEmission, traceResult.lightType, lightEvalColor, lightEvalPdf,
 							throughputColor, newBounce, ${ maxBounces },
 						);
-						let shadowIndex = ${ queueShadowRayFn }( index, traceResult, shadowHitPoint, shadowHitNormal, light );
+						let shadowIndex = ${ queueShadowRayFn }( index, traceResult, shadowHitPoint, shadowOrigin, light );
 						${ ifMedium/* wgsl */`
 							let shadowRays = &${ params.shadowRayQueue }.rays;
 							shadowRays[ shadowIndex ].mediumDepth = ${ getShadowMediumDepthFn }( shadowStack, shadowRays[ shadowIndex ].maxDist );

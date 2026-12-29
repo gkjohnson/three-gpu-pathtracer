@@ -250,6 +250,7 @@ export const surfaceRecordStruct = new StructTypeNode( {
 
 	// geometry
 	faceNormal: 'vec3f',
+	vertexNormal: 'vec3f',
 	frontFace: 'bool',
 	normal: 'vec3f',
 	normalBasis: 'mat3x3f',

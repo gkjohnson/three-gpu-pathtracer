@@ -34,19 +34,12 @@ export const writeLightPointFn = wgslTagFn/* wgsl */`
 `;
 
 // Writes "outRay", the shadow ray toward a light sampled from "hitPoint", the light "lightDist" away in
-// "lightDirection". The ray starts at the hit point offset off its surface along "hitNormal", or at the hit point
-// itself when the normal is zero, as for a scatter event in fog, and ends at the sampled light point. The light's
-// normal isn't available here, so the point is offset off the light's surface when it's sampled, in "writeLightPoint"
+// "lightDirection". The ray starts at "rayStart", the hit point offset off its surface, and ends at the sampled light
+// point. The light's normal isn't available here, so the point is offset off the light's surface when it's sampled, in
+// "writeLightPoint"
 export const getShadowRayFn = wgslFn( /* wgsl */ `
 
-	fn getShadowRay( hitPoint: vec3f, hitNormal: vec3f, lightDirection: vec3f, lightDist: f32, outRay: ptr<function, Ray> ) -> void {
-
-		var rayStart = hitPoint;
-		if ( any( hitNormal != vec3f( 0.0 ) ) ) {
-
-			rayStart = offsetRayOrigin( hitPoint, lightDirection, hitNormal );
-
-		}
+	fn getShadowRay( hitPoint: vec3f, rayStart: vec3f, lightDirection: vec3f, lightDist: f32, outRay: ptr<function, Ray> ) -> void {
 
 		outRay.origin = rayStart;
 		outRay.direction = lightDirection;
@@ -64,7 +57,7 @@ export const getShadowRayFn = wgslFn( /* wgsl */ `
 
 	}
 
-`, [ rayStruct, offsetRayOriginFunc ] );
+`, [ rayStruct ] );
 
 // light kinds that are also bsdf-sampled and so take MIS-weighted NEE - punctual lights take full weight
 export const isMISWeightLightFn = wgslFn( /* wgsl */ `
