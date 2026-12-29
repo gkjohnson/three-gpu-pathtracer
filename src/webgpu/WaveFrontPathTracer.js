@@ -345,15 +345,18 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 	}
 
 	// Resizes the pool when the budget or the pixels left to sample change it. Paths in flight past a smaller pool
-	// are dropped.
+	// are dropped. Returns whether it was resized.
 	_applyBudget( pixelCount, unfinishedPixels ) {
 
 		const requested = this._getRequestedSlotCount( unfinishedPixels );
-		if ( requested !== this.rayCount ) {
+		if ( requested === this.rayCount ) {
 
-			this._resizePool( requested, pixelCount );
+			return false;
 
 		}
+
+		this._resizePool( requested, pixelCount );
+		return true;
 
 	}
 
@@ -417,7 +420,7 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		lightCacheKernel.globalSeed = this.globalSeed;
 
 		// only sort with material graphs, with a key per graph plus one for none. Changing the graphs replaces this task
-		const { shadingModel, lightCache } = this.context;
+		const { shadingModel, lightCache, maxSamples } = this.context;
 		const sortByMaterial = shadingModel.features.isUsed( 'MATERIAL_GRAPHS' );
 		const walksMedia = shadingModel.features.isUsed( 'SUBSURFACE' );
 		const sortKeyCount = sortByMaterial ? shadingModel.materialGraphs.graphs.length + 1 : 0;
@@ -437,6 +440,9 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		// the first pass starts each slot on the pixel at its index, and the later ones take pixels from the queue
 		let firstPass = true;
 		let usedPixelQueue = false;
+
+		// whether the first pass started a path at every pixel, and none have been dropped since
+		let startedEveryPixel = false;
 		while ( true ) {
 
 			// the iterations that spend the budget over the paths in flight, which the pixels left to sample limit once
@@ -484,18 +490,30 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 
 				}
 
-				// spawn camera rays for the freed slots, find the volumes they start inside of and queue them
-				cameraRayKernel.rayDataStorage = this.rayDataStorage;
-				cameraRayKernel.pixelQueue = this.pixelQueue;
-				cameraRayKernel.rayQueue = this.rayQueue;
-				cameraRayKernel.slotLists = this.slotLists;
-				cameraRayKernel.sampleCountTarget = this.sampleCountTarget;
-				cameraRayKernel.rayCount = spawnCount;
-				cameraRayKernel.firstPass = Number( firstPass );
-				cameraRayKernel.slotPerPixel = Number( slotPerPixel );
-				cameraRayKernel.targetDimensions.copy( targetDimensions );
-				this.renderer.compute( cameraRayKernel.kernel, cameraRayKernel.getDispatchSize( spawnCount, 1, 1 ) );
-				firstPass = false;
+				// with one sample per pixel, the first pass can start every path there is
+				const hasPathsToStart = maxSamples.value !== 1 || ! startedEveryPixel;
+				if ( hasPathsToStart ) {
+
+					// spawn camera rays for the freed slots, find the volumes they start inside of and queue them
+					cameraRayKernel.rayDataStorage = this.rayDataStorage;
+					cameraRayKernel.pixelQueue = this.pixelQueue;
+					cameraRayKernel.rayQueue = this.rayQueue;
+					cameraRayKernel.slotLists = this.slotLists;
+					cameraRayKernel.sampleCountTarget = this.sampleCountTarget;
+					cameraRayKernel.rayCount = spawnCount;
+					cameraRayKernel.firstPass = Number( firstPass );
+					cameraRayKernel.slotPerPixel = Number( slotPerPixel );
+					cameraRayKernel.targetDimensions.copy( targetDimensions );
+					this.renderer.compute( cameraRayKernel.kernel, cameraRayKernel.getDispatchSize( spawnCount, 1, 1 ) );
+
+				}
+
+				if ( firstPass ) {
+
+					startedEveryPixel = slotPerPixel;
+					firstPass = false;
+
+				}
 
 				// Step 1: convert the queue lengths into indirect dispatch sizes and trace
 				rayDispatchConverter.queue = this.rayQueue;
@@ -570,7 +588,11 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 				}
 
 				// the queues are consumed, so only the slot state and the trace results have to survive a resize
-				this._applyBudget( pixelCount, unfinishedPixels );
+				if ( this._applyBudget( pixelCount, unfinishedPixels ) ) {
+
+					startedEveryPixel = false;
+
+				}
 
 				const {
 					rayDataStorage,

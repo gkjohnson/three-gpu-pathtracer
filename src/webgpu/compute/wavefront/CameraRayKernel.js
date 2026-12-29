@@ -88,6 +88,13 @@ export class CameraRayKernel extends ComputeKernel {
 					${ rngInit }( globalSeed, indexUV, samples, 0 );
 					hasPixel = ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray );
 
+					// a pixel the camera declines counts as finished, as below
+					if ( ! hasPixel && ${ maxSamples } != 0u ) {
+
+						textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ${ maxSamples } ) );
+
+					}
+
 				} else if ( rayDataStorage[ index ].pixelIndex != ${ NO_PIXEL }u ) {
 
 					// the slot's path hasn't ended
