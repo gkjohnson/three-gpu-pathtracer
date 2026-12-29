@@ -27,6 +27,7 @@ export class LightCacheKernel extends ComputeKernel {
 
 		const getLightFn = contextProxyFn( 'lightCache.fns.getLight' );
 		const getCellFn = contextProxyFn( 'lightCache.fns.getCell' );
+		const addDistanceFn = contextProxyFn( 'lightCache.fns.addDistance' );
 		const addLightFn = contextProxyFn( 'lightCache.fns.addLight' );
 
 		const fn = wgslTagFn/* wgsl */`
@@ -55,28 +56,10 @@ export class LightCacheKernel extends ComputeKernel {
 
 					}
 
-					// finish the last hit's record, if MaterialKernel found its surface can be cached
-					let cacheReflectance = rayDataStorage[ index ].cacheReflectance;
-					rayDataStorage[ index ].cacheReflectance = 0u;
-					if ( bounce > 0u && cacheReflectance != 0u && surfaceCount < ${ MAX_CACHE_SURFACES }u ) {
-
-						let record = firstRecord + surfaceCount;
-						let throughput = records[ record ].weight;
-						let rootReflectance = unpack4x8unorm( cacheReflectance ).rgb;
-						let weight = throughput * rootReflectance * rootReflectance;
-						if ( records[ record ].cell != 0u && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) ) ) {
-
-							// include the surface's own emission, so subtracting "colorBefore" later keeps it out of the cache
-							records[ record ].colorBefore = records[ record ].colorBefore + rayDataStorage[ index ].emittedLight;
-							records[ record ].weight = weight;
-							surfaceCount ++;
-
-						}
-
-					}
+					let isFinished = rayDataStorage[ index ].pixelIndex == ${ NO_PIXEL }u;
 
 					// medium walks and fog scatters aren't at a surface
-					var isSurfaceHit = true;
+					var isSurfaceHit = ! isFinished;
 					var subsurfaceBounces = 0u;
 					${ ifFeature( 'SUBSURFACE' )/* wgsl */`
 						isSurfaceHit = isSurfaceHit && rayDataStorage[ index ].walkPending == 0u;
@@ -86,10 +69,41 @@ export class LightCacheKernel extends ComputeKernel {
 						isSurfaceHit = isSurfaceHit && rayDataStorage[ index ].fogScatter == 0u;
 					` }
 
-					let pixelIndex = rayDataStorage[ index ].pixelIndex;
-					if ( pixelIndex == ${ NO_PIXEL }u ) {
+					// finish the last hit's record, if MaterialKernel found its surface can be cached
+					let cacheReflectance = rayDataStorage[ index ].cacheReflectance;
+					rayDataStorage[ index ].cacheReflectance = vec3f( 0.0 );
+					if ( bounce > 0u && any( cacheReflectance > vec3f( 0.0 ) ) && surfaceCount < ${ MAX_CACHE_SURFACES }u ) {
 
-						// the path finished
+						let record = firstRecord + surfaceCount;
+						let throughput = records[ record ].weight;
+						let weight = throughput * cacheReflectance;
+						if ( records[ record ].cell != - 1 && all( weight > vec3f( ${ MIN_CACHE_WEIGHT } ) ) ) {
+
+							// include the surface's own emission, so subtracting "colorBefore" later keeps it out of the cache
+							records[ record ].colorBefore = records[ record ].colorBefore + rayDataStorage[ index ].emittedLight;
+							records[ record ].weight = weight;
+							surfaceCount ++;
+
+							// a path that ended at the surface, with a zeroed throughput, traced no ray from it
+							if ( any( rayDataStorage[ index ].throughputColor > vec3f( 0.0 ) ) ) {
+
+								var distance = - 1.0;
+								if ( isSurfaceHit ) {
+
+									distance = ${ params.rayIntersectionsStorage }[ u32( rayDataStorage[ index ].rayIntersectionIndex ) ].dist;
+
+								}
+
+								${ addDistanceFn }( records[ record ].cell, distance );
+
+							}
+
+						}
+
+					}
+
+					if ( isFinished ) {
+
 						let resultColor = rayDataStorage[ index ].resultColor.rgb;
 						for ( var i = 0u; i < surfaceCount; i ++ ) {
 
@@ -109,6 +123,7 @@ export class LightCacheKernel extends ComputeKernel {
 						let rayDistance = rayDataStorage[ index ].rayStart + hit.dist;
 						let position = rayDataStorage[ index ].origin + rayDataStorage[ index ].direction * rayDistance;
 
+						let pixelIndex = rayDataStorage[ index ].pixelIndex;
 						let indexUV = vec2u( pixelIndex >> 16, pixelIndex & 0xFFFF );
 						let rngIndex = bounce + rayDataStorage[ index ].alphaDepth + subsurfaceBounces;
 						${ rngInit }( globalSeed, indexUV, rayDataStorage[ index ].sampleIndex, rngIndex );

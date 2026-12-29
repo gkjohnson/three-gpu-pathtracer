@@ -234,7 +234,7 @@ export const lightCacheRecordStruct = new StructTypeNode( {
 	weight: 'vec3f',
 
 	// where the light goes in the cache
-	cell: 'uint',
+	cell: 'int',
 
 	// the path's color before the surface's reflected light is added
 	colorBefore: 'vec3f',

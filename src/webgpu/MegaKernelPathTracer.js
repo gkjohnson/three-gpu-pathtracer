@@ -9,6 +9,7 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 	constructor( renderer, context ) {
 
 		super( renderer, context );
+		context.pathUpdates.value = 1;
 
 		// kernels
 		this.kernel = new PathTracerMegaKernel( ).setWorkgroupSize( 8, 8, 1 );
