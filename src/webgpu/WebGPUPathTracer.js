@@ -1478,8 +1478,9 @@ export class WebGPUPathTracer extends EventDispatcher {
 	 * `getRayOriginBounds( box, boundsToWorld )` gives the bounds of where their rays start in camera space.
 	 *
 	 * A camera can give a `surfaceFn` instead, to start paths on a surface rather than trace a ray to find one, as
-	 * `LightmapCamera` does. It takes the shading model's surface record as well, to fill in from its `initSurfaceRecord`, and
-	 * sets the ray to start on the surface and point at it from where it's seen.
+	 * `LightmapCamera` does. It's a WGSL `getCameraSurface( pixel, sample, resolution, ray, hit, surface ) -> bool`. It sets the
+	 * ray to start on the surface and point at it from where it's seen, the hit's `normal` to the triangle's normal, and the
+	 * surface from the shading model's `initSurfaceRecord`.
 	 *
 	 * @param {Camera} camera
 	 */

@@ -15,6 +15,7 @@ import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sa
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
 import { startCameraPathFn } from '../../nodes/camera.wgsl.js';
+import { hitRecordStruct } from '../../nodes/structs.wgsl.js';
 import { ifFeature, ifCameraSurface, ifMedium } from '../../nodes/features.js';
 
 // queue entries a free slot tries before waiting for the next round
@@ -75,6 +76,7 @@ export class CameraRayKernel extends ComputeKernel {
 				var indexUV = vec2u( 0u );
 				var samples = 0u;
 				var ray: ${ rayStruct };
+				var cameraHit: ${ hitRecordStruct };
 				var cameraSurface: ${ surfaceRecordStruct };
 				var hasPixel = false;
 				if ( firstPass != 0u ) {
@@ -84,7 +86,7 @@ export class CameraRayKernel extends ComputeKernel {
 					pixelIndex = ( indexUV.x << 16 ) | indexUV.y;
 
 					${ rngInit }( globalSeed, indexUV, samples, 0 );
-					hasPixel = ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &cameraSurface );
+					hasPixel = ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &cameraHit, &cameraSurface );
 
 				} else if ( rayDataStorage[ index ].pixelIndex != ${ NO_PIXEL }u ) {
 
@@ -126,7 +128,7 @@ export class CameraRayKernel extends ComputeKernel {
 
 						${ rngInit }( globalSeed, indexUV, samples, 0 );
 
-						if ( ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &cameraSurface ) ) {
+						if ( ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &cameraHit, &cameraSurface ) ) {
 
 							hasPixel = true;
 							break;
@@ -201,8 +203,9 @@ export class CameraRayKernel extends ComputeKernel {
 				queuedRay.maxDist = select( ray.maxDist, select( scatterDist, min( ray.maxDist, scatterDist ), ray.maxDist > 0.0 ), scatterDist > 0.0 );
 
 				// the surface the path starts on
+				// TODO: only the hit's normal fits in the queued ray. A surface's own material would need its triangle too
 				${ ifCameraSurface/* wgsl */`
-					queuedRay.direction = cameraSurface.faceNormal;
+					queuedRay.direction = cameraHit.normal;
 					queuedRay.maxDist = ${ START_SURFACE_DIST };
 				` }
 

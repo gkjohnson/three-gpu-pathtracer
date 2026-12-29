@@ -17,7 +17,7 @@ import {
 } from '../../nodes/medium.wgsl.js';
 import { sampleHenyeyGreensteinFn, henyeyGreensteinPdfFn } from '../../nodes/sampling.wgsl.js';
 import { dispersionColorWeightFunc } from '../../nodes/material.wgsl.js';
-import { materialMediumStruct, scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
+import { hitRecordStruct, materialMediumStruct, scatterRecordStruct, SCATTER_TRANSMISSION } from '../../nodes/structs.wgsl.js';
 import { countBounceFn } from '../../nodes/bounceCounts.wgsl.js';
 import { clampPathContributionFunc, isTerminatingScatterFunc, offsetRayOriginFunc } from '../../nodes/utils.wgsl.js';
 import { getShadowRayFn } from '../../nodes/lights.wgsl.js';
@@ -222,7 +222,8 @@ export class MaterialKernel extends ComputeKernel {
 
 								// get the surface again, since the path doesn't store it
 								var cameraRay: ${ rayStruct };
-								${ getCameraSurfaceFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &cameraRay, &surface );
+								var cameraHit: ${ hitRecordStruct };
+								${ getCameraSurfaceFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &cameraRay, &cameraHit, &surface );
 								hitPoint = input.origin;
 
 							} else

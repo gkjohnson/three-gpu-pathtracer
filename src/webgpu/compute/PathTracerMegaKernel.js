@@ -183,8 +183,9 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 				// scene ray
 				var ray: ${ rayStruct };
+				var cameraHit: ${ hitRecordStruct };
 				var cameraSurface: ${ surfaceRecordStruct };
-				if ( ! ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &cameraSurface ) ) {
+				if ( ! ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &cameraHit, &cameraSurface ) ) {
 
 					// a declined pixel never takes a sample, so with a cap it counts as finished
 					if ( ${ maxSamples } != 0u ) {
@@ -271,6 +272,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 							// the path starts on a surface
 							didHitSurface = true;
+							hitResult.normal = cameraHit.normal;
 							hitResult.side = 1.0;
 
 						} else
@@ -518,7 +520,6 @@ export class PathTracerMegaKernel extends ComputeKernel {
 							if ( bounce == 0u ) {
 
 								hitPoint = ray.origin;
-								hit.normal = cameraSurface.faceNormal;
 								surface = cameraSurface;
 
 							} else

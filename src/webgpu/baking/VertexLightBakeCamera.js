@@ -18,6 +18,7 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { contextProxy, contextProxyFn, rayStruct, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { LinearDataTexture } from '../LinearDataTexture.js';
 import { VertexLightBakeKernel } from '../compute/VertexLightBakeKernel.js';
+import { hitRecordStruct } from '../nodes/structs.wgsl.js';
 import { linearTextureLoadFn, linearTextureLoadUintFn } from '../nodes/utils.wgsl.js';
 
 // how closely vertices must match to share their light, with the position relative to the size of the baked meshes
@@ -78,6 +79,7 @@ export class VertexLightBakeCamera extends Camera {
 					sample: vec2f,
 					resolution: vec2f,
 					ray: ptr<function, ${ rayStruct }>,
+					hit: ptr<function, ${ hitRecordStruct }>,
 					surface: ptr<function, ${ surfaceRecordStruct }>
 				) -> bool {
 
@@ -113,6 +115,7 @@ export class VertexLightBakeCamera extends Camera {
 					// a white surface seen from above. The color cancels the divide by PI in diffuse shading
 					ray.origin = position;
 					ray.direction = - normal;
+					hit.normal = faceNormal;
 					*surface = ${ initSurfaceRecordFn }( normal, faceNormal );
 					surface.color = vec3f( ${ PI } );
 					return true;
