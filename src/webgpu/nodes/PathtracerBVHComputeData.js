@@ -476,15 +476,6 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 				}
 			`,
-			transformResultFn: wgslTagFn/* wgsl */`
-				fn transformResult( hit: ptr<function, ${ intersectionResultStruct }>, objectIndex: u32 ) -> void {
-
-					let toLocal = ${ storage.objects }[ objectIndex ].inverseMatrixWorld;
-					hit.normal = normalize( ( transpose( toLocal ) * vec4f( hit.normal, 0.0 ) ).xyz );
-					hit.objectIndex = objectIndex;
-
-				}
-			`,
 			resetShapeFn: wgslTagFn/* wgsl */`
 				fn resetRayScalar( objectIndex: u32 ) -> void {
 
@@ -529,20 +520,22 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 
 							// partial opacity is resolved at surface processing, but faces on the side the material
 							// doesn't render, fully transparent and alpha tested surfaces are skipped here
-							let object = ${ storage.objects }[ ${ currentObjectIndex } ];
-							let opacity = ${ getHitOpacity }( object.materialIndex, object.color.a, indices, attributesOffset, triResult.barycoord, triResult.side );
+							let materialIndex = ${ storage.objects }[ ${ currentObjectIndex } ].materialIndex;
+							let objectAlpha = ${ storage.objects }[ ${ currentObjectIndex } ].color.a;
+							let opacity = ${ getHitOpacity }( materialIndex, objectAlpha, indices, attributesOffset, triResult.barycoord, triResult.side );
 							if ( opacity <= 0.0 ) {
 
 								continue;
 
 							}
 
+							// "raycastFirstHit" fills in the rest, since a closer hit may still replace this one
 							result.didHit = true;
 							result.dist = triResult.dist;
-							result.normal = triResult.normal;
 							result.side = triResult.side;
 							result.barycoord = triResult.barycoord;
-							result.indices = vec4u( indices, ti );
+							result.objectIndex = ${ currentObjectIndex };
+							result.indices.w = ti;
 
 							didHit = true;
 
@@ -561,7 +554,24 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 			fn raycastFirstHit( ray: ${ rayStruct }, isCameraPath: bool, result: ptr<function, ${ intersectionResultStruct }> ) -> bool {
 
 				${ isCameraPathVar } = isCameraPath;
-				return ${ traverseFirstHit }( ray, result );
+				if ( ! ${ traverseFirstHit }( ray, result ) ) {
+
+					return false;
+
+				}
+
+				// the closest triangle's vertex indices and world space normal
+				let toLocal = ${ storage.objects }[ result.objectIndex ].inverseMatrixWorld;
+				let indexOffset = ${ storage.objects }[ result.objectIndex ].indexOffset;
+				let attributesOffset = ${ storage.objects }[ result.objectIndex ].attributesOffset;
+				let indices = ${ fns.getTriangleIndices }( result.indices.w, indexOffset );
+				let a = ${ fns.getVertexPosition }( indices.x, attributesOffset );
+				let b = ${ fns.getVertexPosition }( indices.y, attributesOffset );
+				let c = ${ fns.getVertexPosition }( indices.z, attributesOffset );
+				let localNormal = result.side * cross( b - a, c - a );
+				result.normal = normalize( ( transpose( toLocal ) * vec4f( localNormal, 0.0 ) ).xyz );
+				result.indices = vec4u( indices, result.indices.w );
+				return true;
 
 			}
 		`;
@@ -571,7 +581,7 @@ export class PathtracerBVHComputeData extends BVHComputeData {
 		// shadow rays hit both sides, pass through the objects not visible to them and partially transparent
 		// surfaces, and stop at the first opaque hit
 		// TODO: shadow rays could use a thinner result struct with only the occlusion fields, building the
-		// shared bounds test and result transform for each struct
+		// shared bounds test for each struct
 		fns.raycastShadow = this.getShapecastFn( {
 			...raycastOptions,
 			name: 'raycastShadow',
