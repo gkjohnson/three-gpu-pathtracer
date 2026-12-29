@@ -13,7 +13,7 @@ import {
 	UnsignedIntType,
 	Vector3,
 } from 'three/webgpu';
-import { texture, uniform } from 'three/tsl';
+import { PI, texture, uniform } from 'three/tsl';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { LinearDataTexture } from '../LinearDataTexture.js';
@@ -106,6 +106,11 @@ export class VertexLightBakeCamera extends Camera {
 					surface.position = position;
 					surface.normal = normal;
 					surface.faceNormal = faceNormal;
+
+					// a white surface seen from above. The color cancels the divide by PI in diffuse shading
+					surface.view = normal;
+					surface.color = vec3f( ${ PI } );
+					surface.roughness = 1.0;
 					return true;
 
 				}

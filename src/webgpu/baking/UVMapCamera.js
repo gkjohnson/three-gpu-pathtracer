@@ -1,6 +1,6 @@
 /** @import { Object3D } from 'three/webgpu' */
 import { Camera } from 'three/webgpu';
-import { expression, texture, unpackOctahedralToNormal } from 'three/tsl';
+import { PI, expression, texture, unpackOctahedralToNormal } from 'three/tsl';
 import { wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { cameraSurfaceStruct } from '../nodes/structs.wgsl.js';
 import { UVSurfaceTexture } from './UVSurfaceTexture.js';
@@ -42,6 +42,11 @@ export class UVMapCamera extends Camera {
 				surface.position = position.xyz;
 				surface.faceNormal = ${ unpackOctahedralToNormal( expression( 'encodedNormals.xy', 'vec2' ) ) };
 				surface.normal = ${ unpackOctahedralToNormal( expression( 'encodedNormals.zw', 'vec2' ) ) };
+
+				// a white surface seen from above. The color cancels the divide by PI in diffuse shading
+				surface.view = surface.normal;
+				surface.color = vec3f( ${ PI } );
+				surface.roughness = 1.0;
 				return position.a > 0.0;
 
 			}

@@ -15,6 +15,7 @@ import { getCombinedMediumFn, getEmptyMediumStackFn, getMediumStackAtPointFn, sa
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../../constants.js';
 import { sampleDispersionWavelengthFunc } from '../../nodes/material.wgsl.js';
 import { startCameraPathFn } from '../../nodes/camera.wgsl.js';
+import { cameraSurfaceStruct } from '../../nodes/structs.wgsl.js';
 import { ifFeature, ifCameraSurface, ifMedium } from '../../nodes/features.js';
 
 // queue entries a free slot tries before waiting for the next round
@@ -74,7 +75,7 @@ export class CameraRayKernel extends ComputeKernel {
 				var indexUV = vec2u( 0u );
 				var samples = 0u;
 				var ray: ${ rayStruct };
-				var faceNormal: vec3f;
+				var cameraSurface: ${ cameraSurfaceStruct };
 				var hasPixel = false;
 				if ( firstPass != 0u ) {
 
@@ -83,7 +84,7 @@ export class CameraRayKernel extends ComputeKernel {
 					pixelIndex = ( indexUV.x << 16 ) | indexUV.y;
 
 					${ rngInit }( globalSeed, indexUV, samples, 0 );
-					hasPixel = ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &faceNormal );
+					hasPixel = ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &cameraSurface );
 
 				} else if ( rayDataStorage[ index ].pixelIndex != ${ NO_PIXEL }u ) {
 
@@ -125,7 +126,7 @@ export class CameraRayKernel extends ComputeKernel {
 
 						${ rngInit }( globalSeed, indexUV, samples, 0 );
 
-						if ( ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &faceNormal ) ) {
+						if ( ${ startCameraPathFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray, &cameraSurface ) ) {
 
 							hasPixel = true;
 							break;
@@ -201,7 +202,7 @@ export class CameraRayKernel extends ComputeKernel {
 
 				// the surface the path starts on
 				${ ifCameraSurface/* wgsl */`
-					queuedRay.direction = faceNormal;
+					queuedRay.direction = cameraSurface.faceNormal;
 					queuedRay.maxDist = ${ START_SURFACE_DIST };
 				` }
 
