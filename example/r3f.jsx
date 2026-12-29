@@ -18,7 +18,7 @@ const MODEL_URL = 'https://raw.githubusercontent.com/gkjohnson/3d-demo-data/main
 // are kept for the page's lifetime so toggling them doesn't reload the weights
 const denoiser = new OIDNDenoiser( {
 	loadDenoiser,
-	auxWeightsUrl: new URL( './src/denoise/rt_hdr_alb_nrm.tza', import.meta.url ).toString(),
+	auxWeightsUrl: new URL( './src/denoise/rtvsd_col_alb_nrm_i8.tza', import.meta.url ).toString(),
 } );
 const upscaler = new FSRUpscaler( { Upscaler: UpscalerImpl } );
 

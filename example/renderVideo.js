@@ -109,7 +109,7 @@ async function init() {
 	// the library ships neither "oidn-webgpu" nor the network weights, so the app provides both
 	const denoiser = new OIDNDenoiser( {
 		loadDenoiser,
-		auxWeightsUrl: new URL( './src/denoise/rt_hdr_alb_nrm.tza', import.meta.url ).toString(),
+		auxWeightsUrl: new URL( './src/denoise/rtvsd_col_alb_nrm_i8.tza', import.meta.url ).toString(),
 	} );
 	pathTracer.setDenoiser( denoiser );
 
