@@ -12,6 +12,7 @@ import {
 	SAMPLE_COUNTER_PIXEL_COUNT,
 	SAMPLE_COUNTER_TOTAL_HI,
 	SAMPLE_COUNTER_TOTAL_LO,
+	SAMPLE_COUNTER_WAITING_COUNT,
 	U32_RANGE,
 } from './compute/TallySampleCountsKernel.js';
 
@@ -312,9 +313,10 @@ export class PathTracerBackend {
 		const buffer = await renderer.getArrayBufferAsync( sampleCountersStorage );
 		const counters = new Uint32Array( buffer );
 		const pixelCount = counters[ SAMPLE_COUNTER_PIXEL_COUNT ];
+		const waitingPixels = counters[ SAMPLE_COUNTER_WAITING_COUNT ];
 
-		// no camera ray has been dispatched yet, so there is nothing to average over
-		if ( pixelCount === 0 ) {
+		// the counts only cover the pixels that have started, so report none until all of them have
+		if ( pixelCount === 0 || waitingPixels > 0 ) {
 
 			return { min: 0, max: 0, avg: 0, finished: 0, unfinishedPixels: Infinity };
 

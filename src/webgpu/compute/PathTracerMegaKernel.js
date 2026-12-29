@@ -20,7 +20,10 @@ import { countBounceFn } from '../nodes/bounceCounts.wgsl.js';
 import { ifFeature, ifLightCache } from '../nodes/features.js';
 import { LIGHT_FAR_DISTANCE, getShadowRayFn } from '../nodes/lights.wgsl.js';
 import { dispersionColorWeightFunc, sampleDispersionWavelengthFunc } from '../nodes/material.wgsl.js';
-import { TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_TRANSPARENT, SAMPLE_COUNT_MASK, SAMPLE_DISPATCHED_FLAG } from '../constants.js';
+import {
+	TRANSMISSIVE_BACKGROUND_ENVIRONMENT, TRANSMISSIVE_BACKGROUND_TRANSPARENT,
+	SAMPLE_COUNT_MASK, SAMPLE_DECLINED_FLAG, SAMPLE_DISPATCHED_FLAG,
+} from '../constants.js';
 
 export class PathTracerMegaKernel extends ComputeKernel {
 
@@ -170,7 +173,8 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				}
 
 				// skip the pixel once it has hit the sample limit
-				let sampleCount = textureLoad( ${ params.sampleCountTarget }, indexUV ).r & ${ SAMPLE_COUNT_MASK }u;
+				let combinedField = textureLoad( ${ params.sampleCountTarget }, indexUV ).r;
+				let sampleCount = combinedField & ${ SAMPLE_COUNT_MASK }u;
 				if ( ${ maxSamples } != 0u && sampleCount >= ${ maxSamples } ) {
 
 					return;
@@ -185,12 +189,8 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				if ( ! ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray ) ) {
 
 					// a declined pixel never takes a sample, so with a cap it counts as finished
-					if ( ${ maxSamples } != 0u ) {
-
-						textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ${ maxSamples } ) );
-
-					}
-
+					let declinedSamples = select( sampleCount, ${ maxSamples }, ${ maxSamples } != 0u );
+					textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ( combinedField & ~${ SAMPLE_COUNT_MASK }u ) | ${ SAMPLE_DECLINED_FLAG }u | declinedSamples ) );
 					return;
 
 				}
