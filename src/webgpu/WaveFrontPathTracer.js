@@ -106,8 +106,8 @@ export class WaveFrontPathTracer extends PathTracerBackend {
 		this.copyRayDataKernel = new CopyBufferKernel( rayDataStruct ).setWorkgroupSize( 64, 1, 1 );
 
 		// rebuilds the pixel queue after each pass through it
-		this.pixelQueueRebuildDispatchKernel = new PixelQueueRebuildDispatchKernel( 8 ).setWorkgroupSize( 1, 1, 1 );
-		this.rebuildPixelQueueKernel = new RebuildPixelQueueKernel().setWorkgroupSize( 8, 8, 1 );
+		this.pixelQueueRebuildDispatchKernel = new PixelQueueRebuildDispatchKernel( 16 ).setWorkgroupSize( 1, 1, 1 );
+		this.rebuildPixelQueueKernel = new RebuildPixelQueueKernel().setWorkgroupSize( 16, 16, 1 );
 
 		// clear kernels
 		this.zeroDispatchKernel = new ZeroOutBufferKernel().setWorkgroupSize( 1, 1, 1 );

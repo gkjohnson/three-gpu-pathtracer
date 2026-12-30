@@ -1,13 +1,24 @@
 import { Vector2 } from 'three';
 import { StorageBufferAttribute } from 'three/webgpu';
-import { uniform, storageStruct, textureStore, globalId } from 'three/tsl';
+import { uniform, storageStruct, textureStore, globalId, localId, wgsl } from 'three/tsl';
 import { ComputeKernel } from '../ComputeKernel.js';
 import { createSampleCountTarget } from '../targets.js';
 import { contextProxy, wgslTagFn } from 'three-mesh-bvh/webgpu';
 import { SAMPLE_ACTIVE_FLAG, SAMPLE_COUNT_MASK } from '../../constants.js';
 import { pixelQueueStruct } from './structs.js';
 
-// Rebuilds the pixel queue, putting the pixels with fewer samples at the front
+const workgroupVars = wgsl( /* wgsl */`
+	var<workgroup> sharedMidpoint: u32;
+	var<workgroup> sharedFrontCount: atomic<u32>;
+	var<workgroup> sharedBackCount: atomic<u32>;
+	var<workgroup> sharedFrontBase: u32;
+	var<workgroup> sharedBackBase: u32;
+	var<workgroup> sharedMinSamples: atomic<u32>;
+	var<workgroup> sharedMaxSamples: atomic<u32>;
+` );
+
+// Rebuilds the pixel queue, putting the pixels with fewer samples at the front. Each thread handles one pixel,
+// and each workgroup reserves its queue entries together.
 export class RebuildPixelQueueKernel extends ComputeKernel {
 
 	constructor() {
@@ -17,55 +28,101 @@ export class RebuildPixelQueueKernel extends ComputeKernel {
 			sampleCountTarget: textureStore( createSampleCountTarget() ).toReadOnly(),
 			pixelQueue: storageStruct( new StorageBufferAttribute( 1, 1 ), pixelQueueStruct ),
 			globalId: globalId,
+			localId: localId,
 		};
 
 		const maxSamples = contextProxy( 'maxSamples' );
 
 		const fn = wgslTagFn/* wgsl */`
-			fn compute( targetDimensions: vec2u, globalId: vec3u ) -> void {
+			${ [ workgroupVars ] }
+			fn compute( targetDimensions: vec2u, globalId: vec3u, localId: vec3u ) -> void {
 
-				let uv = globalId.xy;
-				if ( uv.x >= targetDimensions.x || uv.y >= targetDimensions.y ) {
+				// 1. Load the midpoint and initialize workgroup sample bounds (other counters start at zero)
+				let isLeader = ( localId.x | localId.y ) == 0u;
+				if ( isLeader ) {
 
-					return;
-
-				}
-
-				let combinedField = textureLoad( ${ params.sampleCountTarget }, uv ).r;
-				let samples = combinedField & ${ SAMPLE_COUNT_MASK }u;
-				let isActive = ( combinedField & ${ SAMPLE_ACTIVE_FLAG }u ) != 0u;
-				let isFinished = ${ maxSamples } != 0u && samples >= ${ maxSamples };
-				if ( isActive || isFinished ) {
-
-					return;
+					sharedMidpoint = atomicLoad( &${ params.pixelQueue }.sampleCountMidpoint );
+					atomicStore( &sharedMinSamples, 0xFFFFFFFFu );
 
 				}
+				workgroupBarrier();
 
+				// 2. Classify each pixel as front or back, reserve a workgroup-local slot, and update local bounds
 				// TODO: the midpoint comes from the previous rebuild's sample range, a pass late. Measuring the range
 				// before the rebuild needs another full resolution pass
-				var queueIndex: u32;
-				if ( samples <= atomicLoad( &${ params.pixelQueue }.sampleCountMidpoint ) ) {
+				let midpoint = sharedMidpoint;
+				// threads outside the target stay in the workgroup to reach every barrier
+				let uv = globalId.xy;
+				var eligible = false;
+				var isFront = false;
+				var localSlot = 0u;
 
-					queueIndex = atomicAdd( &${ params.pixelQueue }.frontCount, 1u );
+				if ( all( uv < targetDimensions ) ) {
 
-				} else {
+					let combinedField = textureLoad( ${ params.sampleCountTarget }, uv ).r;
+					let samples = combinedField & ${ SAMPLE_COUNT_MASK }u;
+					let isActive = ( combinedField & ${ SAMPLE_ACTIVE_FLAG }u ) != 0u;
+					let isFinished = ${ maxSamples } != 0u && samples >= ${ maxSamples };
+					if ( ! isActive && ! isFinished ) {
 
-					queueIndex = arrayLength( &${ params.pixelQueue }.pixels ) - 1u - atomicAdd( &${ params.pixelQueue }.backCount, 1u );
+						eligible = true;
+						isFront = samples <= midpoint;
+						if ( isFront ) {
+
+							localSlot = atomicAdd( &sharedFrontCount, 1u );
+
+						} else {
+
+							localSlot = atomicAdd( &sharedBackCount, 1u );
+
+						}
+						atomicMin( &sharedMinSamples, samples );
+						atomicMax( &sharedMaxSamples, samples );
+
+					}
 
 				}
+				workgroupBarrier();
 
-				${ params.pixelQueue }.pixels[ queueIndex ] = ( uv.x << 16 ) | uv.y;
+				// 3. Reserve one contiguous global range per queue half and merge workgroup sample bounds
+				if ( isLeader ) {
 
-				// checked first so most threads skip the atomics
-				if ( samples < atomicLoad( &${ params.pixelQueue }.minSamples ) ) {
+					let frontCount = atomicLoad( &sharedFrontCount );
+					let backCount = atomicLoad( &sharedBackCount );
+					if ( frontCount > 0u ) {
 
-					atomicMin( &${ params.pixelQueue }.minSamples, samples );
+						sharedFrontBase = atomicAdd( &${ params.pixelQueue }.frontCount, frontCount );
+
+					}
+					if ( backCount > 0u ) {
+
+						sharedBackBase = atomicAdd( &${ params.pixelQueue }.backCount, backCount );
+
+					}
+					if ( ( frontCount | backCount ) > 0u ) {
+
+						atomicMin( &${ params.pixelQueue }.minSamples, atomicLoad( &sharedMinSamples ) );
+						atomicMax( &${ params.pixelQueue }.maxSamples, atomicLoad( &sharedMaxSamples ) );
+
+					}
 
 				}
+				workgroupBarrier();
 
-				if ( samples > atomicLoad( &${ params.pixelQueue }.maxSamples ) ) {
+				// 4. Write each eligible pixel into its reserved slot in the global queue
+				if ( eligible ) {
 
-					atomicMax( &${ params.pixelQueue }.maxSamples, samples );
+					var queueIndex: u32;
+					if ( isFront ) {
+
+						queueIndex = sharedFrontBase + localSlot;
+
+					} else {
+
+						queueIndex = arrayLength( &${ params.pixelQueue }.pixels ) - 1u - ( sharedBackBase + localSlot );
+
+					}
+					${ params.pixelQueue }.pixels[ queueIndex ] = ( uv.x << 16 ) | uv.y;
 
 				}
 
