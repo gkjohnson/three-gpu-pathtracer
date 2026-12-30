@@ -112,7 +112,11 @@ async function init() {
 	loader.attach( document.body );
 
 	// init renderer
-	renderer = new WebGPURenderer( { antialias: true } );
+	// the denoiser's output for the quilt is larger than the default buffer limits
+	const adapter = await navigator.gpu.requestAdapter();
+	const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits;
+	const requiredLimits = { maxStorageBufferBindingSize, maxBufferSize };
+	renderer = new WebGPURenderer( { antialias: true, requiredLimits } );
 	await renderer.init();
 	renderer.toneMapping = ACESFilmicToneMapping;
 	document.body.appendChild( renderer.domElement );
@@ -143,7 +147,7 @@ async function init() {
 	// the library ships neither "oidn-webgpu" nor the network weights, so the app provides both
 	const denoiser = new OIDNDenoiser( {
 		loadDenoiser,
-		auxWeightsUrl: new URL( './src/denoise/rt_hdr_alb_nrm.tza', import.meta.url ).toString(),
+		auxWeightsUrl: new URL( './src/denoise/rtvsd_col_alb_nrm_i8.tza', import.meta.url ).toString(),
 	} );
 	pathTracer.setDenoiser( denoiser );
 

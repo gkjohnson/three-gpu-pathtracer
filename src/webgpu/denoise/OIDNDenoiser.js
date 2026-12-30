@@ -4,6 +4,9 @@ import { createAuxImageTarget } from '../compute/targets.js';
 
 /** @import { StorageArrayTexture, Texture, WebGPURenderer } from 'three/webgpu' */
 
+// the "modelFamily" oidn-webgpu reports for OIDN 3, whose normals are in [-1,1]
+const OIDN_3_MODEL_FAMILY = 'oidn-3-viewport-spatial';
+
 /**
  * Fired when a pass started by `update` fails, such as the weights failing to download. No other pass
  * starts until a reset.
@@ -30,7 +33,8 @@ import { createAuxImageTarget } from '../compute/targets.js';
  * ```
  *
  * Weights come from the oidn-weights repository, where the "_small" and "_large" variants trade
- * quality against download size and per tile cost.
+ * quality against download size and per tile cost. OIDN 3's spatial model,
+ * "rtvsd_col_alb_nrm_i8.tza", also works as "auxWeightsUrl" and needs "oidn-webgpu" 0.8.
  */
 export class OIDNDenoiser extends EventDispatcher {
 
@@ -167,20 +171,12 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		}
 
-		// TODO: denoise the alpha for transparent backgrounds. oidn-webgpu's "denoiseAlpha" runs as a
+		// TODO: denoise the alpha with OIDN 2, as OIDN 3 does. oidn-webgpu's "denoiseAlpha" runs as a
 		// second pass, but its "_updatePasses" doesn't rebuild its shaders when the option changes
-		let albedo = null;
-		let normal = null;
-		if ( this.useAuxiliaryBuffers && aux ) {
-
-			this._unpackAux( aux );
-			albedo = this._albedoTarget;
-			normal = this._normalTarget;
-
-		}
+		const packedAux = this.useAuxiliaryBuffers ? aux : null;
 
 		// a failure, such as the weights failing to download, is reported once rather than every frame
-		this.denoise( target, albedo, normal ).catch( error => {
+		this._runPass( target, null, null, packedAux ).catch( error => {
 
 			this._failed = true;
 			this.dispatchEvent( { type: 'error', error } );
@@ -194,13 +190,20 @@ export class OIDNDenoiser extends EventDispatcher {
 	/**
 	 * Runs a pass unless one is already running or finished. The optional albedo and normal
 	 * buffers guide the filter and select the guided model. Both hold [0,1] values, with normals
-	 * mapped so a flat normal is (0.5, 0.5, 1).
+	 * mapped so a flat normal is (0.5, 0.5, 1). OIDN 3 takes normals in [-1,1] instead.
 	 *
 	 * @param {Texture} color - The path traced result, in linear HDR.
 	 * @param {Texture|null} albedo
 	 * @param {Texture|null} normal
 	 */
 	async denoise( color, albedo = null, normal = null ) {
+
+		await this._runPass( color, albedo, normal );
+
+	}
+
+	// "aux" is the path tracer's packed auxiliary buffers, in place of the albedo and normal
+	async _runPass( color, albedo, normal, aux = null ) {
 
 		if ( this._complete || this._running ) {
 
@@ -210,7 +213,7 @@ export class OIDNDenoiser extends EventDispatcher {
 
 		this._running = true;
 
-		const useAux = Boolean( albedo && normal );
+		const useAux = Boolean( aux || ( albedo && normal ) );
 		const requestId = ++ this._requestId;
 
 		let unet;
@@ -230,6 +233,15 @@ export class OIDNDenoiser extends EventDispatcher {
 		if ( requestId !== this._requestId || ! this._running ) {
 
 			return;
+
+		}
+
+		if ( aux ) {
+
+			const isOIDN3 = unet.getRuntimeInfo().modelFamily === OIDN_3_MODEL_FAMILY;
+			this._unpackAux( aux, isOIDN3 );
+			albedo = this._albedoTarget;
+			normal = this._normalTarget;
 
 		}
 
@@ -352,7 +364,7 @@ export class OIDNDenoiser extends EventDispatcher {
 
 	// Unpacks the path tracer's auxiliary target into albedo and normal textures, since oidn-webgpu
 	// reads every input as the same kind as the color texture
-	_unpackAux( aux ) {
+	_unpackAux( aux, signedNormals ) {
 
 		const { renderer, _unpackAuxKernel, _albedoTarget, _normalTarget } = this;
 		const { width, height } = aux.image;
@@ -363,6 +375,7 @@ export class OIDNDenoiser extends EventDispatcher {
 		_unpackAuxKernel.auxTarget = aux;
 		_unpackAuxKernel.albedoTarget = _albedoTarget;
 		_unpackAuxKernel.normalTarget = _normalTarget;
+		_unpackAuxKernel.signedNormals = Number( signedNormals );
 		renderer.compute( _unpackAuxKernel.kernel, _unpackAuxKernel.getDispatchSize( width, height ) );
 
 	}
