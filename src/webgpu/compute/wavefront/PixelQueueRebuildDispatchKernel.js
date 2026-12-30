@@ -9,7 +9,7 @@ import { pixelQueueStruct } from './structs.js';
 // rebuild is dispatched with no threads.
 export class PixelQueueRebuildDispatchKernel extends ComputeKernel {
 
-	constructor( workgroupSize = 8 ) {
+	constructor( workgroupSize = 16 ) {
 
 		const params = {
 			targetDimensions: uniform( new Vector2() ),
