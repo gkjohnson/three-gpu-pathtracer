@@ -1,6 +1,6 @@
 import { StorageBufferAttribute, StorageTexture, StructTypeNode } from 'three/webgpu';
-import { storage, textureStore, globalId, uniform } from 'three/tsl';
-import { wgslTagFn } from 'three-mesh-bvh/webgpu';
+import { storage, textureStore, globalId, localId, uniform } from 'three/tsl';
+import { wgslTagFn, wgslTagCode } from 'three-mesh-bvh/webgpu';
 import { ComputeKernel } from './ComputeKernel.js';
 import { SAMPLE_COUNT_MASK, SAMPLE_DECLINED_FLAG, SAMPLE_DISPATCHED_FLAG } from '../constants.js';
 
@@ -60,6 +60,27 @@ export class PrimeSampleCountersKernel extends ComputeKernel {
 
 }
 
+const workgroupVars = wgslTagCode/* wgsl */`
+	var<workgroup> wgCounters: ${ sampleCountersStruct };
+`;
+
+// Add to a 64-bit sum stored in "totalLo" and "totalHi".
+function atomicAdd64( counters, addLo, addHi = '0u' ) {
+
+	// the sum overflowed if it came out smaller than the value already there, so carry
+	// the wrap into "totalHi"
+	return /* wgsl */ `
+		let loAdd = ${ addLo };
+		let previousLo = atomicAdd( &${ counters }.totalLo, loAdd );
+		let hiAdd = ${ addHi } + select( 0u, 1u, previousLo + loAdd < previousLo );
+		if ( hiAdd > 0u ) {
+
+			atomicAdd( &${ counters }.totalHi, hiAdd );
+
+		}`;
+
+}
+
 // Reduces the sample count target to a min, max, total and finished pixel count so the CPU reads back a few
 // values instead of the whole texture.
 export class TallySampleCountsKernel extends ComputeKernel {
@@ -68,59 +89,86 @@ export class TallySampleCountsKernel extends ComputeKernel {
 
 		const params = {
 			globalId: globalId,
+			localId: localId,
 			maxSamples: uniform( 0, 'uint' ),
 			counters: storage( new StorageBufferAttribute( 1, 1 ), sampleCountersStruct ),
 			sampleCountTarget: textureStore( new StorageTexture( 1, 1 ) ).toReadOnly(),
 		};
 
-		const fn = wgslTagFn/* wgsl */`
-			fn compute( globalId: vec3u, maxSamples: u32 ) -> void {
+		const fn = wgslTagFn/* wgsl */ `
+				${ [ workgroupVars ] }
+				fn compute( globalId: vec3u, localId: vec3u, maxSamples: u32 ) -> void {
 
-				let targetDimensions = textureDimensions( ${ params.sampleCountTarget } );
-				if ( globalId.x >= targetDimensions.x || globalId.y >= targetDimensions.y ) {
+					let lid = localId.y * 16u + localId.x;
+					if ( lid == 0u ) {
 
-					return;
+						// other counters start at zero
+						atomicStore( &wgCounters.minSamples, 0xFFFFFFFFu );
 
-				}
+					}
+					workgroupBarrier();
 
-				// pixels without a camera ray aren't part of the image, so skip rather than count zero
-				let combinedField = textureLoad( ${ params.sampleCountTarget }, globalId.xy ).r;
-				if ( ( combinedField & ${ SAMPLE_DISPATCHED_FLAG }u ) == 0u ) {
+					// threads outside the image still reach every barrier
+					let targetDimensions = textureDimensions( ${ params.sampleCountTarget } );
+					if ( globalId.x < targetDimensions.x && globalId.y < targetDimensions.y ) {
 
-					// it hasn't had a turn yet, unless the camera declined it
-					if ( ( combinedField & ${ SAMPLE_DECLINED_FLAG }u ) == 0u ) {
+						// pixels without a camera ray aren't part of the image, so skip rather than count zero
+						let combinedField = textureLoad( ${ params.sampleCountTarget }, globalId.xy ).r;
+						if ( ( combinedField & ${ SAMPLE_DISPATCHED_FLAG }u ) == 0u ) {
 
-						atomicAdd( &${ params.counters }[ 0 ].waitingCount, 1u );
+							// it hasn't had a turn yet, unless the camera declined it
+							if ( ( combinedField & ${ SAMPLE_DECLINED_FLAG }u ) == 0u ) {
+
+								atomicAdd( &wgCounters.waitingCount, 1u );
+
+							}
+
+						} else {
+
+							let samples = combinedField & ${ SAMPLE_COUNT_MASK }u;
+							atomicMin( &wgCounters.minSamples, samples );
+							atomicMax( &wgCounters.maxSamples, samples );
+							atomicAdd( &wgCounters.pixelCount, 1u );
+							if ( maxSamples != 0u && samples >= maxSamples ) {
+
+								atomicAdd( &wgCounters.finishedCount, 1u );
+
+							}
+							${ atomicAdd64( 'wgCounters', 'samples' ) }
+
+						}
 
 					}
 
-					return;
+					workgroupBarrier();
+					if ( lid == 0u ) {
 
-				}
+						let counters = &${ params.counters }[ 0 ];
+						let waiting = atomicLoad( &wgCounters.waitingCount );
+						if ( waiting > 0u ) {
 
-				let samples = combinedField & ${ SAMPLE_COUNT_MASK }u;
+							atomicAdd( &counters.waitingCount, waiting );
 
-				atomicMin( &${ params.counters }[ 0 ].minSamples, samples );
-				atomicMax( &${ params.counters }[ 0 ].maxSamples, samples );
-				atomicAdd( &${ params.counters }[ 0 ].pixelCount, 1u );
+						}
+						let pixels = atomicLoad( &wgCounters.pixelCount );
+						if ( pixels > 0u ) {
 
-				if ( maxSamples != 0u && samples >= maxSamples ) {
+							atomicMin( &counters.minSamples, atomicLoad( &wgCounters.minSamples ) );
+							atomicMax( &counters.maxSamples, atomicLoad( &wgCounters.maxSamples ) );
+							atomicAdd( &counters.pixelCount, pixels );
+							let finished = atomicLoad( &wgCounters.finishedCount );
+							if ( finished > 0u ) {
 
-					atomicAdd( &${ params.counters }[ 0 ].finishedCount, 1u );
+								atomicAdd( &counters.finishedCount, finished );
 
-				}
+							}
+							${ atomicAdd64( 'counters', 'atomicLoad( &wgCounters.totalLo )', 'atomicLoad( &wgCounters.totalHi )' ) }
 
-				// the sum overflowed if it came out smaller than the value already there, so carry
-				// the wrap into "totalHi"
-				let previousTotal = atomicAdd( &${ params.counters }[ 0 ].totalLo, samples );
-				if ( previousTotal + samples < previousTotal ) {
+						}
 
-					atomicAdd( &${ params.counters }[ 0 ].totalHi, 1u );
+					}
 
-				}
-
-			}
-		`;
+				}`;
 
 		super( fn( params ) );
 
