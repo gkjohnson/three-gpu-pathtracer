@@ -34,6 +34,9 @@ export class CameraRayKernel extends ComputeKernel {
 			// whether this is the first pass after a reset
 			firstPass: uniform( 0, 'uint' ),
 
+			// whether every pixel has its own slot, which samples it again and again without the pixel queue
+			slotPerPixel: uniform( 0, 'uint' ),
+
 			sampleCountTarget: textureStore( createSampleCountTarget() ).toReadWrite(),
 
 			rayDataStorage: storage( new StorageBufferAttribute( 1, 1 ), rayDataStruct ),
@@ -48,6 +51,37 @@ export class CameraRayKernel extends ComputeKernel {
 		const maxSamples = contextProxy( 'maxSamples' );
 		const cameraInVolume = contextProxy( 'cameraInVolume' );
 
+		// Takes the pixel's next sample and gets its camera ray. Returns false if the pixel has hit the sample limit or the
+		// camera declines it
+		const startSampleFn = wgslTagFn/* wgsl */`
+			fn startSample( globalSeed: u32, targetDimensions: vec2u, indexUV: vec2u, samples: ptr<function, u32>, ray: ptr<function, ${ rayStruct }> ) -> bool {
+
+				let combinedField = textureLoad( ${ params.sampleCountTarget }, indexUV ).r;
+				*samples = ${ SAMPLE_COUNT_MASK }u & combinedField;
+				if ( ${ maxSamples } != 0u && *samples >= ${ maxSamples } ) {
+
+					return false;
+
+				}
+
+				${ rngInit }( globalSeed, indexUV, *samples, 0 );
+				if ( ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), ray ) ) {
+
+					return true;
+
+				}
+
+				// the camera declined the pixel. With a sample cap the pixel counts as finished, since it
+				// will never take a sample
+				// TODO: use the flag rather than a fake sample count for that, and let the camera say whether a pixel is
+				// declined for good or only for this sample
+				let declinedSamples = select( *samples, ${ maxSamples }, ${ maxSamples } != 0u );
+				textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ( combinedField & ~${ SAMPLE_COUNT_MASK }u ) | ${ SAMPLE_DECLINED_FLAG }u | declinedSamples ) );
+				return false;
+
+			}
+		`;
+
 		const fn = wgslTagFn/* wgsl */`
 
 			fn compute(
@@ -55,6 +89,7 @@ export class CameraRayKernel extends ComputeKernel {
 				targetDimensions: vec2u,
 				rayCount: u32,
 				firstPass: u32,
+				slotPerPixel: u32,
 
 				globalId: vec3u
 			) -> void {
@@ -70,31 +105,33 @@ export class CameraRayKernel extends ComputeKernel {
 
 				}
 
+				// skip the slot if its path hasn't ended. The first pass drops the paths from before the reset
+				if ( firstPass == 0u && rayDataStorage[ index ].pixelIndex != ${ NO_PIXEL }u ) {
+
+					return;
+
+				}
+
 				var pixelIndex = 0u;
 				var indexUV = vec2u( 0u );
 				var samples = 0u;
 				var ray: ${ rayStruct };
 				var hasPixel = false;
-				if ( firstPass != 0u ) {
+				if ( firstPass != 0u || slotPerPixel != 0u ) {
 
-					// start on the pixel at the slot's index, which has no samples yet
+					// take the pixel at the slot's index, unless another slot took it from the queue before the pool grew
 					indexUV = vec2u( index % targetDimensions.x, index / targetDimensions.x );
 					pixelIndex = ( indexUV.x << 16 ) | indexUV.y;
 
-					${ rngInit }( globalSeed, indexUV, samples, 0 );
-					hasPixel = ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray );
-
-				} else if ( rayDataStorage[ index ].pixelIndex != ${ NO_PIXEL }u ) {
-
-					// the slot's path hasn't ended
-					return;
+					let isActive = ( textureLoad( ${ params.sampleCountTarget }, indexUV ).r & ${ SAMPLE_ACTIVE_FLAG }u ) != 0u;
+					hasPixel = ! isActive && ${ startSampleFn }( globalSeed, targetDimensions, indexUV, &samples, &ray );
 
 				} else {
 
 					// pop from the front of the queue, then the back, until a pixel takes a sample
 					let frontCount = atomicLoad( &${ params.pixelQueue }.frontCount );
 					let backCount = atomicLoad( &${ params.pixelQueue }.backCount );
-					for ( var attempt = 0u; attempt < ${ PIXEL_QUEUE_POP_ATTEMPTS }u; attempt ++ ) {
+					for ( var attempt = 0u; attempt < ${ PIXEL_QUEUE_POP_ATTEMPTS }u && ! hasPixel; attempt ++ ) {
 
 						var queueIndex = atomicAdd( &${ params.pixelQueue }.frontCursor, 1u );
 						if ( queueIndex >= frontCount ) {
@@ -112,31 +149,7 @@ export class CameraRayKernel extends ComputeKernel {
 
 						pixelIndex = ${ params.pixelQueue }.pixels[ queueIndex ];
 						indexUV = vec2u( pixelIndex >> 16, pixelIndex & 0xFFFF );
-
-						// skip the pixel if it has hit the sample limit
-						let combinedField = textureLoad( ${ params.sampleCountTarget }, indexUV ).r;
-						samples = ( ${ SAMPLE_COUNT_MASK }u & combinedField );
-						if ( ${ maxSamples } != 0u && samples >= ${ maxSamples } ) {
-
-							continue;
-
-						}
-
-						${ rngInit }( globalSeed, indexUV, samples, 0 );
-
-						if ( ${ getCameraRayFn }( indexUV, ${ rand2 }( ${ RNG_INDEX_RAY_JITTER } ), vec2f( targetDimensions ), &ray ) ) {
-
-							hasPixel = true;
-							break;
-
-						}
-
-						// the camera declined the pixel. With a sample cap the pixel counts as finished, since it
-						// will never take a sample
-						// TODO: use the flag rather than a fake sample count for that, and let the camera say whether a pixel is
-						// declined for good or only for this sample
-						let declinedSamples = select( samples, ${ maxSamples }, ${ maxSamples } != 0u );
-						textureStore( ${ params.sampleCountTarget }, indexUV, vec4( ( combinedField & ~${ SAMPLE_COUNT_MASK }u ) | ${ SAMPLE_DECLINED_FLAG }u | declinedSamples ) );
+						hasPixel = ${ startSampleFn }( globalSeed, targetDimensions, indexUV, &samples, &ray );
 
 					}
 
