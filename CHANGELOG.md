@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - OIDNDenoiser: The denoised image fades in over "fadeDuration" once it's finished, rather than appearing tile by tile. Set it to 0 for the tiles.
 - WebGPUPathTracer: Surfaces read only the material fields they use rather than copying the whole material, which renders slightly faster.
 - WebGPUPathTracer: The wavefront's first pass after a camera move starts its paths without the pixel queue.
+- WebGPUPathTracer: "updateMaterials" rebuilds the emissive light tree only when an object starts or stops emitting or its emission strength changes, so editing other material properties is faster.
 - WebGPUPathTracer: The wavefront no longer keeps CPU copies of its GPU buffers, which saves up to roughly 200 MB of memory.
 - WebGPUPathTracer: The wavefront kernels run only over the path slots with work, kept in lists, which renders faster.
 - WebGPUPathTracer: "renderSample" queues up to three calls' work on the GPU, and calls past that add no samples.
