@@ -276,49 +276,51 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 					// SubsurfaceKernel
 					// walk a path inside a subsurface medium, scatter by scatter, until it reaches a surface or ends
-					if ( medium.subsurface != 0u ) {
+					${ ifFeature( 'SUBSURFACE' )/* wgsl */`
+						if ( medium.subsurface != 0u ) {
 
-						var isWalkTerminated = false;
-						loop {
+							var isWalkTerminated = false;
+							loop {
 
-							var stepWeight = vec3f( 0.0 );
-							let walkStep = ${ walkMediumStepFn }(
-								medium, throughputColor, ${ maxSubsurfaceBounces },
-								&traceRay, isCameraPath, &hitResult, &stepWeight, &subsurfaceBounces,
-							);
-							throughputColor *= stepWeight;
+								var stepWeight = vec3f( 0.0 );
+								let walkStep = ${ walkMediumStepFn }(
+									medium, throughputColor, ${ maxSubsurfaceBounces },
+									&traceRay, isCameraPath, &hitResult, &stepWeight, &subsurfaceBounces,
+								);
+								throughputColor *= stepWeight;
 
-							if ( walkStep == ${ MEDIUM_WALK_SURFACE }u ) {
+								if ( walkStep == ${ MEDIUM_WALK_SURFACE }u ) {
 
-								didHitSurface = hitResult.didHit;
-								break;
+									didHitSurface = hitResult.didHit;
+									break;
 
-							} else if ( walkStep == ${ MEDIUM_WALK_TERMINATED }u ) {
+								} else if ( walkStep == ${ MEDIUM_WALK_TERMINATED }u ) {
 
-								isWalkTerminated = true;
+									isWalkTerminated = true;
+									break;
+
+								}
+
+								mediumScattered = true;
+								isCameraPath = false;
+								${ rngNextBounce }();
+
+							}
+
+							if ( isWalkTerminated ) {
+
 								break;
 
 							}
 
-							mediumScattered = true;
-							isCameraPath = false;
-							${ rngNextBounce }();
+							// the walk ends with a segment from its last scatter
+							ray.origin = traceRay.origin;
+							ray.direction = traceRay.direction;
+							rayStart = 0.0;
+							traceOrigin = ray.origin;
 
 						}
-
-						if ( isWalkTerminated ) {
-
-							break;
-
-						}
-
-						// the walk ends with a segment from its last scatter
-						ray.origin = traceRay.origin;
-						ray.direction = traceRay.direction;
-						rayStart = 0.0;
-						traceOrigin = ray.origin;
-
-					}
+					` }
 
 					// LogicKernel
 					let surfaceDist = select( ${ LIGHT_FAR_DISTANCE }, hitResult.dist, didHitSurface );
@@ -683,14 +685,17 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 							}
 
-							// a subsurface volume isn't on the stack, refracting into one starts a walk through it
 							medium = ${ getCombinedMediumFn }( stack );
-							if ( hit.side > 0.0 && ${ isSubsurfaceMaterialFn }( objectInfo.materialIndex ) ) {
 
-								medium = ${ getSubsurfaceMediumFn }( objectInfo.materialIndex );
-								medium.stack = stack;
+							// a subsurface volume isn't on the stack, refracting into one starts a walk through it
+							${ ifFeature( 'SUBSURFACE' )/* wgsl */`
+								if ( hit.side > 0.0 && ${ isSubsurfaceMaterialFn }( objectInfo.materialIndex ) ) {
 
-							}
+									medium = ${ getSubsurfaceMediumFn }( objectInfo.materialIndex );
+									medium.stack = stack;
+
+								}
+							` }
 
 						}
 
