@@ -1526,7 +1526,7 @@ export class WebGPUPathTracer extends EventDispatcher {
 		const { _bvhData, _renderer, _shadingModel, scene } = this;
 		const needsRebuild = _shadingModel.updateMaterials( scene, _renderer );
 		_bvhData.updateMaterialIndices();
-		this._updateEmissiveTriangles();
+		this._lightsInfo.emissiveTriangles.updateMaterials( _bvhData );
 
 		if ( needsRebuild ) {
 
@@ -1587,7 +1587,8 @@ export class WebGPUPathTracer extends EventDispatcher {
 
 	}
 
-	// Rebuilds the light tree for the current materials and transforms
+	// Rebuilds the light tree for the current materials and transforms. "updateMaterials" goes through
+	// "emissiveTriangles.updateMaterials" instead, which skips the rebuild when the emission didn't change
 	_updateEmissiveTriangles() {
 
 		this._lightsInfo.emissiveTriangles.update( this._bvhData );

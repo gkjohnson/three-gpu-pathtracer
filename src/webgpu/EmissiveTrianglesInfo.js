@@ -10,6 +10,14 @@ import { linearTextureLoadFn, linearTextureLoadUintFn } from './nodes/utils.wgsl
 // avoids dividing by zero at the center of a light tree node with no size
 const MIN_DISTANCE_SQ = 1e-20;
 
+// The emissive objects a light tree was built from. The transforms aren't part of it since "update" runs whenever
+// they change
+function getKey( emissiveObjects ) {
+
+	return emissiveObjects.map( o => `${ o.objectIndex },${ o.primitiveOffset },${ o.primitiveCount },${ o.luminance }` ).join( ';' );
+
+}
+
 const _box = /* @__PURE__ */ new Box3();
 
 // Samples emissive triangles as lights using a light tree, as in pbrt-v4
@@ -34,12 +42,28 @@ export class EmissiveTrianglesInfo {
 		// - emissive triangle index + 1 (0 if the object doesn't emit), triangle index
 		this.firstTrianglesTextureNode = texture( new LinearDataTexture( new Uint32Array( 0 ), 2, RGIntegerFormat, UnsignedIntType ) ).setName( 'firstEmissiveTriangles' );
 
+		// the emissive objects and their luminance the textures were last built from, see "updateMaterials"
+		this._builtKey = null;
+
 		this._initFns();
 
 	}
 
-	// Rebuilds the textures. Call when the scene, its materials or its transforms change
-	// TODO: only rebuild the tree on a material change when an object starts or stops emitting
+	// Rebuilds the textures after a material change only if an object started or stopped emitting or its luminance
+	// changed. Other edits, like dragging a roughness slider, leave the light tree the same
+	// TODO: on a luminance-only change, rewrite the tree's powers instead of rebuilding it
+	updateMaterials( bvhData ) {
+
+		if ( bvhData.bvh === null || getKey( this._getEmissiveObjects( bvhData ) ) !== this._builtKey ) {
+
+			this.update( bvhData );
+
+		}
+
+	}
+
+	// Rebuilds the textures. Call when the scene, its shading model or its transforms change, and "updateMaterials" when
+	// its materials do
 	// TODO: refit the tree's bounds on a transform change instead of rebuilding it and its textures, since animated
 	// scenes update the transforms every frame
 	update( bvhData ) {
@@ -54,21 +78,14 @@ export class EmissiveTrianglesInfo {
 		// write the first triangle of each emissive object
 		// TODO: store these as one offset in the object records
 		const objectInfos = bvhData.getAllObjectInfo();
+		const emissiveObjects = this._getEmissiveObjects( bvhData, objectInfos );
 		const firstTriangles = new Uint32Array( objectInfos.length * 2 );
-		const emissiveObjects = [];
 		let emissiveTriangleCount = 0;
-		objectInfos.forEach( info => {
+		emissiveObjects.forEach( ( { objectIndex, primitiveOffset, primitiveCount } ) => {
 
-			const { objectIndex, primitiveOffset, primitiveCount, visible } = info;
-			const luminance = bvhData.shadingModel.getEmissiveLuminance( bvhData.getMaterial( info ) );
-			if ( luminance > 0 && visible ) {
-
-				firstTriangles[ objectIndex * 2 ] = emissiveTriangleCount + 1;
-				firstTriangles[ objectIndex * 2 + 1 ] = primitiveOffset;
-				emissiveObjects.push( { objectIndex, luminance } );
-				emissiveTriangleCount += primitiveCount;
-
-			}
+			firstTriangles[ objectIndex * 2 ] = emissiveTriangleCount + 1;
+			firstTriangles[ objectIndex * 2 + 1 ] = primitiveOffset;
+			emissiveTriangleCount += primitiveCount;
 
 		} );
 
@@ -114,6 +131,27 @@ export class EmissiveTrianglesInfo {
 		this.lightTreeTextureNode.value = new LinearDataTexture( lightTreeNodes, 4, RGBAFormat, FloatType );
 		this.emissiveTrianglesTextureNode.value = new LinearDataTexture( trianglesUint32, 4, RGBAIntegerFormat, UnsignedIntType );
 		this.firstTrianglesTextureNode.value = new LinearDataTexture( firstTriangles, 2, RGIntegerFormat, UnsignedIntType );
+		this._builtKey = getKey( emissiveObjects );
+
+	}
+
+	// the visible objects that emit, which the light tree is built from
+	_getEmissiveObjects( bvhData, objectInfos = bvhData.getAllObjectInfo() ) {
+
+		const emissiveObjects = [];
+		objectInfos.forEach( info => {
+
+			const { objectIndex, primitiveOffset, primitiveCount, visible } = info;
+			const luminance = bvhData.shadingModel.getEmissiveLuminance( bvhData.getMaterial( info ) );
+			if ( luminance > 0 && visible ) {
+
+				emissiveObjects.push( { objectIndex, primitiveOffset, primitiveCount, luminance } );
+
+			}
+
+		} );
+
+		return emissiveObjects;
 
 	}
 
@@ -122,6 +160,7 @@ export class EmissiveTrianglesInfo {
 		this.lightTreeTextureNode.value.dispose();
 		this.emissiveTrianglesTextureNode.value.dispose();
 		this.firstTrianglesTextureNode.value.dispose();
+		this._builtKey = null;
 
 	}
 
